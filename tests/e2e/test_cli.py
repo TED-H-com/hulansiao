@@ -129,6 +129,23 @@ def test_check_writes_share_card_in_both_layouts(tmp_path: Path) -> None:
     assert bad.returncode == 2
 
 
+def test_a_provider_without_its_key_stops_check_and_serve_with_a_hint(tmp_path: Path) -> None:
+    deck = tmp_path / "deck.pptx"
+    deck.write_bytes(build_deck(numbered(3)))
+    env_file = tmp_path / "llm.env"
+    env_file.write_text("HULANSIAO_LLM=openrouter\n", encoding="utf-8")
+    for args in (("check", str(deck), "-q"), ("serve", "--port", "1")):
+        result = _run(*args, "--env-file", str(env_file), cwd=tmp_path)
+        assert result.returncode == 3, result.stderr
+        assert "error (config_error): HULANSIAO_LLM=openrouter needs OPENROUTER_API_KEY" in (
+            result.stderr
+        )
+        assert "hint: Set OPENROUTER_API_KEY in the environment" in result.stderr
+        assert "Traceback" not in result.stderr
+    assert not (tmp_path / "hulan-report.json").exists()
+    assert not (tmp_path / ".xdg-data").exists()
+
+
 def test_serve_refuses_a_non_loopback_address_without_opt_in(tmp_path: Path) -> None:
     result = _run("serve", "--host", "0.0.0.0", "--port", "1", cwd=tmp_path)
     assert result.returncode == 3

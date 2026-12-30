@@ -200,6 +200,12 @@ layers = [
 ]
 
 [[tool.importlinter.contracts]]
+name = "The Local Mock Upstream is a test double: only the CLI may start it"
+type = "forbidden"
+source_modules = ["hulansiao.service", "hulansiao.web", "hulansiao.mcp"]
+forbidden_modules = ["hulansiao.mock_upstream"]
+
+[[tool.importlinter.contracts]]
 name = "Browser-safe core (Pyodide): no server, CLI or network libraries"
 type = "forbidden"
 source_modules = ["hulansiao.core", "hulansiao.engines.base", "hulansiao.engines.pptx_forensics", "hulansiao.report.html", "hulansiao.report.markdown"]

@@ -95,6 +95,10 @@ class OllamaClient:
             INFO, model=model, key=self._key, error_detail=error_detail, options=options
         )
 
+    def close(self) -> None:
+        """Close the HTTP connections; the client cannot be used afterwards."""
+        self._http.close()
+
     def __repr__(self) -> str:
         return client_repr(type(self).__name__, self.model, self._base, self._key)
 

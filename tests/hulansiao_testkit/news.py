@@ -20,7 +20,7 @@ from hulansiao.core.models import Finding
 from hulansiao.core.options import COFACTS_APP_ID, MBFC_CSV, service_key
 from hulansiao.core.ports import Clock, FetchResult, FixedClock
 from hulansiao.engines.news_forensics.sites import FACTCHECK_SITES
-from hulansiao.mock_upstream import factcheck, news
+from hulansiao.mock_upstream.server import create_app
 
 MOCK_BASE: Final = "http://mock-upstream.test"
 AUDIT_CLOCK: Final = FixedClock(datetime(2026, 12, 30, 9, tzinfo=UTC))
@@ -42,8 +42,8 @@ MBFC_HEADER: Final = (
 
 
 def mock_app() -> Starlette:
-    """The fact-check and news routes of the Local Mock Upstream."""
-    return Starlette(routes=[*factcheck.routes(), *news.routes()])
+    """The Local Mock Upstream app, composed as `hulansiao mock-upstream` serves it."""
+    return create_app()
 
 
 @dataclass(frozen=True)

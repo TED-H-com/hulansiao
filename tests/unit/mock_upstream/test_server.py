@@ -12,7 +12,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from starlette.routing import Route
+from starlette.routing import BaseRoute, Mount, Route
 
 from hulansiao import __version__
 from hulansiao.core.errors import ConfigError
@@ -41,14 +41,20 @@ def test_health_reports_the_service_and_version() -> None:
     }
 
 
-def test_every_route_module_is_mounted_under_its_prefix() -> None:
+def _prefixes(routes: list[BaseRoute]) -> set[str]:
+    return {r.path.split("/")[1] for r in routes if isinstance(r, Route | Mount)}
+
+
+def test_every_route_module_is_mounted_under_its_own_prefixes() -> None:
     app = create_app()
-    paths = {route.path for route in app.routes if isinstance(route, Route)}
-    assert "/health" in paths
-    for module_routes in ROUTE_MODULES:
-        assert {route.path for route in module_routes() if isinstance(route, Route)} <= paths
-    prefixes = {path.split("/")[1] for path in paths}
-    assert {"anthropic", "openai", "openrouter", "gemini", "ollama"} <= prefixes
+    assert "/health" in {route.path for route in app.routes if isinstance(route, Route)}
+    served = _prefixes(app.routes)
+    owned: list[set[str]] = [_prefixes(list(module_routes())) for module_routes in ROUTE_MODULES]
+    for prefixes in owned:
+        assert prefixes <= served
+    assert sum(len(prefixes) for prefixes in owned) == len(set().union(*owned))  # no overlap
+    assert {"anthropic", "openai", "openrouter", "gemini", "ollama"} <= served
+    assert {"cofacts", "tfc", "mygopen", "news"} <= served
 
 
 def test_settings_reach_the_app_state(tmp_path: Path) -> None:

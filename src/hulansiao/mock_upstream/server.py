@@ -1,7 +1,9 @@
 """Local Mock Upstream server: one Starlette app for every mocked third-party API.
 
-Each entry of ROUTE_MODULES contributes routes under its own path prefix (``/anthropic``,
-``/openai``, ...), so ``HULANSIAO_MOCK_UPSTREAM=<url>`` points every adapter at one server.
+Each entry of ROUTE_MODULES contributes routes under its own path prefixes (``/anthropic``,
+``/openai``, ... for the LLM providers, ``/cofacts``, ``/tfc`` and ``/mygopen`` for the
+fact-check services, ``/news`` for synthetic article pages), so
+``HULANSIAO_MOCK_UPSTREAM=<url>`` points every adapter at one server.
 Route modules read shared settings from ``request.app.state``: ``data_dir`` (a directory of
 fixture files, or None) and ``slow_s`` (how long mock-slow models wait).
 
@@ -26,10 +28,14 @@ from starlette.routing import BaseRoute, Route
 
 from hulansiao import __version__
 from hulansiao.core.errors import ConfigError
-from hulansiao.mock_upstream import llm
+from hulansiao.mock_upstream import factcheck, llm, news
 
 #: Every mocked API, composed here and nowhere else. Each entry returns its routes.
-ROUTE_MODULES: Final[tuple[Callable[[], Sequence[BaseRoute]], ...]] = (llm.routes,)
+ROUTE_MODULES: Final[tuple[Callable[[], Sequence[BaseRoute]], ...]] = (
+    llm.routes,
+    factcheck.routes,
+    news.routes,
+)
 DEFAULT_HOST: Final = "127.0.0.1"
 #: Largest request body accepted; a deck's text with a few images stays far below it.
 MAX_BODY_BYTES: Final = 32 * 1024 * 1024

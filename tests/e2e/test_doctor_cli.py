@@ -40,7 +40,7 @@ def test_missing_key_fails_with_a_hint(tmp_path: Path) -> None:
     env_file.write_text("HULANSIAO_LLM=anthropic\n", encoding="utf-8")
     result = doctor(tmp_path, "--env-file", str(env_file))
     assert result.returncode == 1
-    assert "ANTHROPIC_API_KEY is not set" in result.stdout
+    assert "HULANSIAO_LLM=anthropic needs ANTHROPIC_API_KEY" in result.stdout
     assert "LLM second stage: Set ANTHROPIC_API_KEY" in result.stdout
 
 

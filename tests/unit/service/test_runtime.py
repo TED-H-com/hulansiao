@@ -7,11 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from hulansiao.core.errors import HulansiaoError, StoreError
+from hulansiao.core.errors import ConfigError, HulansiaoError, StoreError
 from hulansiao.core.models import AuditReport, EngineId
 from hulansiao.core.ports import CancelToken, Fetcher, FetchResult
 from hulansiao.core.router import Target
 from hulansiao.engines.base import EngineContext, EngineResult
+from hulansiao.llm.ollama import OllamaClient
 from hulansiao.net.http import HttpFetcher
 from hulansiao.service import audit as audit_module
 from hulansiao.service import compose
@@ -195,7 +196,55 @@ def test_a_damaged_store_leaves_audits_running(tmp_path: Path, deck: str) -> Non
         assert runtime.service.audit(deck).score.value == 75.0
 
 
-def test_the_store_is_closed_when_the_fetcher_cannot_be_built(
+def test_the_store_and_llm_are_closed_when_the_fetcher_cannot_be_built(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[AuditStore] = []
+    clients: list[OllamaClient] = []
+
+    class TrackedStore(AuditStore):
+        def __init__(self, path: Path) -> None:
+            super().__init__(path)
+            opened.append(self)
+
+    def tracked_llm(settings: Settings) -> OllamaClient:
+        client = OllamaClient(model="fixture-model", api_key=None)
+        clients.append(client)
+        return client
+
+    def broken_fetcher(**_: object) -> HttpFetcher:
+        raise RuntimeError("fetcher failed")
+
+    monkeypatch.setattr(compose, "AuditStore", TrackedStore)
+    monkeypatch.setattr(compose, "build_llm", tracked_llm)
+    monkeypatch.setattr(compose, "HttpFetcher", broken_fetcher)
+    with pytest.raises(RuntimeError, match="fetcher failed"):
+        open_runtime(settings_in(tmp_path))
+    with pytest.raises(HulansiaoError, match="is closed"):
+        opened[0].stats()
+    assert clients[0]._http._client.is_closed
+
+
+def test_the_selected_llm_provider_joins_the_runtime(tmp_path: Path) -> None:
+    settings = settings_in(tmp_path, HULANSIAO_LLM="ollama")
+    with open_runtime(settings, history=False, cache=False) as runtime:
+        assert isinstance(runtime.service.adapters.llm, OllamaClient)
+        assert runtime.service.adapters.fetcher is runtime.fetcher
+    with open_runtime(settings_in(tmp_path), history=False, cache=False) as runtime:
+        assert runtime.service.adapters.llm is None
+
+
+def test_closing_the_runtime_closes_the_llm_client(tmp_path: Path) -> None:
+    runtime = open_runtime(settings_in(tmp_path, HULANSIAO_LLM="ollama"), history=False)
+    client = runtime.llm
+    assert isinstance(client, OllamaClient)
+    assert runtime.service.adapters.llm is client
+    assert not client._http._client.is_closed
+    runtime.close()
+    assert client._http._client.is_closed
+
+
+def test_an_unusable_provider_fails_the_runtime_before_anything_opens(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     opened: list[AuditStore] = []
@@ -205,15 +254,12 @@ def test_the_store_is_closed_when_the_fetcher_cannot_be_built(
             super().__init__(path)
             opened.append(self)
 
-    def broken_fetcher(**_: object) -> HttpFetcher:
-        raise RuntimeError("fetcher failed")
-
     monkeypatch.setattr(compose, "AuditStore", TrackedStore)
-    monkeypatch.setattr(compose, "HttpFetcher", broken_fetcher)
-    with pytest.raises(RuntimeError, match="fetcher failed"):
-        open_runtime(settings_in(tmp_path))
-    with pytest.raises(HulansiaoError, match="is closed"):
-        opened[0].stats()
+    settings = settings_in(tmp_path, HULANSIAO_LLM="openai")
+    with pytest.raises(ConfigError, match="HULANSIAO_LLM=openai needs OPENAI_API_KEY"):
+        open_runtime(settings)
+    assert opened == []
+    assert not settings.home.exists()
 
 
 def test_trusted_origins_are_configured_services_providers_and_the_mock(tmp_path: Path) -> None:

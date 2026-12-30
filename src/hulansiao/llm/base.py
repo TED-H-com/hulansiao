@@ -330,6 +330,10 @@ class HttpCaller:
             headers={"user-agent": f"hulansiao/{__version__}"},
         )
 
+    def close(self) -> None:
+        """Close the connection pool; later requests fail."""
+        self._client.close()
+
     # ------------------------------------------------------------------ requests
 
     def post_json(

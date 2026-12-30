@@ -14,7 +14,7 @@ from hulansiao.llm.gemini import GeminiClient
 from hulansiao.llm.ollama import OllamaClient
 from hulansiao.llm.openai import OpenAIClient
 from hulansiao.llm.openrouter import OpenRouterClient
-from hulansiao.service.adapters import MOCK_UPSTREAM_KEY, build_adapters, build_llm
+from hulansiao.service.adapters import MOCK_UPSTREAM_KEY, build_llm
 from hulansiao.service.config import DEFAULT_MODELS, load_settings
 
 KEYS = {
@@ -28,7 +28,6 @@ KEYS = {
 def test_no_provider_selected_means_no_llm_even_with_keys_present() -> None:
     settings = load_settings(env={"HULANSIAO_HOME": "hls-home", **KEYS})
     assert build_llm(settings) is None
-    assert build_adapters(settings).llm is None
 
 
 @pytest.mark.parametrize(
@@ -50,11 +49,6 @@ def test_the_selected_provider_is_built_with_its_default_model(name: str, cls: t
     assert client.model == DEFAULT_MODELS[name]
     for key in KEYS.values():
         assert key not in repr(client)
-
-
-def test_build_adapters_carries_the_llm() -> None:
-    settings = load_settings(env={"HULANSIAO_HOME": "hls-home", "HULANSIAO_LLM": "ollama"})
-    assert isinstance(build_adapters(settings).llm, OllamaClient)
 
 
 def test_a_selected_provider_without_its_key_is_a_config_error() -> None:
@@ -124,3 +118,13 @@ def test_the_mock_upstream_gets_a_placeholder_key_never_the_real_one() -> None:
     assert str(request.url) == "http://127.0.0.1:9/anthropic/v1/messages"
     assert request.headers["x-api-key"] == MOCK_UPSTREAM_KEY
     assert KEYS["ANTHROPIC_API_KEY"] not in json.dumps(dict(request.headers))
+
+
+@pytest.mark.parametrize("name", ["anthropic", "openai", "openrouter", "gemini", "ollama"])
+def test_close_releases_the_connection_pool(name: str) -> None:
+    settings = load_settings(env={"HULANSIAO_HOME": "hls-home", "HULANSIAO_LLM": name, **KEYS})
+    client = build_llm(settings)
+    assert isinstance(client, AnthropicClient | OpenAIClient | GeminiClient | OllamaClient)
+    assert not client._http._client.is_closed
+    client.close()
+    assert client._http._client.is_closed

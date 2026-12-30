@@ -16,9 +16,10 @@ from pathlib import Path
 from typing import Final, Literal
 
 from hulansiao import __version__
-from hulansiao.core.errors import BusyError, HulansiaoError
+from hulansiao.core.errors import BusyError, ConfigError, HulansiaoError
 from hulansiao.report.card import find_font
-from hulansiao.service.config import PROVIDER_ENDPOINTS, Settings
+from hulansiao.service.adapters import usable_provider
+from hulansiao.service.config import Settings
 from hulansiao.store.audits import AuditStore
 
 Status = Literal["ok", "warn", "fail"]
@@ -110,22 +111,24 @@ def _font(env: Mapping[str, str]) -> Check:
 
 
 def _llm(settings: Settings) -> Check:
-    if settings.llm_provider is None:
-        return Check("LLM second stage", "ok", "off: deterministic checks only (HULANSIAO_LLM)")
-    provider = settings.provider()
+    """The same provider check an audit makes before its LLM stage."""
+    name = "LLM second stage"
+    try:
+        provider = usable_provider(settings)
+    except ConfigError as exc:
+        chosen = settings.provider()
+        where = f"{chosen.name}, model {chosen.model}: " if chosen is not None else ""
+        return Check(name, "fail", f"{where}{exc.message}", hint=exc.hint or None)
     if provider is None:
-        return Check("LLM second stage", "fail", f"unknown provider {settings.llm_provider}")
+        return Check(name, "ok", "off: deterministic checks only (HULANSIAO_LLM)")
     where = f"{provider.name}, model {provider.model}, {provider.base_url}"
-    if provider.configured:
-        key = "no key needed" if provider.api_key is None else "API key set"
-        return Check("LLM second stage", "ok", f"{where} ({key})")
-    variable = PROVIDER_ENDPOINTS[provider.name][0] or f"{provider.name.upper()}_API_KEY"
-    return Check(
-        "LLM second stage",
-        "fail",
-        f"{where}: {variable} is not set",
-        hint=f"Set {variable} in the environment or the .env file, or set HULANSIAO_LLM=none.",
-    )
+    if settings.mock_upstream is not None:
+        key = "mock upstream, placeholder key"
+    elif provider.api_key is None:
+        key = "no key needed"
+    else:
+        key = "API key set"
+    return Check(name, "ok", f"{where} ({key})")
 
 
 def _lookups(settings: Settings) -> Check:

@@ -39,7 +39,8 @@ def test_defaults_pass_without_any_configuration(tmp_path: Path) -> None:
 def test_selected_provider_without_key_fails_with_the_variable_name(tmp_path: Path) -> None:
     check = checks_for(tmp_path, HULANSIAO_LLM="anthropic")["LLM second stage"]
     assert check.status == "fail"
-    assert "ANTHROPIC_API_KEY is not set" in check.detail
+    expected = "anthropic, model claude-opus-5-5: HULANSIAO_LLM=anthropic needs ANTHROPIC_API_KEY"
+    assert check.detail == expected
     assert check.hint is not None
     assert "HULANSIAO_LLM=none" in check.hint
 
@@ -56,6 +57,25 @@ def test_ollama_needs_no_key(tmp_path: Path) -> None:
     check = checks_for(tmp_path, HULANSIAO_LLM="ollama")["LLM second stage"]
     assert check.status == "ok"
     assert check.detail.endswith("(no key needed)")
+
+
+def test_offline_mode_fails_a_provider_on_another_machine(tmp_path: Path) -> None:
+    remote = {"HULANSIAO_OFFLINE": "1", "HULANSIAO_LLM": "openai", "OPENAI_API_KEY": SECRET}
+    check = checks_for(tmp_path, **remote)["LLM second stage"]
+    assert check.status == "fail"
+    assert "would send it to api.openai.com" in check.detail
+    assert check.hint is not None
+    assert "HULANSIAO_LLM=ollama" in check.hint
+    local = checks_for(tmp_path, HULANSIAO_OFFLINE="1", HULANSIAO_LLM="ollama")
+    assert local["LLM second stage"].status == "ok"
+
+
+def test_the_mock_upstream_needs_no_key(tmp_path: Path) -> None:
+    mocked = {"HULANSIAO_MOCK_UPSTREAM": "http://127.0.0.1:8791", "HULANSIAO_LLM": "gemini"}
+    check = checks_for(tmp_path, **mocked)["LLM second stage"]
+    assert check.status == "ok"
+    assert check.detail.startswith("gemini, model ")
+    assert check.detail.endswith("http://127.0.0.1:8791/gemini (mock upstream, placeholder key)")
 
 
 def test_offline_mock_and_mbfc_states(tmp_path: Path) -> None:

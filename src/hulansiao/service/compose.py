@@ -1,8 +1,8 @@
 """The one place an entry point (CLI, web app, MCP server) turns Settings into a running service.
 
 `open_runtime` builds the adapters an audit may use (the SSRF-guarded fetcher with its SQLite
-response cache, and the audit history) and hands them to an AuditService. The Runtime owns
-those resources; entry points close it when they stop.
+response cache, the audit history, and the LLM provider HULANSIAO_LLM selects) and hands them
+to an AuditService. The Runtime owns those resources; entry points close it when they stop.
 
 The store is an archive and a cache, never a prerequisite: when its file cannot be opened
 (damaged, unwritable, locked, or written by a newer version) audits still run, without history
@@ -17,6 +17,7 @@ from types import TracebackType
 from hulansiao.core.errors import BusyError, HulansiaoError, StoreError
 from hulansiao.core.limits import DEFAULT_LIMITS, Limits
 from hulansiao.net.http import HttpFetcher
+from hulansiao.service.adapters import ClosableLLM, build_llm
 from hulansiao.service.audit import Adapters, AuditService
 from hulansiao.service.config import Settings, engine_options
 from hulansiao.store.audits import AuditStore
@@ -29,10 +30,14 @@ class Runtime:
     service: AuditService
     store: AuditStore | None = None
     fetcher: HttpFetcher | None = None
+    #: The client of the provider HULANSIAO_LLM selects; None without one.
+    llm: ClosableLLM | None = None
     #: Why the audit store could not be opened; None when it opened or was not wanted.
     store_error: HulansiaoError | None = None
 
     def close(self) -> None:
+        if self.llm is not None:
+            self.llm.close()
         if self.fetcher is not None:
             self.fetcher.close()
         if self.store is not None:
@@ -71,7 +76,10 @@ def open_runtime(
 
     history: save every finished report to the audit store (hulansiao.sqlite3 in the data
     home). cache: keep fetched responses there too. With both off no file is created.
+    Raises ConfigError when the selected LLM provider cannot be used (no key, or a remote
+    provider in offline mode); nothing stays open then.
     """
+    llm = build_llm(settings)  # first: a provider that cannot be used leaves nothing open
     store: AuditStore | None = None
     store_error: HulansiaoError | None = None
     if history or cache:
@@ -90,15 +98,17 @@ def open_runtime(
     except BaseException:
         if store is not None:
             store.close()
+        if llm is not None:
+            llm.close()
         raise
     service = AuditService(
         limits=limits,
         options=engine_options(settings),
-        adapters=Adapters(fetcher=fetcher),
+        adapters=Adapters(fetcher=fetcher, llm=llm),
         timeout_s=settings.audit_timeout_s,
         history=store if history else None,
     )
-    return Runtime(service=service, store=store, fetcher=fetcher, store_error=store_error)
+    return Runtime(service=service, store=store, fetcher=fetcher, llm=llm, store_error=store_error)
 
 
 def open_store(settings: Settings) -> AuditStore:

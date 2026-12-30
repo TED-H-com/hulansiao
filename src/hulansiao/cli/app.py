@@ -245,6 +245,7 @@ def serve(
     env_file: EnvFileOption = None,
 ) -> None:
     """Run the local web app: drop UI, REST API, SSE and WebSocket progress."""
+    from hulansiao.service.adapters import usable_provider
     from hulansiao.web.app import WebConfig
     from hulansiao.web.server import allowed_hosts_for, check_bind
     from hulansiao.web.server import serve as run_server
@@ -252,8 +253,10 @@ def serve(
     bare = host.strip("[]")
     try:
         check_bind(bare, allow_remote=allow_remote)
+        settings = settings_from(env_file)
+        usable_provider(settings)  # fail here, with a hint, rather than in the server's startup
         config = WebConfig(
-            settings=settings_from(env_file),
+            settings=settings,
             allowed_hosts=allowed_hosts_for(bare, allow_host or ()),
             max_workers=jobs,
             history=not no_history,
