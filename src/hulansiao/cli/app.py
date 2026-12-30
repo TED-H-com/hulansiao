@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import codecs
 import io
-import json
 import os
 import sys
 from dataclasses import replace
@@ -14,10 +13,10 @@ from typing import TYPE_CHECKING, Annotated, NoReturn
 
 import typer
 from rich.console import Console
-from rich.markup import escape
 from rich.table import Table
 
 from hulansiao import __version__
+from hulansiao.cli.terminal import json_text, shown
 from hulansiao.core.errors import ConfigError, HulansiaoError, InputError, NotFoundError
 from hulansiao.core.models import AuditReport
 from hulansiao.core.ports import ProgressEvent, SystemClock
@@ -66,7 +65,7 @@ class ConsoleProgress:
         self.console = console
 
     def emit(self, event: ProgressEvent) -> None:
-        self.console.print(f"[dim]· {escape(event.message)}[/dim]")
+        self.console.print(f"[dim]· {shown(event.message)}[/dim]")
 
 
 def _version(value: bool) -> None:
@@ -88,9 +87,9 @@ def root(
 
 def fail(exc: HulansiaoError) -> NoReturn:
     """Print an expected error with its hint and exit with the error's exit code."""
-    err_console.print(f"[red]error[/red] ({exc.code}): {escape(exc.message)}")
+    err_console.print(f"[red]error[/red] ({exc.code}): {shown(exc.message)}")
     if exc.hint:
-        err_console.print(f"hint: {escape(exc.hint)}")
+        err_console.print(f"hint: {shown(exc.hint)}")
     raise typer.Exit(exc.exit_code) from exc
 
 
@@ -155,7 +154,7 @@ def print_summary(report: AuditReport, written: list[Path]) -> None:
     band_en, band_zh = BAND_LABELS[report.score.band]
     count = len(report.findings)
     out_console.print(
-        f"[bold]{escape(report.title)}[/bold]\nHulan Score [bold]{report.score.value:.0f}[/bold]"
+        f"[bold]{shown(report.title)}[/bold]\nHulan Score [bold]{report.score.value:.0f}[/bold]"
         f"/100 · {band_en} ({band_zh}) · {counted(count, 'finding')}"
     )
     if report.findings:
@@ -166,14 +165,14 @@ def print_summary(report: AuditReport, written: list[Path]) -> None:
         for finding in report.findings[:SUMMARY_ROWS]:
             table.add_row(
                 SEVERITY_LABELS[finding.severity][0],
-                escape(finding.title),
-                escape(", ".join(dict.fromkeys(short_citation(a) for a in finding.evidence))),
+                shown(finding.title),
+                shown(", ".join(dict.fromkeys(short_citation(a) for a in finding.evidence))),
             )
         out_console.print(table)
         if count > SUMMARY_ROWS:
             out_console.print(f"… and {count - SUMMARY_ROWS} more in the report files")
     for path in written:
-        out_console.print(f"wrote {escape(str(path))}")
+        out_console.print(f"wrote {shown(str(path))}")
 
 
 @app.command()
@@ -245,10 +244,10 @@ def check(
 def note_store_unavailable(error: HulansiaoError) -> None:
     err_console.print(
         f"[yellow]note[/yellow]: the audit store is unavailable, so this report is not saved "
-        f"to the history and lookups are not cached: {escape(error.message)}"
+        f"to the history and lookups are not cached: {shown(error.message)}"
     )
     if error.hint:
-        err_console.print(f"hint: {escape(error.hint)}")
+        err_console.print(f"hint: {shown(error.hint)}")
 
 
 def deliver(
@@ -259,7 +258,7 @@ def deliver(
     written = report_files.write_reports(report, out, formats, layout=layout, notices=notices)
     if not quiet:
         for notice in notices:
-            err_console.print(f"[yellow]note[/yellow]: {escape(notice)}")
+            err_console.print(f"[yellow]note[/yellow]: {shown(notice)}")
         print_summary(report, written)
 
 
@@ -309,9 +308,9 @@ def serve(
             max_workers=jobs,
             history=not no_history,
         )
-        shown = f"[{bare}]" if ":" in bare else bare
+        address = f"[{bare}]" if ":" in bare else bare
         err_console.print(
-            escape(f"hulansiao {__version__}: http://{shown}:{port}/  (Ctrl+C to stop)")
+            shown(f"hulansiao {__version__}: http://{address}:{port}/  (Ctrl+C to stop)")
         )
         run_server(config, host=bare, port=port, allow_remote=allow_remote)
     except HulansiaoError as exc:
@@ -427,7 +426,7 @@ def history_list(
                 fail(exc)
     if as_json:
         rows = [summary.model_dump(mode="json") for summary in summaries]
-        typer.echo(json.dumps(rows, ensure_ascii=False, indent=2))
+        typer.echo(json_text(rows))
         return
     if not summaries:
         out_console.print("no saved reports match" if query else "no saved reports yet")
@@ -441,9 +440,9 @@ def history_list(
     table.add_column("Findings", justify="right")
     for summary in summaries:
         table.add_row(
-            summary.id,
+            shown(summary.id),
             summary.created_at.strftime("%Y-%m-%d %H:%M"),
-            escape(summary.display_name),
+            shown(summary.display_name),
             f"{summary.score:.0f}",
             BAND_LABELS[summary.band][0],
             str(summary.finding_count),
@@ -504,7 +503,7 @@ def history_delete(
                 fail(exc)
     for report_id in wanted:
         if report_id not in missing:
-            out_console.print(f"deleted {report_id}")
+            out_console.print(f"deleted {shown(report_id)}")
     if missing:
         fail(unknown_report(missing))
 
@@ -559,7 +558,7 @@ def registry_list(
         fail(exc)
     listing = list_tools(registry, day.date() if day is not None else today, audit_date=today)
     if as_json:
-        typer.echo(json.dumps(listing.as_dict(), ensure_ascii=False, indent=2))
+        typer.echo(json_text(listing.as_dict()))
         return
     table = Table(show_header=True, header_style="bold")
     table.add_column("Id", no_wrap=True)
@@ -570,12 +569,12 @@ def registry_list(
     table.add_column("Public autonomous API")
     for tool in listing.tools:
         table.add_row(
-            tool.entry.id,
-            escape(tool.entry.name),
-            escape(tool.entry.vendor),
-            escape(tool.status_text),
-            tool.sunset_text or "-",
-            tool.api_text or "not recorded",
+            shown(tool.entry.id),
+            shown(tool.entry.name),
+            shown(tool.entry.vendor),
+            shown(tool.status_text),
+            shown(tool.sunset_text or "-"),
+            shown(tool.api_text or "not recorded"),
         )
     out_console.print(table)
     as_of = listing.registry_as_of.isoformat()
@@ -614,21 +613,21 @@ def registry_show(
             "context_aliases": [*entry.context_aliases],
             "facts": [ref.as_dict() for ref in facts],
         }
-        typer.echo(json.dumps(data, ensure_ascii=False, indent=2))
+        typer.echo(json_text(data))
         return
     out_console.print(
-        f"[bold]{escape(entry.name)}[/bold] ({entry.id}) · {escape(entry.vendor)} · "
-        f"{entry.category}"
+        f"[bold]{shown(entry.name)}[/bold] ({shown(entry.id)}) · {shown(entry.vendor)} · "
+        f"{shown(entry.category)}"
     )
     if entry.all_names:
-        out_console.print(f"names matched in posts: {escape(', '.join(entry.all_names))}")
+        out_console.print(f"names matched in posts: {shown(', '.join(entry.all_names))}")
     for ref in facts:
         fact = ref.fact
-        out_console.print(f"\n[bold]{escape(ref.field)}[/bold]  {escape(ref.summary)}")
+        out_console.print(f"\n[bold]{shown(ref.field)}[/bold]  {shown(ref.summary)}")
         for note in ref.notes:
-            out_console.print(f"  {escape(note)}")
-        out_console.print(f"  quote: “{escape(fact.quote)}”")
-        out_console.print(f"  source: {escape(fact.source_url)}")
+            out_console.print(f"  {shown(note)}")
+        out_console.print(f"  quote: “{shown(fact.quote)}”")
+        out_console.print(f"  source: {shown(fact.source_url)}")
         published = f"published {fact.published.isoformat()}, " if fact.published else ""
         out_console.print(f"  {published}quote checked {fact.as_of.isoformat()}")
     count = len(facts)
@@ -688,7 +687,7 @@ def registry_verify(
     except HulansiaoError as exc:
         fail(exc)
     if as_json:
-        typer.echo(json.dumps(result.as_dict(), ensure_ascii=False, indent=2))
+        typer.echo(json_text(result.as_dict()))
     else:
         print_verification(result)
     raise typer.Exit(0 if result.ok else 1)
@@ -712,10 +711,10 @@ def print_verification(result: RegistryVerification) -> None:
     for check in result.checks:
         colour = colours[check.outcome]
         table.add_row(
-            check.ref.entry.id,
-            escape(check.ref.field),
+            shown(check.ref.entry.id),
+            shown(check.ref.field),
             f"[{colour}]{check.outcome.value}[/{colour}]",
-            escape(check.detail),
+            shown(check.detail),
         )
         if check.outcome is not Outcome.CONFIRMED:
             by_hand.setdefault(check.ref.fact.source_url, []).append(check.path)
@@ -723,7 +722,7 @@ def print_verification(result: RegistryVerification) -> None:
     if by_hand:
         out_console.print("\nSource pages to compare by hand:")
         for url, paths in by_hand.items():
-            out_console.print(f"  {escape(url)}  ({escape(', '.join(paths))})")
+            out_console.print(f"  {shown(url)}  ({shown(', '.join(paths))})")
     totals = ", ".join(f"{count} {outcome.value}" for outcome, count in result.totals().items())
     facts, pages = len(result.checks), result.pages
     out_console.print(
@@ -749,9 +748,8 @@ def doctor(
     checks = run_checks(settings, env_file=env_file or default_env_file(), settings_error=error)
     failed = any(check.status == "fail" for check in checks)
     if as_json:
-        typer.echo(
-            json.dumps({"ok": not failed, "checks": [c.as_dict() for c in checks]}, indent=2)
-        )
+        checked = {"ok": not failed, "checks": [c.as_dict() for c in checks]}
+        typer.echo(json_text(checked, ensure_ascii=True))
         raise typer.Exit(1 if failed else 0)
     colours = {"ok": "green", "warn": "yellow", "fail": "red"}
     table = Table(show_header=True, header_style="bold")
@@ -760,11 +758,11 @@ def doctor(
     table.add_column("Detail", overflow="fold")
     for check in checks:
         status = f"[{colours[check.status]}]{check.status}[/{colours[check.status]}]"
-        table.add_row(check.name, status, escape(check.detail))
+        table.add_row(check.name, status, shown(check.detail))
     out_console.print(table)
     for check in checks:
         if check.hint and check.status != "ok":
-            out_console.print(f"[bold]{check.name}[/bold]: {escape(check.hint)}")
+            out_console.print(f"[bold]{check.name}[/bold]: {shown(check.hint)}")
     raise typer.Exit(1 if failed else 0)
 
 
