@@ -35,9 +35,11 @@ class CopyCloner:
     def __init__(self, source: Path) -> None:
         self.source = source
         self.calls: list[tuple[str, Path]] = []
+        self.cancels: list[CancelToken | None] = []
 
-    def clone(self, url: str, dest: Path) -> Path:
+    def clone(self, url: str, dest: Path, *, cancel: CancelToken | None = None) -> Path:
         self.calls.append((url, dest))
+        self.cancels.append(cancel)
         shutil.copytree(self.source, dest, symlinks=True)
         return dest
 
@@ -123,6 +125,7 @@ def test_url_is_cloned_into_the_workdir(tmp_path: Path) -> None:
     ctx = EngineContext(workdir=work, clock=CLOCK, cloner=cloner)
     result = RepoEngine().analyze(route("https://github.com/brambleford/ledgerly"), ctx)
     assert cloner.calls == [("https://github.com/brambleford/ledgerly", work / "repo")]
+    assert cloner.cancels == [ctx.cancel]  # a cancel or the time limit stops the clone too
     assert result.stages[0].name == "repo.clone"
     assert result.stages[0].detail == "brambleford/ledgerly"
     assert result.title == "Ledgerly toolkit"

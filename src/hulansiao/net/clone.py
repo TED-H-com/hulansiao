@@ -13,7 +13,12 @@ Every rule below is enforced before or around the git process:
 * git runs with every transport except https disabled, hooks pointed at /dev/null, symlinks
   checked out as plain files, no fsmonitor, no submodules, no redirects, no system or global
   config, no credential prompts, a scrubbed environment with an empty HOME (no ~/.netrc),
-  and a wall-clock deadline that kills the whole process group.
+  and a wall-clock deadline.
+* git never outlives the audit that started it. Each git command runs in a session of its
+  own, and its whole process group (git-remote-https included) is killed when the deadline
+  passes, within CANCEL_POLL_S of the audit's cancel (the user's, or the audit's time limit),
+  on any exception, Ctrl+C and SystemExit included, and, for a command still running on
+  another thread, when the interpreter exits.
 * Blobs above the per-file limit are never downloaded: the clone is partial
   (``--filter=blob:limit=<n>``) and unchecked out, the missing blobs are excluded through a
   sparse-checkout file, and only then is the tree checked out with lazy fetching disabled.
@@ -22,6 +27,8 @@ Every rule below is enforced before or around the git process:
 
 from __future__ import annotations
 
+import atexit
+import contextlib
 import ipaddress
 import os
 import re
@@ -30,11 +37,13 @@ import signal
 import socket
 import subprocess
 import tempfile
+import threading
 import time
+from collections import deque
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Protocol
+from typing import IO, Final, Protocol
 from urllib.parse import urlsplit
 
 from hulansiao.core.errors import (
@@ -45,6 +54,8 @@ from hulansiao.core.errors import (
     OptionalDependencyError,
 )
 from hulansiao.core.limits import DEFAULT_LIMITS, Limits
+from hulansiao.core.ports import CancelToken
+from hulansiao.net.deadline import CANCEL_POLL_S, Cancellable
 
 DEFAULT_HOSTS: Final = frozenset({"github.com", "gitlab.com", "bitbucket.org", "codeberg.org"})
 
@@ -92,6 +103,13 @@ _AUTH_HINTS: Final = (
     "access denied",
     "not found",
 )
+#: The end of git's error output that is kept: git says last what failed, and a server must
+#: not be able to fill memory with progress or "remote:" lines.
+_STDERR_KEPT: Final = 64 * 1024
+_READ_CHUNK: Final = 64 * 1024
+#: Process groups of the git commands running now; see _kill_running.
+_RUNNING: set[int] = set()
+_RUNNING_LOCK: Final = threading.Lock()
 
 
 class GitRunner(Protocol):
@@ -104,6 +122,7 @@ class GitRunner(Protocol):
         env: Mapping[str, str],
         timeout: float,
         cwd: Path | None = None,
+        cancel: Cancellable | None = None,
     ) -> subprocess.CompletedProcess[bytes]: ...
 
 
@@ -125,9 +144,18 @@ def run_git(
     env: Mapping[str, str],
     timeout: float,
     cwd: Path | None = None,
+    cancel: Cancellable | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
-    """Run git in its own session so a timeout kills git-remote-https and friends too."""
-    with subprocess.Popen(
+    """Run git in a session of its own, so that stopping it stops git-remote-https too.
+
+    Threads drain git's output while this thread waits for git in CANCEL_POLL_S slices. The
+    whole process group is killed once `timeout` has passed (TimeoutExpired), once `cancel`
+    raises (its error), and on any other exception, KeyboardInterrupt and SystemExit
+    included: the terminal's Ctrl+C never reaches a process in another session.
+    """
+    if cancel is not None:
+        cancel.raise_if_cancelled()
+    proc = subprocess.Popen(
         list(argv),
         cwd=cwd,
         env=dict(env),
@@ -135,14 +163,101 @@ def run_git(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         start_new_session=True,
-    ) as proc:
-        try:
-            out, err = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            _kill_group(proc.pid)
-            proc.communicate()
-            raise
-    return subprocess.CompletedProcess(list(argv), proc.returncode, out, err)
+    )
+    with _RUNNING_LOCK:
+        _RUNNING.add(proc.pid)
+    try:
+        out = _Drain(proc.stdout)
+        err = _Drain(proc.stderr, keep_last=_STDERR_KEPT)
+        _wait(proc, (out, err), timeout=timeout, cancel=cancel)
+    except BaseException:
+        _kill_group(proc.pid)
+        proc.wait()
+        raise
+    else:
+        return subprocess.CompletedProcess(list(argv), proc.returncode, out.data(), err.data())
+    finally:
+        with _RUNNING_LOCK:
+            _RUNNING.discard(proc.pid)
+
+
+def _wait(
+    proc: subprocess.Popen[bytes],
+    pipes: Sequence[_Drain],
+    *,
+    timeout: float,
+    cancel: Cancellable | None,
+) -> None:
+    """Return once git has exited and its output is read; check `cancel` and the time left
+    before every slice."""
+    end = time.monotonic() + timeout
+    while True:
+        exited = proc.poll() is not None
+        reading = [pipe for pipe in pipes if pipe.reading]
+        if exited and not reading:
+            return
+        if cancel is not None:
+            cancel.raise_if_cancelled()
+        left = end - time.monotonic()
+        if left <= 0:
+            raise subprocess.TimeoutExpired(proc.args, timeout)
+        step = min(left, CANCEL_POLL_S)
+        if exited:
+            reading[0].join(step)
+        else:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(step)
+
+
+class _Drain:
+    """Reads one of git's output pipes on a thread of its own, so git never stalls on a full
+    pipe while run_git waits. keep_last: keep only about that many of the last bytes."""
+
+    def __init__(self, stream: IO[bytes] | None, *, keep_last: int | None = None) -> None:
+        self._keep_last = keep_last
+        self._chunks: deque[bytes] = deque()
+        self._size = 0
+        self._thread = threading.Thread(
+            target=self._read, args=(stream,), name="hulansiao-git-output", daemon=True
+        )
+        self._thread.start()
+
+    @property
+    def reading(self) -> bool:
+        return self._thread.is_alive()
+
+    def join(self, timeout: float) -> None:
+        self._thread.join(timeout)
+
+    def data(self) -> bytes:
+        data = b"".join(self._chunks)
+        return data if self._keep_last is None else data[-self._keep_last :]
+
+    def _read(self, stream: IO[bytes] | None) -> None:
+        if stream is None:  # no pipe: nothing to read
+            return
+        with stream:
+            while chunk := os.read(stream.fileno(), _READ_CHUNK):
+                self._chunks.append(chunk)
+                self._size += len(chunk)
+                keep = self._keep_last
+                while keep is not None and self._size - len(self._chunks[0]) >= keep:
+                    self._size -= len(self._chunks.popleft())
+
+
+def _kill_running() -> None:
+    """Kill the git commands still running when the interpreter exits. They run on threads
+    that never get to stop them: the daemon worker threads of a server that is shutting down
+    (MCP over stdio), for one."""
+    with _RUNNING_LOCK:
+        groups = sorted(_RUNNING)
+    for group in groups:
+        _kill_group(group)
+
+
+atexit.register(_kill_running)
+# A forked child must not kill its parent's git commands when it exits.
+os.register_at_fork(after_in_child=_RUNNING.clear)
 
 
 def _kill_group(pid: int) -> None:
@@ -314,7 +429,9 @@ class GitCloner:
         self._runner = runner
         self._git = git
 
-    def clone(self, url: str, dest: Path) -> Path:
+    def clone(self, url: str, dest: Path, *, cancel: CancelToken | None = None) -> Path:
+        """Clone url into dest. Once `cancel` is cancelled, git is stopped and its error
+        (AuditCancelledError) raised; dest is removed whenever the clone fails."""
         repo = parse_repo_url(url, self.hosts)
         addresses = resolve_public(repo.host, self._resolver)
         if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
@@ -341,9 +458,10 @@ class GitCloner:
                     ],
                     env=env,
                     deadline=deadline,
+                    cancel=cancel,
                     action=f"git clone {repo.url}",
                 )
-                self._checkout_small_blobs(dest, env=env, deadline=deadline)
+                self._checkout_small_blobs(dest, env=env, deadline=deadline, cancel=cancel)
                 self._enforce_size(dest)
             except BaseException:
                 shutil.rmtree(dest, ignore_errors=True)
@@ -352,11 +470,14 @@ class GitCloner:
 
     # ------------------------------------------------------------------ steps
 
-    def _checkout_small_blobs(self, dest: Path, *, env: Mapping[str, str], deadline: float) -> None:
+    def _checkout_small_blobs(
+        self, dest: Path, *, env: Mapping[str, str], deadline: float, cancel: Cancellable | None
+    ) -> None:
         listing = self._git_run(
             ["-C", str(dest), "rev-list", "--objects", "--missing=print", "HEAD"],
             env=env,
             deadline=deadline,
+            cancel=cancel,
             action="list missing blobs",
         )
         missing = {
@@ -370,6 +491,7 @@ class GitCloner:
                 ["-C", str(dest), "ls-tree", "-r", "-z", "HEAD"],
                 env=env,
                 deadline=deadline,
+                cancel=cancel,
                 action="list the checked-in tree",
             )
             for record in tree.stdout.split(b"\0"):
@@ -394,6 +516,7 @@ class GitCloner:
             ],
             env=env,
             deadline=deadline,
+            cancel=cancel,
             action="check out the repository",
         )
 
@@ -435,8 +558,16 @@ class GitCloner:
         return env
 
     def _git_run(
-        self, args: Sequence[str], *, env: Mapping[str, str], deadline: float, action: str
+        self,
+        args: Sequence[str],
+        *,
+        env: Mapping[str, str],
+        deadline: float,
+        cancel: Cancellable | None,
+        action: str,
     ) -> subprocess.CompletedProcess[bytes]:
+        if cancel is not None:
+            cancel.raise_if_cancelled()
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise NetworkError(
@@ -448,7 +579,7 @@ class GitCloner:
             argv += ["-c", setting]
         argv += list(args)
         try:
-            result = self._runner(argv, env=env, timeout=remaining)
+            result = self._runner(argv, env=env, timeout=remaining, cancel=cancel)
         except FileNotFoundError as exc:
             raise OptionalDependencyError(
                 "git is not installed", hint="Install git to audit repositories by URL."

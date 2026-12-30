@@ -152,7 +152,7 @@ class CancellableFetcher(Fetcher, Protocol):
 
 
 class RepoCloner(Protocol):
-    def clone(self, url: str, dest: Path) -> Path: ...
+    def clone(self, url: str, dest: Path, *, cancel: CancelToken | None = None) -> Path: ...
 
 
 class PageCapturer(Protocol):

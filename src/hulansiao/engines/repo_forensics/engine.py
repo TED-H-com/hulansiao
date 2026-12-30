@@ -152,7 +152,7 @@ class RepoEngine:
             )
         ctx.step("repo.clone", f"cloning {target.display_name}", 0.02)
         tick = time.perf_counter()
-        root = ctx.cloner.clone(target.url, ctx.workdir / CLONE_DIR)
+        root = ctx.cloner.clone(target.url, ctx.workdir / CLONE_DIR, cancel=ctx.cancel)
         stages.append(_record("repo.clone", target.display_name, tick))
         return root
 

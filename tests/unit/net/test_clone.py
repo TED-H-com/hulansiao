@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from hulansiao.core.errors import (
+    AuditCancelledError,
     BlockedDestinationError,
     InputError,
     LimitExceededError,
@@ -25,6 +26,7 @@ from hulansiao.core.errors import (
     OptionalDependencyError,
 )
 from hulansiao.core.limits import Limits
+from hulansiao.core.ports import CancelToken
 from hulansiao.net.clone import (
     DEFAULT_HOSTS,
     HARDENING,
@@ -34,6 +36,8 @@ from hulansiao.net.clone import (
     resolve_public,
     run_git,
 )
+from hulansiao.net.deadline import Cancellable
+from hulansiao_testkit.git_hosts import wait_until
 from hulansiao_testkit.repos import bare_clone, git_available, make_repo
 
 URL = "https://github.com/brambleford/ozzlewick"
@@ -61,6 +65,7 @@ class LocalRemote:
         env: Mapping[str, str],
         timeout: float,
         cwd: Path | None = None,
+        cancel: Cancellable | None = None,
     ) -> subprocess.CompletedProcess[bytes]:
         self.calls.append((list(argv), dict(env)))
         local = [
@@ -71,7 +76,13 @@ class LocalRemote:
             else arg
             for arg in argv
         ]
-        return run_git(local, env={**env, "GIT_ALLOW_PROTOCOL": "file"}, timeout=timeout, cwd=cwd)
+        return run_git(
+            local,
+            env={**env, "GIT_ALLOW_PROTOCOL": "file"},
+            timeout=timeout,
+            cwd=cwd,
+            cancel=cancel,
+        )
 
 
 class Scripted:
@@ -89,8 +100,9 @@ class Scripted:
         env: Mapping[str, str],
         timeout: float,
         cwd: Path | None = None,
+        cancel: Cancellable | None = None,
     ) -> subprocess.CompletedProcess[bytes]:
-        del env, timeout, cwd
+        del env, timeout, cwd, cancel
         if self.error is not None:
             raise self.error
         return subprocess.CompletedProcess(list(argv), self.returncode, b"", self.stderr)
@@ -353,3 +365,72 @@ def test_runner_kills_the_whole_process_group_on_timeout() -> None:
     with pytest.raises(subprocess.TimeoutExpired):
         run_git(["sh", "-c", "sleep 30 & sleep 30"], env=dict(os.environ), timeout=0.3)
     assert time.monotonic() - started < 10
+
+
+def _group_gone(group: int) -> bool:
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+class StopOnceStarted:
+    """A cancel that raises `error` once the shell under test has written its process group."""
+
+    def __init__(self, ready: Path, error: BaseException) -> None:
+        self.ready = ready
+        self.error = error
+
+    def raise_if_cancelled(self) -> None:
+        if self.ready.exists():
+            raise self.error
+
+
+@pytest.mark.parametrize(
+    "error",
+    [AuditCancelledError("audit cancelled: cancelled by user"), KeyboardInterrupt(), SystemExit(2)],
+    ids=["cancel", "ctrl-c", "exit"],
+)
+def test_runner_kills_the_whole_process_group_when_stopped(
+    tmp_path: Path, error: BaseException
+) -> None:
+    """git and the helpers it started (here a shell and its two sleeps) never outlive a
+    cancel, an interrupt or an exit in the thread that waits for them."""
+    ready = tmp_path / "group"
+    script = f'echo $$ > "{ready}.tmp" && mv "{ready}.tmp" "{ready}"; sleep 60 & exec sleep 60'
+    started = time.monotonic()
+    with pytest.raises(type(error)):
+        run_git(
+            ["sh", "-c", script],
+            env=dict(os.environ),
+            timeout=120,
+            cancel=StopOnceStarted(ready, error),
+        )
+    group = int(ready.read_text())
+    assert wait_until(lambda: _group_gone(group), 10), f"process group {group} is still running"
+    assert time.monotonic() - started < 30
+
+
+def test_runner_starts_nothing_once_cancelled(tmp_path: Path) -> None:
+    token = CancelToken()
+    token.cancel("cancelled by user")
+    started = tmp_path / "started"
+    with pytest.raises(AuditCancelledError, match="cancelled by user"):
+        run_git(["sh", "-c", f'touch "{started}"'], env=dict(os.environ), timeout=120, cancel=token)
+    time.sleep(0.5)
+    assert not started.exists()
+
+
+def test_runner_keeps_only_the_end_of_a_flood_of_error_output() -> None:
+    """A server that floods git's error output cannot fill memory, and the message still
+    says what failed (git writes that last)."""
+    script = (
+        "head -c 1000000 /dev/zero | tr '\\0' x >&2; printf '\\nfatal: the last word\\n' >&2; "
+        "printf ok; exit 3"
+    )
+    result = run_git(["sh", "-c", script], env=dict(os.environ), timeout=60)
+    assert result.returncode == 3
+    assert result.stdout == b"ok"
+    assert result.stderr.endswith(b"x\nfatal: the last word\n")
+    assert len(result.stderr) <= 64 * 1024
