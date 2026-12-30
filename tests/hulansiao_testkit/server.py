@@ -84,7 +84,7 @@ def _wait_healthy(
     with httpx.Client(base_url=base_url, trust_env=False, timeout=2) as client:
         while True:
             if process.poll() is not None:
-                log = log_path.read_text(errors="replace")
+                log = log_path.read_text(encoding="utf-8", errors="replace")
                 raise RuntimeError(f"server exited with {process.returncode}:\n{log}")
             with contextlib.suppress(httpx.HTTPError):
                 if client.get("/api/health").status_code == httpx.codes.OK:

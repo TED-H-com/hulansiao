@@ -115,7 +115,11 @@ extend-exclude = [".research_cache", "site/vendor", "tests/fixtures/vaporware_re
 select = [
   "E", "W", "F", "I", "B", "UP", "SIM", "RUF", "S", "C4", "PIE", "PT", "RET", "TID",
   "ERA", "PL", "PERF", "FURB", "BLE", "T20", "N", "DTZ", "LOG", "G", "ISC", "TRY",
+  # Preview rule, enabled on its own: text I/O without encoding= breaks on Windows (cp1252).
+  "PLW1514",
 ]
+preview = true
+explicit-preview-rules = true
 ignore = [
   "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR2004", "PLC0415",
   "TRY003", "ISC001", "RUF001", "RUF002", "RUF003", "S603", "S607",
