@@ -1,0 +1,190 @@
+"""repo_forensics engine: deterministic repository forensics before any LLM call."""
+
+from __future__ import annotations
+
+import os
+import time
+from collections import Counter
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Final
+
+from hulansiao.core.errors import InputError
+from hulansiao.core.models import EngineId, Finding, StageRecord, StageStatus
+from hulansiao.core.router import Target
+from hulansiao.core.text import truncate
+from hulansiao.engines.base import (
+    AuditDocument,
+    AuditMaterial,
+    EngineContext,
+    EngineResult,
+    dedupe,
+)
+from hulansiao.engines.repo_forensics.gitinfo import read_git_info
+from hulansiao.engines.repo_forensics.hygiene import hygiene_findings
+from hulansiao.engines.repo_forensics.layout import language_of
+from hulansiao.engines.repo_forensics.markdown import parse_markdown
+from hulansiao.engines.repo_forensics.snapshot import GIT_LOG_DOCUMENT, LISTING_DOCUMENT, Snapshot
+from hulansiao.engines.repo_forensics.tree import SkipReason, walk_repo
+
+CLONE_DIR: Final = "repo"
+_SKIP_WORDS: Final = {
+    SkipReason.BINARY: "binary",
+    SkipReason.SIZE_LIMIT: "above the per-file size limit",
+    SkipReason.READ_BUDGET: "beyond the total read budget",
+    SkipReason.SYMLINK_OUTSIDE: "symlinks leaving the repository",
+    SkipReason.SYMLINK_DIRECTORY: "directory symlinks",
+    SkipReason.SPECIAL: "not regular files",
+    SkipReason.UNREADABLE: "unreadable",
+}
+
+
+class RepoEngine:
+    engine_id = EngineId.REPO
+
+    def analyze(self, target: Target, ctx: EngineContext) -> EngineResult:
+        stages: list[StageRecord] = []
+        root = self._materialise(target, ctx, stages)
+        return self.analyze_dir(root, target.display_name, ctx, stages=stages)
+
+    def analyze_dir(
+        self, root: Path, name: str, ctx: EngineContext, *, stages: Sequence[StageRecord] = ()
+    ) -> EngineResult:
+        """Audit a checked-out repository or plain code tree at root."""
+        records = list(stages)
+        ctx.step("repo.walk", f"listing the files of {name}", 0.1)
+        tick = time.perf_counter()
+        tree = walk_repo(root, ctx.limits)
+        records.append(_record("repo.walk", f"{len(tree.files)} files", tick))
+
+        ctx.step("repo.git", "reading git metadata", 0.15)
+        tick = time.perf_counter()
+        git = read_git_info(tree.root)
+        status = StageStatus.RAN if git.available else StageStatus.SKIPPED
+        detail = f"{git.commit_count} commits" if git.available else git.note
+        records.append(_record("repo.git", detail, tick, status))
+        snap = Snapshot(tree=tree, git=git, audit_date=ctx.clock.today(), name=name)
+
+        findings: list[Finding] = []
+        ctx.step("repo.hygiene", "checking licence, tests, CI, lockfiles and README", 0.9)
+        tick = time.perf_counter()
+        hygiene = hygiene_findings(snap)
+        findings.extend(hygiene)
+        records.append(_record("repo.hygiene", f"{len(hygiene)} findings", tick))
+        return EngineResult(
+            title=title_of(snap),
+            findings=dedupe(findings),
+            notices=notices(snap),
+            stages=tuple(records),
+            target_sha256=tree.digest,
+            target_size=tree.total_bytes,
+            material=material(snap),
+        )
+
+    def _materialise(self, target: Target, ctx: EngineContext, stages: list[StageRecord]) -> Path:
+        if target.path is not None:
+            return target.path
+        if target.url is None:
+            raise InputError(
+                f"{target.display_name} is not a directory or a repository URL",
+                hint="Pass a local directory or an https URL of a public repository.",
+            )
+        if ctx.cloner is None:
+            raise InputError(
+                f"{target.url} has to be cloned, which needs network access",
+                hint="Run without --offline, or clone the repository yourself and pass its "
+                "directory.",
+            )
+        ctx.step("repo.clone", f"cloning {target.display_name}", 0.02)
+        tick = time.perf_counter()
+        root = ctx.cloner.clone(target.url, ctx.workdir / CLONE_DIR)
+        stages.append(_record("repo.clone", target.display_name, tick))
+        return root
+
+
+def title_of(snap: Snapshot) -> str:
+    """The README title (first heading) when it has words, else the target's name."""
+    readme = snap.readme
+    if readme is not None:
+        title = parse_markdown(readme.lines, rst=readme.suffix == ".rst").title
+        if title is not None and any(ch.isalnum() for ch in title.text):
+            return truncate(title.text, 120)
+    return snap.name
+
+
+def notices(snap: Snapshot) -> tuple[str, ...]:
+    tree, git = snap.tree, snap.git
+    read = sum(1 for f in tree.files if f.data is not None)
+    counts = Counter(f.skipped for f in tree.files if f.skipped is not None)
+    parts = [f"Inspected {len(tree.files)} files ({read} read"]
+    if counts:
+        skipped = ", ".join(f"{n} {_SKIP_WORDS[reason]}" for reason, n in sorted(counts.items()))
+        parts.append(f"; not read: {skipped}")
+    parts.append(")")
+    languages = Counter(lang for f in tree.files if (lang := language_of(f.path)))
+    if languages:
+        shown_languages = ", ".join(f"{n} {lang}" for lang, n in languages.most_common())
+        parts.append(f"; parsable sources: {shown_languages}")
+    if tree.pruned:
+        names = Counter(p.rsplit("/", 1)[-1] for p in tree.pruned)
+        shown = [f"{name} ({n}x)" if n > 1 else name for name, n in sorted(names.items())]
+        more = f" and {len(shown) - 8} more" if len(shown) > 8 else ""
+        parts.append(f"; skipped directories {', '.join(shown[:8])}{more}")
+    if git.head is not None:
+        parts.append(f"; git HEAD {git.head[:12]}, {git.commit_count} commits")
+    out = ["".join(parts) + "."]
+    if tree.truncated:
+        out.append(
+            f"The file-count limit was reached after {len(tree.files)} files; later files were "
+            "not inspected."
+        )
+    if not git.available or (git.head is None and git.note):
+        out.append(f"Git metadata: {git.note}.")
+    elif git.shallow:
+        out.append("History depth was not evaluated because the clone is shallow.")
+    absent = _absent_tracked(snap)
+    if absent:
+        out.append(
+            f"{absent} files tracked at HEAD are not in the working tree (deleted, or not "
+            "checked out because they exceed the per-file size limit)."
+        )
+    return tuple(out)
+
+
+def _absent_tracked(snap: Snapshot) -> int:
+    """Files committed at HEAD that do not exist on disk (partial checkout or deletion)."""
+    present = {f.path for f in snap.tree.files}
+    root = snap.tree.root
+    return sum(
+        1 for path in snap.git.blobs if path not in present and not os.path.lexists(root / path)
+    )
+
+
+def material(snap: Snapshot) -> AuditMaterial:
+    documents: list[AuditDocument] = []
+    readme = snap.readme
+    if readme is not None:
+        documents.append(AuditDocument("readme", readme.path, readme.text))
+    documents.append(AuditDocument("listing", LISTING_DOCUMENT, snap.listing))
+    if snap.git_log:
+        documents.append(AuditDocument("git-log", GIT_LOG_DOCUMENT, snap.git_log))
+    return AuditMaterial(
+        persona="staff_engineer",
+        documents=tuple(documents),
+        focus=(
+            "Check whether the README's capability claims are implemented in code that an "
+            "entry point reaches, whether tests exercise the real code or mocks of it, and "
+            "whether CI can fail. Names, docstrings and comments are claims, not proof."
+        ),
+    )
+
+
+def _record(
+    name: str, detail: str, tick: float, status: StageStatus = StageStatus.RAN
+) -> StageRecord:
+    return StageRecord(
+        name=name,
+        status=status,
+        detail=detail,
+        duration_ms=round((time.perf_counter() - tick) * 1000, 2),
+    )

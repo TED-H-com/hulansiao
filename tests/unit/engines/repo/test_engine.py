@@ -1,0 +1,129 @@
+"""RepoEngine wiring: local directories, URL targets through the cloner port, the service."""
+
+from __future__ import annotations
+
+import shutil
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from hulansiao.core.errors import AuditCancelledError, InputError
+from hulansiao.core.models import EngineId, StageStatus, TargetKind
+from hulansiao.core.ports import CancelToken, FixedClock, ProgressEvent
+from hulansiao.core.router import route
+from hulansiao.engines.base import EngineContext
+from hulansiao.engines.repo_forensics import RepoEngine
+from hulansiao.service.audit import Adapters, AuditService, engine_for
+from hulansiao_testkit.repos import git_available, make_repo, write_files
+
+CLOCK = FixedClock(datetime(2026, 12, 30, 12, 0, tzinfo=UTC))
+FILES = {
+    "README.md": "# Ledgerly **toolkit**\n\nLedger tools.\n",
+    "ledgerly/__init__.py": "VERSION = '1.0'\n",
+    "ledgerly/core.py": "def total(rows):\n    return sum(rows)\n",
+}
+
+
+class CopyCloner:
+    """A RepoCloner that 'clones' by copying a prepared local tree."""
+
+    def __init__(self, source: Path) -> None:
+        self.source = source
+        self.calls: list[tuple[str, Path]] = []
+
+    def clone(self, url: str, dest: Path) -> Path:
+        self.calls.append((url, dest))
+        shutil.copytree(self.source, dest, symlinks=True)
+        return dest
+
+
+class Recorder:
+    def __init__(self) -> None:
+        self.events: list[ProgressEvent] = []
+
+    def emit(self, event: ProgressEvent) -> None:
+        self.events.append(event)
+
+
+def test_local_directory(tmp_path: Path) -> None:
+    root = tmp_path / "ledgerly"
+    write_files(root, FILES)
+    progress = Recorder()
+    ctx = EngineContext(workdir=tmp_path / "work", clock=CLOCK, progress=progress)
+    result = RepoEngine().analyze(route(str(root)), ctx)
+    assert result.title == "Ledgerly toolkit"
+    assert result.notices[0].startswith("Inspected 3 files (3 read)")
+    assert "Git metadata: no .git directory" in " ".join(result.notices)
+    assert result.target_size == sum(len(v) for v in FILES.values())
+    assert result.target_sha256 is not None
+    assert len(result.target_sha256) == 64
+    assert [s.name for s in result.stages] == ["repo.walk", "repo.git", "repo.hygiene"]
+    assert result.stages[1].status is StageStatus.SKIPPED
+    assert [e.stage for e in progress.events] == ["repo.walk", "repo.git", "repo.hygiene"]
+    assert result.material is not None
+    assert result.material.persona == "staff_engineer"
+    assert [d.doc_id for d in result.material.documents] == ["readme", "listing"]
+    assert all(f.engine is EngineId.REPO for f in result.findings)
+
+
+def test_title_falls_back_to_the_target_name(tmp_path: Path) -> None:
+    write_files(tmp_path / "plain", {"main.py": "print(1)\n"})
+    ctx = EngineContext(workdir=tmp_path / "work", clock=CLOCK)
+    assert RepoEngine().analyze(route(str(tmp_path / "plain")), ctx).title == "plain"
+
+
+def test_url_needs_a_cloner(tmp_path: Path) -> None:
+    target = route("https://github.com/brambleford/ledgerly")
+    assert target.kind is TargetKind.REPO
+    with pytest.raises(InputError) as caught:
+        RepoEngine().analyze(target, EngineContext(workdir=tmp_path, clock=CLOCK))
+    assert "--offline" in caught.value.hint
+
+
+def test_url_is_cloned_into_the_workdir(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    write_files(source, FILES)
+    cloner = CopyCloner(source)
+    work = tmp_path / "work"
+    work.mkdir()
+    ctx = EngineContext(workdir=work, clock=CLOCK, cloner=cloner)
+    result = RepoEngine().analyze(route("https://github.com/brambleford/ledgerly"), ctx)
+    assert cloner.calls == [("https://github.com/brambleford/ledgerly", work / "repo")]
+    assert result.stages[0].name == "repo.clone"
+    assert result.stages[0].detail == "brambleford/ledgerly"
+    assert result.title == "Ledgerly toolkit"
+
+
+def test_cancellation_is_honoured(tmp_path: Path) -> None:
+    write_files(tmp_path / "r", FILES)
+    token = CancelToken()
+    token.cancel("user pressed stop")
+    ctx = EngineContext(workdir=tmp_path, clock=CLOCK, cancel=token)
+    with pytest.raises(AuditCancelledError):
+        RepoEngine().analyze(route(str(tmp_path / "r")), ctx)
+
+
+@pytest.mark.skipif(not git_available(), reason="git is not installed")
+def test_service_audits_a_git_repository(tmp_path: Path) -> None:
+    root = tmp_path / "ledgerly"
+    head = make_repo(root, FILES)
+    assert isinstance(engine_for(EngineId.REPO), RepoEngine)
+    report = AuditService(clock=CLOCK).audit(str(root))
+    assert report.engine is EngineId.REPO
+    assert report.target.kind is TargetKind.REPO
+    assert report.title == "Ledgerly toolkit"
+    assert f"git HEAD {head[:12]}, 1 commits" in report.notices[0]
+    assert {s.name for s in report.stages} >= {"route", "repo_forensics", "repo.walk", "repo.git"}
+    assert report.findings
+
+
+def test_service_passes_the_cloner_adapter(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    write_files(source, FILES)
+    cloner = CopyCloner(source)
+    service = AuditService(clock=CLOCK, adapters=Adapters(cloner=cloner))
+    report = service.audit("https://codeberg.org/brambleford/ledgerly")
+    assert report.title == "Ledgerly toolkit"
+    assert cloner.calls[0][0] == "https://codeberg.org/brambleford/ledgerly"
+    assert not cloner.calls[0][1].exists()  # the temporary workdir is removed afterwards

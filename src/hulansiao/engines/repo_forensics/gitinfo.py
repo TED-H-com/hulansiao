@@ -1,0 +1,281 @@
+"""Read-only git metadata of an audited repository.
+
+Only plumbing that never touches the index or the working tree runs (rev-parse, rev-list,
+log without patches, ls-tree, for-each-ref), so clean/smudge filters, textconv and fsmonitor
+hooks have no trigger; every configurable program is disabled again on the command line,
+which overrides the repository's own config. The environment is rebuilt from scratch with a
+temporary HOME, no system or global config, no pager, no prompts, no replace refs and no
+lazy fetch. The .git entry must be a directory inside the audited root, or a linked-worktree
+gitfile whose back-pointer names this root; a symlink or a gitfile that points anywhere else
+is not followed, so an audited folder cannot make the audit read another repository.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import stat
+import subprocess
+import tempfile
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Final
+
+from hulansiao.engines.repo_forensics.tree import read_regular
+
+GIT_TIMEOUT_S: Final = 30.0
+MAX_COMMITS: Final = 200
+GITFILE_MAX_BYTES: Final = 4096
+LS_TREE_MAX_BYTES: Final = 64 * 1024 * 1024
+HARDENING: Final = (
+    "core.fsmonitor=false",
+    "core.hooksPath=/dev/null",
+    "core.pager=cat",
+    "core.untrackedCache=false",
+    "core.sshCommand=/bin/false",
+    "core.askPass=/bin/false",
+    "credential.helper=",
+    "diff.external=",
+    "gpg.program=/bin/false",
+    "gpg.ssh.program=/bin/false",
+    "gpg.x509.program=/bin/false",
+    "log.showSignature=false",
+    "i18n.logOutputEncoding=UTF-8",
+    "protocol.allow=never",
+)
+_REGULAR_MODES: Final = frozenset({"100644", "100755"})
+_FIELD = "\x1f"
+
+
+@dataclass(frozen=True)
+class Commit:
+    sha: str
+    at: datetime
+    subject: str
+
+
+@dataclass(frozen=True)
+class GitInfo:
+    """What git says about HEAD. `available` is False when no history could be read."""
+
+    available: bool
+    note: str = ""
+    head: str | None = None
+    object_format: str = "sha1"
+    shallow: bool = False
+    commit_count: int = 0
+    commits: tuple[Commit, ...] = ()  # newest first, at most MAX_COMMITS
+    first_commit_at: datetime | None = None
+    tag_count: int = 0
+    blobs: Mapping[str, str] = field(default_factory=dict)  # path -> blob id at HEAD
+
+    def commit_for(self, path: str, data: bytes | None) -> str | None:
+        """HEAD when the working-tree bytes are exactly the blob committed at HEAD."""
+        if self.head is None or data is None:
+            return None
+        oid = self.blobs.get(path)
+        if oid is None or blob_oid(data, self.object_format) != oid:
+            return None
+        return self.head
+
+
+def blob_oid(data: bytes, object_format: str = "sha1") -> str:
+    """The id git gives a blob with these bytes (sha1 or sha256 object format)."""
+    hasher = hashlib.sha256() if object_format == "sha256" else hashlib.sha1(usedforsecurity=False)
+    hasher.update(b"blob %d\0" % len(data))
+    hasher.update(data)
+    return hasher.hexdigest()
+
+
+class GitMetadataError(Exception):
+    """git could not answer; the message is a neutral, path-free note for the report."""
+
+
+def locate_git_dir(root: Path) -> Path:
+    """The git directory of root, or GitMetadataError when it is absent or not trustworthy."""
+    entry = root / ".git"
+    try:
+        info = os.lstat(entry)
+    except FileNotFoundError as exc:
+        raise GitMetadataError("no .git directory, so git history was not inspected") from exc
+    except OSError as exc:
+        raise GitMetadataError(f"the .git entry cannot be read ({exc.strerror})") from exc
+    if stat.S_ISLNK(info.st_mode):
+        raise GitMetadataError("the .git entry is a symbolic link and was not followed")
+    if stat.S_ISDIR(info.st_mode):
+        return entry
+    if not stat.S_ISREG(info.st_mode) or info.st_size > GITFILE_MAX_BYTES:
+        raise GitMetadataError("the .git entry is neither a directory nor a gitfile")
+    return _linked_git_dir(root, entry)
+
+
+def _linked_git_dir(root: Path, gitfile: Path) -> Path:
+    data = read_regular(gitfile, GITFILE_MAX_BYTES)
+    text = data.decode("utf-8", "replace").strip() if data is not None else ""
+    if not text.startswith("gitdir:"):
+        raise GitMetadataError("the .git file is not a gitdir pointer")
+    pointer = Path(text.removeprefix("gitdir:").strip())
+    try:
+        git_dir = (pointer if pointer.is_absolute() else root / pointer).resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise GitMetadataError("the .git file points to a missing directory") from exc
+    if git_dir.is_relative_to(root):
+        return git_dir
+    # A linked worktree: <common>/.git/worktrees/<name>/gitdir names this root's .git file.
+    back = read_regular(git_dir / "gitdir", GITFILE_MAX_BYTES)
+    if back is not None:
+        named = Path(back.decode("utf-8", "replace").strip())
+        target = named if named.is_absolute() else git_dir / named
+        if os.path.normpath(target) == os.path.normpath(gitfile):
+            return git_dir
+    raise GitMetadataError(
+        "the .git file points outside the audited directory and was not followed"
+    )
+
+
+def read_git_info(root: Path, *, git: str = "git", timeout: float = GIT_TIMEOUT_S) -> GitInfo:
+    """Collect HEAD, history depth, tags and blob ids; never raises for git problems."""
+    try:
+        git_dir = locate_git_dir(root)
+    except GitMetadataError as exc:
+        return GitInfo(available=False, note=str(exc))
+    with tempfile.TemporaryDirectory(prefix="hulansiao-git-") as home:
+        runner = _Runner(git, git_dir, home, timeout)
+        try:
+            return _collect(runner)
+        except GitMetadataError as exc:
+            return GitInfo(available=False, note=str(exc))
+
+
+def _collect(runner: _Runner) -> GitInfo:
+    facts = runner.lines("rev-parse", "--show-object-format", "--is-shallow-repository")
+    if len(facts) < 2:
+        raise GitMetadataError("git did not report the repository format")
+    object_format, shallow = facts[0], facts[1] == "true"
+    head_lines = runner.lines("rev-parse", "--verify", "--quiet", "HEAD^{commit}", allow_fail=True)
+    if not head_lines:
+        note = "the repository has no commits yet"
+        return GitInfo(available=True, note=note, object_format=object_format, shallow=shallow)
+    head = head_lines[0]
+    counted = runner.lines("rev-list", "--count", head)
+    log = runner.lines(
+        "log",
+        f"--max-count={MAX_COMMITS}",
+        "--no-color",
+        "--no-decorate",
+        "--no-mailmap",
+        f"--format=%H{_FIELD}%cI{_FIELD}%s",
+        head,
+    )
+    roots = runner.lines("log", "--max-parents=0", "--format=%cI", head)
+    tags = runner.lines("for-each-ref", "--format=%(objectname)", "refs/tags")
+    return GitInfo(
+        available=True,
+        head=head,
+        object_format=object_format,
+        shallow=shallow,
+        commit_count=int(counted[0]) if counted and counted[0].isdigit() else len(log),
+        commits=tuple(_parse_commit(line) for line in log),
+        first_commit_at=min((_parse_date(r) for r in roots), default=None),
+        tag_count=len(tags),
+        blobs=_blobs(runner.run("ls-tree", "-r", "-z", "--full-tree", head)),
+    )
+
+
+def _parse_commit(line: str) -> Commit:
+    sha, at, subject = [*line.split(_FIELD, 2), "", ""][:3]
+    return Commit(sha=sha, at=_parse_date(at), subject=subject)
+
+
+def _parse_date(text: str) -> datetime:
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise GitMetadataError("git log returned an unexpected date") from exc
+
+
+def _blobs(listing: bytes) -> dict[str, str]:
+    blobs: dict[str, str] = {}
+    for record in listing.split(b"\0"):
+        meta, sep, raw_path = record.partition(b"\t")
+        if not sep:
+            continue
+        parts = meta.split(b" ")
+        if len(parts) == 3 and parts[1] == b"blob" and parts[0].decode() in _REGULAR_MODES:
+            blobs[raw_path.decode("utf-8", "surrogateescape")] = parts[2].decode()
+    return blobs
+
+
+@dataclass(frozen=True)
+class _Runner:
+    git: str
+    git_dir: Path
+    home: str
+    timeout: float
+
+    def run(self, *args: str, allow_fail: bool = False) -> bytes:
+        argv = [self.git, "--no-pager", "--no-replace-objects", f"--git-dir={self.git_dir}"]
+        for option in HARDENING:
+            argv += ["-c", option]
+        try:
+            done = subprocess.run(
+                [*argv, *args],
+                env=_env(self.home),
+                cwd=self.home,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=self.timeout,
+                check=False,
+            )
+        except FileNotFoundError as exc:
+            raise GitMetadataError(
+                "git is not installed, so git history was not inspected"
+            ) from exc
+        except subprocess.TimeoutExpired as exc:
+            raise GitMetadataError(f"git did not answer within {self.timeout:g} s") from exc
+        except OSError as exc:
+            raise GitMetadataError(f"git could not be started ({exc.strerror})") from exc
+        if done.returncode != 0:
+            if allow_fail:
+                return b""
+            raise GitMetadataError(_failure(done.stderr))
+        if len(done.stdout) > LS_TREE_MAX_BYTES:
+            raise GitMetadataError("git output exceeded the size limit")
+        return done.stdout
+
+    def lines(self, *args: str, allow_fail: bool = False) -> list[str]:
+        text = self.run(*args, allow_fail=allow_fail).decode("utf-8", "replace")
+        return [line for line in text.splitlines() if line]
+
+
+def _failure(stderr: bytes) -> str:
+    message = stderr.decode("utf-8", "replace").lower()
+    if "dubious ownership" in message:
+        return "git refused the repository because another user owns it; history not inspected"
+    if "not a git repository" in message:
+        return "the .git directory is not a valid repository; history not inspected"
+    return "git could not read the repository history"
+
+
+def _env(home: str) -> dict[str, str]:
+    return {
+        "PATH": os.environ.get("PATH", os.defpath),
+        "HOME": home,
+        "XDG_CONFIG_HOME": home,
+        "LC_ALL": "C",
+        "LANG": "C",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_ATTR_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_ASKPASS": "/bin/false",
+        "SSH_ASKPASS": "/bin/false",
+        "GIT_PAGER": "cat",
+        "PAGER": "cat",
+        "GIT_NO_LAZY_FETCH": "1",
+        "GIT_NO_REPLACE_OBJECTS": "1",
+        "GIT_OPTIONAL_LOCKS": "0",
+        "GIT_ADVICE": "0",
+    }
