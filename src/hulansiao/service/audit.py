@@ -260,11 +260,18 @@ class AuditService:
                 "add one).",
             )
         material = result.material
-        if material is None or not any(document.text.strip() for document in material.documents):
+        if material is None:
             return _SecondStage.skipped(
                 tick,
-                f"the {engine_id.value} engine prepared no text for an LLM review",
-                "No adversarial LLM review: the audited file has no text to review.",
+                f"the {engine_id.value} engine prepares no material for an LLM review",
+                f"No adversarial LLM review: the {engine_id.value} engine does not prepare text "
+                "for one.",
+            )
+        if not any(document.text.strip() for document in material.documents):
+            return _SecondStage.skipped(
+                tick,
+                "the audited material has no text",
+                "No adversarial LLM review: the audited material has no text to review.",
             )
         limit = deadline.seconds
         budget_s: float | None = None

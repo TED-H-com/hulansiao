@@ -12,7 +12,7 @@ import logging
 import threading
 import time
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -25,6 +25,7 @@ from hulansiao.core.errors import AuditCancelledError
 from hulansiao.core.models import (
     AuditReport,
     Basis,
+    EngineId,
     FindingTag,
     SlideAnchor,
     StageRecord,
@@ -38,7 +39,10 @@ from hulansiao.core.ports import (
     LLMResponse,
     ProgressEvent,
 )
+from hulansiao.core.router import Target
 from hulansiao.engines.adversarial import MAX_CONFIDENCE, STAGE
+from hulansiao.engines.base import EngineContext, EngineResult
+from hulansiao.engines.pptx_forensics import PptxEngine
 from hulansiao.mock_upstream.server import bind, bound_url, create_app
 from hulansiao.service import audit as audit_module
 from hulansiao.service.adapters import build_llm
@@ -105,6 +109,16 @@ class Broken:
 
     def stream(self, request: LLMRequest) -> Iterator[str]:
         raise RuntimeError(f"unexpected failure ({len(request.messages)} messages)")
+
+
+@dataclass
+class WithoutMaterial:
+    """The pptx engine as an engine that prepares nothing for the LLM stage would behave."""
+
+    engine_id: EngineId = EngineId.PPTX
+
+    def analyze(self, target: Target, ctx: EngineContext) -> EngineResult:
+        return replace(PptxEngine().analyze(target, ctx), material=None)
 
 
 @pytest.fixture
@@ -194,6 +208,38 @@ def test_without_a_provider_the_stage_is_skipped_with_a_notice(deck: Path) -> No
     assert (
         "No adversarial LLM review: no provider is configured (set HULANSIAO_LLM to add one)."
         in report.notices
+    )
+    assert all(FindingTag.LLM_FINDING not in f.tags for f in report.findings)
+
+
+def test_an_engine_without_llm_material_skips_the_stage_and_says_so(
+    deck: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("hulansiao.service.audit.engine_for", lambda engine_id: WithoutMaterial())
+    report = audit(deck, mock_llm("anthropic", tmp_path, AsgiBridge(create_app())))
+    record = stage(report)
+    assert (record.status, record.detail) == (
+        StageStatus.SKIPPED,
+        "the pptx_forensics engine prepares no material for an LLM review",
+    )
+    assert (
+        "No adversarial LLM review: the pptx_forensics engine does not prepare text for one."
+        in report.notices
+    )
+    assert deterministic_ids(report) == deterministic_ids(audit(deck, None))
+
+
+def test_material_without_text_skips_the_stage(tmp_path: Path) -> None:
+    blank = tmp_path / "blank.pptx"
+    blank.write_bytes(build_deck((SlideSpec(""), SlideSpec("")), title="Untitled"))
+    report = audit(blank, mock_llm("openai", tmp_path, AsgiBridge(create_app())))
+    record = stage(report)
+    assert (record.status, record.detail) == (
+        StageStatus.SKIPPED,
+        "the audited material has no text",
+    )
+    assert (
+        "No adversarial LLM review: the audited material has no text to review." in report.notices
     )
     assert all(FindingTag.LLM_FINDING not in f.tags for f in report.findings)
 
