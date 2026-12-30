@@ -18,6 +18,7 @@ from typing import Final
 
 from tree_sitter import Parser
 
+from hulansiao.engines.repo_forensics.imports import ImportRef, python_imports, script_imports
 from hulansiao.engines.repo_forensics.jsast import analyze_script
 from hulansiao.engines.repo_forensics.layout import is_test_path, language_of
 from hulansiao.engines.repo_forensics.pyast import analyze_python
@@ -77,6 +78,7 @@ class FileFacts:
     classes: list[ClassInfo]
     handlers: list[HandlerInfo]
     suite: list[SuiteProblem] = field(default_factory=list)  # test files only
+    imports: list[ImportRef] = field(default_factory=list)
 
 
 @dataclass
@@ -223,9 +225,11 @@ def _facts(src: Source) -> FileFacts:
     if src.language == "python":
         functions, classes = analyze_python(src)
         suite = analyze_python_tests(src) if tests else []
+        imports = python_imports(src)
     else:
         functions, classes, handlers = analyze_script(src)
         suite = analyze_script_tests(src) if tests else []
+        imports = script_imports(src)
     return FileFacts(
         path=src.path,
         language=src.language,
@@ -235,6 +239,7 @@ def _facts(src: Source) -> FileFacts:
         classes=classes,
         handlers=handlers,
         suite=suite,
+        imports=imports,
     )
 
 

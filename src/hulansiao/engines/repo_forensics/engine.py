@@ -26,6 +26,7 @@ from hulansiao.engines.repo_forensics.gitinfo import read_git_info
 from hulansiao.engines.repo_forensics.hygiene import hygiene_findings
 from hulansiao.engines.repo_forensics.layout import language_of
 from hulansiao.engines.repo_forensics.markdown import parse_markdown
+from hulansiao.engines.repo_forensics.reach import reach_findings
 from hulansiao.engines.repo_forensics.smells import code_findings
 from hulansiao.engines.repo_forensics.snapshot import GIT_LOG_DOCUMENT, LISTING_DOCUMENT, Snapshot
 from hulansiao.engines.repo_forensics.tree import SkipReason, walk_repo
@@ -84,6 +85,13 @@ class RepoEngine:
         findings.extend(code.findings)
         records.append(_record("repo.code", f"{len(code.findings)} findings", tick))
 
+        ctx.step("repo.reach", "following imports from the entry points", 0.7)
+        tick = time.perf_counter()
+        reach = reach_findings(snap, index)
+        findings.extend(reach.findings)
+        detail = f"{len(reach.entries)} entry points, {len(reach.reached)} modules reached"
+        records.append(_record("repo.reach", detail, tick))
+
         ctx.step("repo.ci", "checking whether CI runs the tests and can fail", 0.8)
         tick = time.perf_counter()
         ci = ci_findings(snap)
@@ -98,7 +106,13 @@ class RepoEngine:
         return EngineResult(
             title=title_of(snap),
             findings=dedupe(findings),
-            notices=(*notices(snap), *index_notices(index), *code.notices, *ci.notices),
+            notices=(
+                *notices(snap),
+                *index_notices(index),
+                *code.notices,
+                *reach.notices,
+                *ci.notices,
+            ),
             stages=tuple(records),
             target_sha256=tree.digest,
             target_size=tree.total_bytes,
