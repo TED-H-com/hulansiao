@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -203,3 +204,25 @@ def test_walk_rejects_missing_and_file_roots(tmp_path: Path) -> None:
     write_files(tmp_path, {"file.py": "x\n"})
     with pytest.raises(InputError):
         walk_repo(tmp_path / "file.py", Limits())
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs a file system that takes any name bytes")
+def test_names_that_are_not_utf8_are_read_and_labelled_with_a_replacement_character(
+    tmp_path: Path,
+) -> None:
+    folder = os.fsdecode(b"src\x9b")
+    write_files(
+        tmp_path,
+        {
+            f"{folder}/plan.py": "x = 1\n",
+            f"{folder}/.gitignore": "*.log\n",
+            f"{folder}/debug.log": "noise\n",
+            os.fsdecode(b"run\xff.py"): "y = 2\n",
+        },
+    )
+    tree = walk_repo(tmp_path, Limits())
+    files = {f.path: f for f in tree.files}
+    assert set(files) == {"run\ufffd.py", "src\ufffd/.gitignore", "src\ufffd/plan.py"}
+    assert files["src\ufffd/plan.py"].text == "x = 1\n"
+    assert files["run\ufffd.py"].text == "y = 2\n"
+    assert len(tree.digest) == 64

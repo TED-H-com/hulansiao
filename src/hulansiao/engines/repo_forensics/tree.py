@@ -23,6 +23,7 @@ from typing import Final
 
 from hulansiao.core.errors import InputError
 from hulansiao.core.limits import Limits
+from hulansiao.core.models import valid_unicode
 
 DEFAULT_IGNORED_DIRS: Final = frozenset(
     {
@@ -290,22 +291,25 @@ def walk_repo(root: Path, limits: Limits) -> RepoTree:
         subdirs: list[str] = []
         for entry in entries:
             rel = f"{rel_dir}/{entry.name}" if rel_dir else entry.name
+            # `rel` opens the file; `label` names it in reports. A name that is not UTF-8 holds
+            # lone surrogates, which no report can encode, so the label shows U+FFFD instead.
+            label = valid_unicode(rel)
             if entry.is_dir(follow_symlinks=False):
                 if (
                     entry.name in DEFAULT_IGNORED_DIRS
                     or entry.name.endswith(".egg-info")
-                    or is_ignored(rules, rel, is_dir=True)
+                    or is_ignored(rules, label, is_dir=True)
                 ):
-                    walk.pruned.append(rel)
+                    walk.pruned.append(label)
                 else:
                     subdirs.append(rel)
                 continue
-            if entry.name == ".git" or is_ignored(rules, rel, is_dir=False):
+            if entry.name == ".git" or is_ignored(rules, label, is_dir=False):
                 continue
             if len(walk.files) >= limits.repo_max_files:
                 walk.truncated = True
                 break
-            walk.files.append(_inventory(walk, entry, rel))
+            walk.files.append(_inventory(walk, entry, label))
         stack.extend((sub, rules) for sub in reversed(subdirs))
     files = tuple(sorted(walk.files, key=lambda f: f.path))
     return RepoTree(
@@ -327,7 +331,9 @@ def _dir_rules(base: Path, rel_dir: str) -> list[IgnoreRule]:
     if not stat.S_ISREG(info.st_mode) or info.st_size > GITIGNORE_MAX_BYTES:
         return []
     data = read_regular(path, GITIGNORE_MAX_BYTES)
-    return parse_gitignore(data.decode("utf-8", "replace"), rel_dir) if data is not None else []
+    if data is None:
+        return []
+    return parse_gitignore(data.decode("utf-8", "replace"), valid_unicode(rel_dir))
 
 
 def _inventory(walk: _Walk, entry: os.DirEntry[str], rel: str) -> RepoFile:

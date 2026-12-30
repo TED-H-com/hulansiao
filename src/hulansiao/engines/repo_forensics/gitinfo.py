@@ -23,6 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Final
 
+from hulansiao.core.models import valid_unicode
 from hulansiao.engines.repo_forensics.tree import read_regular
 
 GIT_TIMEOUT_S: Final = 30.0
@@ -204,7 +205,8 @@ def _blobs(listing: bytes) -> dict[str, str]:
             continue
         parts = meta.split(b" ")
         if len(parts) == 3 and parts[1] == b"blob" and parts[0].decode() in _REGULAR_MODES:
-            blobs[raw_path.decode("utf-8", "surrogateescape")] = parts[2].decode()
+            # Keyed like RepoFile.path: a name that is not UTF-8 shows U+FFFD (see walk_repo).
+            blobs[valid_unicode(raw_path.decode("utf-8", "surrogateescape"))] = parts[2].decode()
     return blobs
 
 

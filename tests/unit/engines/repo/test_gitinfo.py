@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -214,3 +216,12 @@ def test_failure_notes_are_neutral_and_path_free(stderr: bytes, expected: str) -
     note = _failure(stderr)
     assert expected in note
     assert "/x" not in note
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs a file system that takes any name bytes")
+def test_blobs_named_in_bytes_that_are_not_utf8_match_the_walked_names(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    head = make_repo(root, {os.fsdecode(b"plan\x9b.py"): "x = 1\n"})
+    info = read_git_info(root)
+    assert set(info.blobs) == {"plan\ufffd.py"}
+    assert info.commit_for("plan\ufffd.py", b"x = 1\n") == head
