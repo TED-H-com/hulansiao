@@ -64,6 +64,7 @@ def test_notices_and_material_include_the_facts(tmp_path: Path) -> None:
         "Read 3 figures (1 shown on slides, tables or charts; 2 only in notes, comments or "
         "embedded workbooks)."
     )
+    assert any(n.startswith("File metadata: ") for n in result.notices)
     assert result.material is not None
     documents = {d.doc_id: d for d in result.material.documents}
     assert {"slide-1", "notes-1", "slide-2", "facts"} <= set(documents)

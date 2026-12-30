@@ -29,6 +29,11 @@ from hulansiao.engines.pptx_forensics.deck import Deck, read_deck
 from hulansiao.engines.pptx_forensics.dual_track import dual_track_findings
 from hulansiao.engines.pptx_forensics.embedded import embedded_findings
 from hulansiao.engines.pptx_forensics.facts import FactTable, extract_facts
+from hulansiao.engines.pptx_forensics.ghosts import (
+    comment_findings,
+    ghost_findings,
+    metadata_notices,
+)
 from hulansiao.engines.pptx_forensics.metric_switch import metric_switch_findings
 from hulansiao.engines.pptx_forensics.pagination import hidden_slide_findings, pagination_findings
 from hulansiao.engines.pptx_forensics.same_store import same_store_findings
@@ -51,6 +56,7 @@ def _deck_only(check: Callable[[Deck], list[Finding]]) -> Detector:
 DETECTORS: Final[tuple[tuple[str, str, Detector], ...]] = (
     ("pptx.pagination", "checking typed page numbers", _deck_only(pagination_findings)),
     ("pptx.hidden", "checking hidden slides", _deck_only(hidden_slide_findings)),
+    ("pptx.ghosts", "checking statistics, sections and orphaned comments", ghost_findings),
     ("pptx.slide_notes", "comparing slides with their speaker notes", dual_track_findings),
     ("pptx.windows", "comparing measurement windows", window_findings),
     ("pptx.short_sample", "checking short samples stretched to a year", short_sample_findings),
@@ -61,6 +67,7 @@ DETECTORS: Final[tuple[tuple[str, str, Detector], ...]] = (
     ("pptx.metric_switch", "checking revenue and GMV labels", metric_switch_findings),
     ("pptx.embedded", "comparing charts with their embedded workbooks", embedded_findings),
     ("pptx.crop", "checking cropped pictures", crop_findings),
+    ("pptx.comments", "reading reviewer comments", comment_findings),
 )
 
 FINANCIAL_TERMS: Final = tuple(
@@ -117,6 +124,7 @@ class PptxEngine:
             findings.extend(detector(deck, facts))
         labels = (ReportLabel.FINANCIAL_DECK,) if is_financial(deck) else ()
         notices = [inventory(deck), fact_summary(facts)]
+        notices.extend(metadata_notices(deck, ctx.clock.today()))
         notices.extend(deck.problems)
         return EngineResult(
             title=deck.title or name,
