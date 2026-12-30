@@ -72,6 +72,7 @@ from hulansiao.engines.repo_forensics.syntax import (
     FunctionInfo,
 )
 from hulansiao.engines.repo_forensics.tree import RepoFile
+from hulansiao.engines.repo_forensics.wording import agree, counted
 
 #: Claim findings reported; headline claims and unbacked claims come first.
 CAP_CLAIMS: Final = 12
@@ -966,9 +967,10 @@ def claim_findings(
         c.mentioned_in(claim.text) for claim in claims for c in CONCEPTS
     ):
         out.notices.append(
-            f"Only {parsed} of {total} source files outside tests were parsed (hulansiao parses "
-            "Python, JavaScript and TypeScript, not minified bundles), so capabilities the "
-            "README names were not looked for in the rest."
+            f"Only {parsed} of {counted(total, 'source file')} outside tests "
+            f"{agree(parsed, 'was', 'were')} parsed (hulansiao parses Python, JavaScript and "
+            "TypeScript, not minified bundles), so capabilities the README names were not "
+            "looked for in the rest."
         )
     ranked = sorted(
         enumerate(results),
@@ -1121,6 +1123,23 @@ def _confidence(aspect: _Aspect) -> float:
     return DEAD_CONFIDENCE
 
 
+def _feature_note(total: int, unbacked: int) -> str:
+    """How the feature claims fared, after the sentence saying no headline claim is backed."""
+    if total == 0:
+        return ""
+    if total == 1:
+        fared = "is not backed either" if unbacked else "matches implemented code"
+        return f" The feature claim checked {fared}."
+    if unbacked == 0:
+        return f" The {total} feature claims checked match implemented code."
+    if unbacked == total:
+        return f" None of the {total} feature claims checked is backed either."
+    return (
+        f" {unbacked} of the {total} feature claims checked {agree(unbacked, 'is', 'are')} "
+        "not backed either."
+    )
+
+
 def _vaporware(
     snap: Snapshot, readme: RepoFile, results: Sequence[_Result], disclosure: _Disclosure | None
 ) -> Finding | None:
@@ -1140,10 +1159,13 @@ def _vaporware(
     ]
     others = [r for r in results if r.claim.impact is not ImpactTier.CORE_THESIS]
     unbacked = sum(1 for r in others if r.verdict is not Verdict.VERIFIED)
-    supporting = (
-        f" {unbacked} of the {len(others)} feature claims checked are not backed either."
-        if others
-        else ""
+    headline = (
+        f"the headline claim checked in {readme.path} is not backed by working code"
+        if len(core) == 1
+        else (
+            f"none of the {len(core)} headline claims checked in {readme.path} is backed by "
+            "working code"
+        )
     )
     evidence: list[EvidenceAnchor] = [
         snap.anchor(readme, result.claim.line_start, result.claim.line_end) for result in core[:3]
@@ -1168,10 +1190,9 @@ def _vaporware(
         basis=Basis.PROBABILISTIC,
         confidence=VAPORWARE_CONFIDENCE,
         explanation=(
-            f"As of {snap.as_of}, none of the {len(core)} headline claims checked in "
-            f"{readme.path} is backed by working code: "
-            f"{'; '.join(reasons)}.{supporting} Flag for human review: the README may describe "
-            "planned work, or the implementation may live in another repository."
+            f"As of {snap.as_of}, {headline}: {'; '.join(reasons)}."
+            f"{_feature_note(len(others), unbacked)} Flag for human review: the README may "
+            "describe planned work, or the implementation may live in another repository."
         ),
         evidence=evidence,
         claim_anchors=evidence[:1],

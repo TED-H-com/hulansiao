@@ -227,7 +227,7 @@ def test_vaporware_summary_finding(tmp_path: Path) -> None:
         "As of 2026-12-30, none of the 2 headline claims checked in README.md is backed by "
         "working code"
     ) in summary.explanation
-    assert "2 of the 2 feature claims checked are not backed either." in summary.explanation
+    assert "None of the 2 feature claims checked is backed either." in summary.explanation
     assert _spans(summary)[:3] == [
         ("README.md", 1, 1),
         ("README.md", 3, 4),

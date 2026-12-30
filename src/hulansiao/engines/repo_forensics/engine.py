@@ -31,6 +31,7 @@ from hulansiao.engines.repo_forensics.reach import reach_findings
 from hulansiao.engines.repo_forensics.smells import code_findings
 from hulansiao.engines.repo_forensics.snapshot import GIT_LOG_DOCUMENT, LISTING_DOCUMENT, Snapshot
 from hulansiao.engines.repo_forensics.tree import SkipReason, walk_repo
+from hulansiao.engines.repo_forensics.wording import agree, counted
 
 CLONE_DIR: Final = "repo"
 _SKIP_WORDS: Final = {
@@ -60,20 +61,21 @@ class RepoEngine:
         ctx.step("repo.walk", f"listing the files of {name}", 0.1)
         tick = time.perf_counter()
         tree = walk_repo(root, ctx.limits)
-        records.append(_record("repo.walk", f"{len(tree.files)} files", tick))
+        records.append(_record("repo.walk", counted(len(tree.files), "file"), tick))
 
         ctx.step("repo.git", "reading git metadata", 0.15)
         tick = time.perf_counter()
         git = read_git_info(tree.root)
         status = StageStatus.RAN if git.available else StageStatus.SKIPPED
-        detail = f"{git.commit_count} commits" if git.available else git.note
+        detail = counted(git.commit_count, "commit") if git.available else git.note
         records.append(_record("repo.git", detail, tick, status))
         snap = Snapshot(tree=tree, git=git, audit_date=ctx.clock.today(), name=name)
 
         ctx.step("repo.parse", "parsing Python, JavaScript and TypeScript sources", 0.2)
         tick = time.perf_counter()
         index = build_index(tree, ctx.cancel.raise_if_cancelled)
-        records.append(_record("repo.parse", f"{len(index.files)} source files parsed", tick))
+        parsed = f"{counted(len(index.files), 'source file')} parsed"
+        records.append(_record("repo.parse", parsed, tick))
 
         findings: list[Finding] = []
         ctx.step(
@@ -84,20 +86,21 @@ class RepoEngine:
         tick = time.perf_counter()
         code = code_findings(snap, index)
         findings.extend(code.findings)
-        records.append(_record("repo.code", f"{len(code.findings)} findings", tick))
+        records.append(_record("repo.code", counted(len(code.findings), "finding"), tick))
 
         ctx.step("repo.reach", "following imports from the entry points", 0.7)
         tick = time.perf_counter()
         reach = reach_findings(snap, index)
         findings.extend(reach.findings)
-        detail = f"{len(reach.entries)} entry points, {len(reach.reached)} modules reached"
+        entries = counted(len(reach.entries), "entry point")
+        detail = f"{entries}, {counted(len(reach.reached), 'module')} reached"
         records.append(_record("repo.reach", detail, tick))
 
         ctx.step("repo.ci", "checking whether CI runs the tests and can fail", 0.8)
         tick = time.perf_counter()
         ci = ci_findings(snap)
         findings.extend(ci.findings)
-        records.append(_record("repo.ci", f"{len(ci.findings)} findings", tick))
+        records.append(_record("repo.ci", counted(len(ci.findings), "finding"), tick))
 
         ctx.step("repo.claims", "matching README claims to the code", 0.85)
         tick = time.perf_counter()
@@ -106,7 +109,7 @@ class RepoEngine:
         records.append(
             _record(
                 "repo.claims",
-                f"{claims.read} README claims read, {claims.checked} matched to code",
+                f"{counted(claims.read, 'README claim')} read, {claims.checked} matched to code",
                 tick,
             )
         )
@@ -115,7 +118,7 @@ class RepoEngine:
         tick = time.perf_counter()
         hygiene = hygiene_findings(snap)
         findings.extend(hygiene)
-        records.append(_record("repo.hygiene", f"{len(hygiene)} findings", tick))
+        records.append(_record("repo.hygiene", counted(len(hygiene), "finding"), tick))
         return EngineResult(
             title=title_of(snap),
             findings=dedupe(findings),
@@ -169,7 +172,7 @@ def notices(snap: Snapshot) -> tuple[str, ...]:
     tree, git = snap.tree, snap.git
     read = sum(1 for f in tree.files if f.data is not None)
     counts = Counter(f.skipped for f in tree.files if f.skipped is not None)
-    parts = [f"Inspected {len(tree.files)} files ({read} read"]
+    parts = [f"Inspected {counted(len(tree.files), 'file')} ({read} read"]
     if counts:
         skipped = ", ".join(f"{n} {_SKIP_WORDS[reason]}" for reason, n in sorted(counts.items()))
         parts.append(f"; not read: {skipped}")
@@ -184,7 +187,7 @@ def notices(snap: Snapshot) -> tuple[str, ...]:
         more = f" and {len(shown) - 8} more" if len(shown) > 8 else ""
         parts.append(f"; skipped directories {', '.join(shown[:8])}{more}")
     if git.head is not None:
-        parts.append(f"; git HEAD {git.head[:12]}, {git.commit_count} commits")
+        parts.append(f"; git HEAD {git.head[:12]}, {counted(git.commit_count, 'commit')}")
     out = ["".join(parts) + "."]
     if tree.truncated:
         out.append(
@@ -198,8 +201,9 @@ def notices(snap: Snapshot) -> tuple[str, ...]:
     absent = _absent_tracked(snap)
     if absent:
         out.append(
-            f"{absent} files tracked at HEAD are not in the working tree (deleted, or not "
-            "checked out because they exceed the per-file size limit)."
+            f"{counted(absent, 'file')} tracked at HEAD {agree(absent, 'is', 'are')} not in the "
+            "working tree (deleted, or not checked out because "
+            f"{agree(absent, 'it exceeds', 'they exceed')} the per-file size limit)."
         )
     return tuple(out)
 

@@ -109,8 +109,8 @@ def test_syntax_errors_are_reported(tmp_path: Path) -> None:
     assert index.files["broken.py"].syntax_errors
     assert index_notices(index) == [
         (
-            "1 source files contain syntax the parser could not read (first: broken.py); code "
-            "findings in them may be incomplete."
+            "1 source file contains syntax the parser could not read (broken.py); code "
+            "findings in it may be incomplete."
         )
     ]
 

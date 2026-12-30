@@ -35,6 +35,7 @@ from hulansiao.engines.repo_forensics.layout import (
 from hulansiao.engines.repo_forensics.markdown import parse_markdown
 from hulansiao.engines.repo_forensics.snapshot import Snapshot
 from hulansiao.engines.repo_forensics.tree import RepoFile
+from hulansiao.engines.repo_forensics.wording import agree, counted
 
 MIN_HISTORY_COMMITS: Final = 10
 MIN_HISTORY_DAYS: Final = 14
@@ -251,13 +252,13 @@ def _tests(snap: Snapshot) -> list[Finding]:
     return [
         _finding(
             check="tests",
-            title=f"Automated tests present ({len(tests)} files)",
+            title=f"Automated tests present ({counted(len(tests), 'file')})",
             claim=claim,
             present=True,
             impact=ImpactTier.SUPPORTING_DETAIL,
             explanation=(
-                f"{len(tests)} test files were found, for example {first.path}. Whether they "
-                "test the real code is checked separately."
+                f"Found {counted(len(tests), 'test file')}, for example {first.path}. Whether "
+                "the tests exercise the real code is checked separately."
             ),
             evidence=[snap.anchor(first, line)],
             trace={"test_files": [f.path for f in tests[:50]]},
@@ -294,8 +295,8 @@ def _ci(snap: Snapshot) -> list[Finding]:
             present=True,
             impact=ImpactTier.BACKGROUND_TRIVIA,
             explanation=(
-                f"{len(configs)} CI configuration files were found. Whether the jobs can fail "
-                "is checked separately."
+                f"Found {counted(len(configs), 'CI configuration file')}. Whether the jobs can "
+                "fail is checked separately."
             ),
             evidence=[snap.anchor(file, first)],
             trace={"ci_files": [f.path for f, _ in configs[:20]]},
@@ -326,20 +327,25 @@ def _lockfiles(snap: Snapshot) -> list[Finding]:
         line = next((n for n, t in enumerate(file.lines, 1) if _DEPENDENCY_LINE.search(t)), 1)
         missing.append((file, line))
     if missing:
-        names = ", ".join(f.path for f, _ in missing[:MAX_ANCHORS])
+        shown = missing[:MAX_ANCHORS]
+        names = ", ".join(f.path for f, _ in shown)
+        if len(missing) > len(shown):
+            names += f" and {len(missing) - len(shown)} more"
+        count = len(missing)
         return [
             _finding(
                 check="lockfile",
-                title=f"No lockfile for {len(missing)} dependency manifest(s)",
+                title=f"No lockfile for {counted(count, 'dependency manifest')}",
                 claim=claim,
                 present=False,
                 impact=ImpactTier.BACKGROUND_TRIVIA,
                 explanation=(
-                    f"{names} declare dependencies, but no lockfile (uv.lock, poetry.lock, "
-                    "package-lock.json, yarn.lock, Cargo.lock and similar) or fully pinned "
-                    f"requirements file was found next to them as of {snap.as_of}."
+                    f"{names} {agree(count, 'declares', 'declare')} dependencies, but no lockfile "
+                    "(uv.lock, poetry.lock, package-lock.json, yarn.lock, Cargo.lock and similar) "
+                    "or fully pinned requirements file was found next to "
+                    f"{agree(count, 'it', 'them')} as of {snap.as_of}."
                 ),
-                evidence=[snap.anchor(f, line) for f, line in missing[:MAX_ANCHORS]],
+                evidence=[snap.anchor(f, line) for f, line in shown],
             )
         ]
     if not locked:
@@ -521,12 +527,20 @@ def _history(snap: Snapshot) -> list[Finding]:
     newest = git.commits[0].at
     oldest = git.first_commit_at or git.commits[-1].at
     days = max(0, (newest.date() - oldest.date()).days)
-    span = f"{git.commit_count} commits over {days} days"
+    first_day, last_day = oldest.date().isoformat(), newest.date().isoformat()
+    commits = counted(git.commit_count, "commit")
+    if git.commit_count == 1:
+        span = commits
+    elif first_day == last_day:
+        span = f"{commits} on one day"
+    else:
+        span = f"{commits} over {counted(days, 'day')}"
     deep = git.commit_count >= MIN_HISTORY_COMMITS and days >= MIN_HISTORY_DAYS
-    explanation = (
-        f"git log shows {git.commit_count} commits from {oldest.date().isoformat()} to "
-        f"{newest.date().isoformat()} (audit date {snap.as_of})."
-    )
+    if first_day != last_day:
+        dated = f" from {first_day} to {last_day}"
+    else:
+        dated = f", {agree(git.commit_count, 'dated', 'all dated')} {first_day}"
+    explanation = f"git log shows {commits}{dated} (audit date {snap.as_of})."
     if not deep:
         explanation += (
             " A short history is common for code imported in one step; on its own it neither "

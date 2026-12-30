@@ -38,6 +38,7 @@ from hulansiao.engines.repo_forensics.testsuite import (
     analyze_script_tests,
 )
 from hulansiao.engines.repo_forensics.tree import RepoFile, RepoTree
+from hulansiao.engines.repo_forensics.wording import agree, counted
 
 INDEX_BUDGET_S: Final = 120.0
 _HEADER_LINES: Final = 10
@@ -270,17 +271,24 @@ def index_notices(index: CodeIndex) -> list[str]:
     if index.unparsed:
         counts = Counter(index.unparsed.values())
         reasons = ", ".join(f"{n} {reason}" for reason, n in sorted(counts.items()))
+        unparsed = len(index.unparsed)
         out.append(
-            f"{len(index.unparsed)} source files were not parsed ({reasons}); code findings "
-            "do not cover them."
+            f"{counted(unparsed, 'source file')} {agree(unparsed, 'was', 'were')} not parsed "
+            f"({reasons}); code findings do not cover {agree(unparsed, 'it', 'them')}."
         )
     broken = sorted(path for path, facts in index.files.items() if facts.syntax_errors)
     if broken:
+        errors = len(broken)
+        where = broken[0] if errors == 1 else f"first: {broken[0]}"
         out.append(
-            f"{len(broken)} source files contain syntax the parser could not read (first: "
-            f"{broken[0]}); code findings in them may be incomplete."
+            f"{counted(errors, 'source file')} {agree(errors, 'contains', 'contain')} syntax the "
+            f"parser could not read ({where}); code findings in {agree(errors, 'it', 'them')} "
+            "may be incomplete."
         )
     generated = sum(1 for facts in index.files.values() if facts.generated)
     if generated:
-        out.append(f"{generated} generated source files were not audited for stubs.")
+        out.append(
+            f"{counted(generated, 'generated source file')} {agree(generated, 'was', 'were')} "
+            "not audited for stubs."
+        )
     return out

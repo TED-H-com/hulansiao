@@ -92,8 +92,8 @@ def test_code_findings_and_parse_notices_reach_the_result(tmp_path: Path) -> Non
     result = RepoEngine().analyze(route(str(root)), ctx)
     stubs = [f for f in result.findings if f.detector == "repo.code.stub"]
     assert [f.title for f in stubs] == ["forecast only contains pass"]
-    assert result.stages[3].detail == "1 findings"
-    assert any("(first: ledgerly/broken.py)" in notice for notice in result.notices)
+    assert result.stages[3].detail == "1 finding"
+    assert any("(ledgerly/broken.py)" in notice for notice in result.notices)
 
 
 def test_title_falls_back_to_the_target_name(tmp_path: Path) -> None:
@@ -142,7 +142,7 @@ def test_service_audits_a_git_repository(tmp_path: Path) -> None:
     assert report.engine is EngineId.REPO
     assert report.target.kind is TargetKind.REPO
     assert report.title == "Ledgerly toolkit"
-    assert f"git HEAD {head[:12]}, 1 commits" in report.notices[0]
+    assert f"git HEAD {head[:12]}, 1 commit" in report.notices[0]
     assert {s.name for s in report.stages} >= {"route", "repo_forensics", "repo.walk", "repo.git"}
     assert report.findings
 

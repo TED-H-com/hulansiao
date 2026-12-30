@@ -132,6 +132,10 @@ def test_echo_only_job_is_reported(tmp_path: Path) -> None:
         (WORKFLOW, 11, 11),
         (WORKFLOW, 8, 8),
     ]
+    assert (
+        "runs 3 commands as of 2026-12-30, and none of them tests, builds or checks the code: "
+        "they set up the environment and print messages such as `Running quality checks...`."
+    ) in finding.explanation
     assert "It succeeds whatever the code does." in finding.explanation
     assert "Test commands are commented out: .github/workflows/ci.yml:8 `pytest -q`" in (
         finding.explanation
@@ -153,6 +157,10 @@ def test_jenkins_stage_that_only_echoes(tmp_path: Path) -> None:
     finding = _by_detector(_run(tmp_path, {"Jenkinsfile": jenkinsfile}))["echo_only"]
     assert finding.title == "CI stage Test only prints messages"
     assert _spans(finding) == [("Jenkinsfile", 3, 3), ("Jenkinsfile", 5, 5)]
+    assert (
+        "runs 1 command as of 2026-12-30, and it does not test, build or check the code: it "
+        "prints messages such as"
+    ) in finding.explanation
 
 
 def test_starter_workflow_left_as_generated_only_prints(tmp_path: Path) -> None:
@@ -240,7 +248,7 @@ def test_ci_without_a_test_command(tmp_path: Path) -> None:
     assert finding.claim.text == "Continuous integration runs the automated tests"
     assert (finding.basis, finding.confidence) == (Basis.PROBABILISTIC, 0.7)
     assert _spans(finding) == [(WORKFLOW, 6, 6), (WORKFLOW, 8, 8), ("tests/test_ledger.py", 1, 2)]
-    assert "1 test file(s) (tests/test_ledger.py)" in finding.explanation
+    assert "1 test file (tests/test_ledger.py)" in finding.explanation
     assert "Test commands are commented out" in finding.explanation
 
 

@@ -142,7 +142,8 @@ def test_missing_lockfiles_anchor_the_dependency_lines(tmp_path: Path) -> None:
     assert finding.verdict is Verdict.UNVERIFIED_BOAST
     anchors = [(a.path, a.line_start) for a in finding.evidence if isinstance(a, FileLinesAnchor)]
     assert anchors == [("pyproject.toml", 3), ("web/package.json", 3)]
-    assert finding.title == "No lockfile for 2 dependency manifest(s)"
+    assert finding.title == "No lockfile for 2 dependency manifests"
+    assert finding.explanation.startswith("pyproject.toml, web/package.json declare dependencies")
 
 
 def test_lockfile_in_parent_and_pinned_requirements(tmp_path: Path) -> None:
@@ -208,6 +209,27 @@ def test_history_depth(tmp_path: Path) -> None:
     finding = _by_check(deep)["history"]
     assert finding.verdict is Verdict.VERIFIED
     assert finding.title == "Development history visible (10 commits over 26 days)"
+
+
+@pytest.mark.skipif(not git_available(), reason="git is not installed")
+def test_history_of_one_commit_or_one_day(tmp_path: Path) -> None:
+    one = tmp_path / "one"
+    make_repo(one, {"a.py": "x = 1\n"}, when="2026-03-02T09:00:00+00:00")
+    finding = _by_check(one)["history"]
+    assert finding.title == "Short visible history (1 commit)"
+    assert finding.explanation.startswith(
+        "git log shows 1 commit, dated 2026-03-02 (audit date 2026-12-30)."
+    )
+
+    day = tmp_path / "day"
+    make_repo(day, {"a.py": "x = 1\n"}, when="2026-03-02T09:00:00+00:00")
+    write_files(day, {"b.py": "y = 2\n"})
+    commit_all(day, "Second", when="2026-03-02T17:00:00+00:00")
+    finding = _by_check(day)["history"]
+    assert finding.title == "Short visible history (2 commits on one day)"
+    assert finding.explanation.startswith(
+        "git log shows 2 commits, all dated 2026-03-02 (audit date 2026-12-30)."
+    )
 
 
 @pytest.mark.skipif(not git_available(), reason="git is not installed")

@@ -310,7 +310,7 @@ def _fake_data(snap: Snapshot, fn: FunctionInfo) -> Finding | None:
     if inputs:
         basis, confidence = Basis.DETERMINISTIC, DETERMINISTIC_CONFIDENCE
         why = (
-            f"takes {inputs} but returns the literal written at lines "
+            f"takes {inputs} but returns the literal written at "
             f"{_lines(literal)}{_fields(literal)} without using it, so every call yields the "
             "same data"
         )
@@ -318,7 +318,7 @@ def _fake_data(snap: Snapshot, fn: FunctionInfo) -> Finding | None:
         basis, confidence = Basis.PROBABILISTIC, HEURISTIC_CONFIDENCE
         why = (
             "has a name that promises computed or retrieved data, but it returns the literal "
-            f"written at lines {_lines(literal)}{_fields(literal)}"
+            f"written at {_lines(literal)}{_fields(literal)}"
         )
     return _finding(
         snap,
@@ -346,8 +346,8 @@ def _inputs(fn: FunctionInfo) -> str:
 
 def _lines(literal: Literal) -> str:
     if literal.line_start == literal.line_end:
-        return str(literal.line_start)
-    return f"{literal.line_start}-{literal.line_end}"
+        return f"line {literal.line_start}"
+    return f"lines {literal.line_start}-{literal.line_end}"
 
 
 def _fields(literal: Literal) -> str:
@@ -372,7 +372,7 @@ def _simulated(snap: Snapshot, fn: FunctionInfo) -> Finding | None:
         return None
     if literal is not None:
         title = f"{fn.qualname} waits, then returns a hard-coded result"
-        tail = f", then returns the literal written at lines {_lines(literal)}{_fields(literal)}"
+        tail = f", then returns the literal written at {_lines(literal)}{_fields(literal)}"
     else:
         title = f"{fn.qualname} only waits and prints progress"
         tail = " and otherwise only prints or updates progress"

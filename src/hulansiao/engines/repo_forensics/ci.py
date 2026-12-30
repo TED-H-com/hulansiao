@@ -45,6 +45,7 @@ from hulansiao.engines.repo_forensics.pipelines import (
 )
 from hulansiao.engines.repo_forensics.shell import Part
 from hulansiao.engines.repo_forensics.snapshot import Snapshot
+from hulansiao.engines.repo_forensics.wording import agree, counted
 
 CAP_ECHO_JOBS: Final = 25
 _CLAIM_FAILS: Final = "Continuous integration fails when the tests fail"
@@ -216,9 +217,11 @@ def _partial_notices(config: CiConfig) -> list[str]:
         f"CI configuration {path} {reason}; CI findings cover only what was read."
         for path, reason in shown
     ]
-    if len(config.partial) > len(shown):
+    extra = len(config.partial) - len(shown)
+    if extra > 0:
         notes.append(
-            f"{len(config.partial) - len(shown)} more CI configuration parts were not read."
+            f"{counted(extra, 'more CI configuration part')} {agree(extra, 'was', 'were')} not "
+            "read."
         )
     return notes
 
@@ -313,8 +316,8 @@ def _tests_run(
         confidence=0.9,
         explanation=(
             f"`{first.tool}` runs in CI {_label(first.job)} ({first.path}:{first.line_start}) as "
-            f"of {snap.as_of}, and a failure of it fails the build. {len(strict)} test command(s) "
-            "in CI can fail the build."
+            f"of {snap.as_of}, and a failure of it fails the build. "
+            f"{counted(len(strict), 'test command')} in CI can fail the build."
         ),
         evidence=evidence,
         tags=(FindingTag.HYGIENE,),
@@ -374,9 +377,8 @@ def _echo_only(
         basis=Basis.DETERMINISTIC,
         confidence=0.9,
         explanation=(
-            f"CI {label} ({job.path}:{job.line}) runs {len(job.commands)} command(s) as of "
-            f"{snap.as_of}, and none of them tests, builds or checks the code: they "
-            f"{'set up the environment and ' if setup else ''}print messages such as "
+            f"CI {label} ({job.path}:{job.line}) runs {counted(len(job.commands), 'command')} as "
+            f"of {snap.as_of}, and {_echo_summary(len(job.commands), setup)} messages such as "
             f"`{example}`. It succeeds whatever the code does.{_commented_note(disabled_tests)}"
             " Flag for human review."
         ),
@@ -385,6 +387,15 @@ def _echo_only(
         trace={**trace, "job": job.name, "messages": truncate(messages, 300)},
         key=f"{job.path}:{job.line}",
     )
+
+
+def _echo_summary(commands: int, setup: bool) -> str:
+    """What the commands of an echo-only job do, in the number that matches their count."""
+    if commands == 1:
+        verbs = "sets up the environment and prints" if setup else "prints"
+        return f"it does not test, build or check the code: it {verbs}"
+    verbs = "set up the environment and print" if setup else "print"
+    return f"none of them tests, builds or checks the code: they {verbs}"
 
 
 def _commented_note(commented: Sequence[CommentedTest]) -> str:
@@ -405,10 +416,14 @@ def _no_tests(
         return None
     files = ", ".join(sorted({f.path for f in config.files}))
     examples = ", ".join(f.path for f in tests[:2]) + _more(len(tests), 2)
+    ran = (
+        f"the only CI command in {files} does not run"
+        if len(commands) == 1
+        else f"none of the {len(commands)} CI commands in {files} runs"
+    )
     explanation = (
-        f"The repository has {len(tests)} test file(s) ({examples}), but none of the "
-        f"{len(commands)} CI command(s) in {files} runs a test runner or a test script as of "
-        f"{snap.as_of}."
+        f"The repository has {counted(len(tests), 'test file')} ({examples}), but {ran} a test "
+        f"runner or a test script as of {snap.as_of}."
     )
     explanation += _commented_note(config.commented)
     explanation += (
