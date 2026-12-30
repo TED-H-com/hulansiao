@@ -6,19 +6,50 @@ imports only the standard library and pydantic so that the Pyodide build can loa
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Annotated, Final, Literal
+from typing import Annotated, Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
 SCHEMA_VERSION: Final = "1"
 
 
+#: A UTF-16 surrogate code point. Python strings hold one alone when a file name or an argument
+#: was not valid UTF-8 (surrogateescape) or when JSON escaped half a pair; UTF-8 cannot encode it.
+_LONE_SURROGATE: Final = re.compile("[\ud800-\udfff]")
+
+
+def valid_unicode(text: str) -> str:
+    """`text` with every lone surrogate replaced by U+FFFD, so that it can be written as UTF-8."""
+    if text.isascii() or _LONE_SURROGATE.search(text) is None:
+        return text
+    return _LONE_SURROGATE.sub("\ufffd", text)
+
+
+def _valid_unicode_data(value: Any) -> Any:
+    if isinstance(value, str):
+        return valid_unicode(value)
+    if isinstance(value, dict):
+        return {_valid_unicode_data(k): _valid_unicode_data(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_valid_unicode_data(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_valid_unicode_data(item) for item in value)
+    return value
+
+
 class Frozen(BaseModel):
-    """Base class: immutable, rejects unknown fields."""
+    """Base class: immutable, rejects unknown fields, holds only text that UTF-8 can encode."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _valid_unicode(cls, data: Any) -> Any:
+        """Replace lone surrogates in every string field: a report must always serialise."""
+        return _valid_unicode_data(data)
 
 
 class TargetKind(StrEnum):

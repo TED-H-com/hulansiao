@@ -2,6 +2,7 @@
 
 import os
 import struct
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo
@@ -401,3 +402,17 @@ def test_tilde_text_is_a_post_and_unknown_home_is_a_missing_path(tmp_path: Path)
 def test_sentence_ending_in_a_domain_is_text_not_a_missing_file() -> None:
     target = route("Our AI company has zero humans, see example.com")
     assert target.locator is LocatorKind.INLINE_TEXT
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs a file system that takes any name bytes")
+def test_a_file_name_that_is_not_utf8_is_shown_with_a_replacement_character(
+    tmp_path: Path,
+) -> None:
+    raw = os.fsdecode(b"paper\x9b.pdf")
+    path = tmp_path / raw
+    path.write_bytes(b"%PDF-1.7\n")
+    target = route(raw, base_dir=tmp_path)
+    assert target.kind is TargetKind.PAPER
+    assert target.display_name == "paper\ufffd.pdf"
+    assert target.path == path.resolve()
+    assert target.path.read_bytes() == b"%PDF-1.7\n"

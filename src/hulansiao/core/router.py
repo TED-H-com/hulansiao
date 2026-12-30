@@ -16,7 +16,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from hulansiao.core.errors import InputError, UnsupportedTargetError
-from hulansiao.core.models import TargetKind
+from hulansiao.core.models import TargetKind, valid_unicode
 
 
 class LocatorKind(StrEnum):
@@ -39,6 +39,11 @@ class Target:
     identifier: str | None = None
     text: str | None = None
     media_type: str | None = None
+
+    def __post_init__(self) -> None:
+        # A file name that is not UTF-8 reaches Python with lone surrogates (surrogateescape);
+        # `path` keeps them so the file opens, the name shown in progress and reports does not.
+        object.__setattr__(self, "display_name", valid_unicode(self.display_name))
 
 
 DOI_RE = re.compile(r"\b(10\.\d{4,9}/[^\s\"<>]+)", re.IGNORECASE)

@@ -2,6 +2,7 @@
 
 from hulansiao.core import models, ports
 
+models.Frozen._valid_unicode  # pydantic model validator
 models.FileLinesAnchor._ordered  # pydantic model validator
 models.TextSpanAnchor._ordered  # pydantic model validator
 models.ImageRegionAnchor._positive  # pydantic field validator

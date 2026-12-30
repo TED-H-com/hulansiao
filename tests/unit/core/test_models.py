@@ -27,6 +27,7 @@ from hulansiao.core.models import (
     TargetKind,
     TextSpanAnchor,
     Verdict,
+    valid_unicode,
 )
 from hulansiao.core.ports import FixedClock
 
@@ -186,3 +187,21 @@ def test_report_rejects_unknown_image_when_media_present() -> None:
     missing = ImageRegionAnchor(image_id="absent", bbox=(0, 0, 1, 1))
     with pytest.raises(ValidationError, match="unknown image 'absent'"):
         _report(_finding(evidence=(SLIDE, missing)))
+
+
+def test_lone_surrogates_are_replaced_so_every_report_serialises() -> None:
+    # "\udc9b" is how Python holds the byte 0x9b of a file name that is not UTF-8;
+    # "\ud83d" is half of a surrogate pair, which JSON can escape on its own.
+    target = TargetInfo(raw="deck\udc9b.pptx", kind=TargetKind.PPTX, display_name="deck\udc9b.pptx")
+    anchor = SlideAnchor(slide_index=1, part="ppt/slides/slide1.xml", quote="Profit \ud83d up 😀")
+    assert target.display_name == "deck\ufffd.pptx"
+    assert target.raw == "deck\ufffd.pptx"
+    assert anchor.quote == "Profit \ufffd up 😀"
+    restored = AuditReport.model_validate_json(
+        _report(_finding(evidence=(anchor,))).model_dump_json()
+    )
+    (evidence,) = restored.findings[0].evidence
+    assert isinstance(evidence, SlideAnchor)
+    assert evidence.quote == "Profit \ufffd up 😀"
+    assert target.model_dump_json().encode("utf-8")
+    assert valid_unicode("plain 文字 😀") == "plain 文字 😀"

@@ -9,6 +9,8 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+import pytest
+
 from hulansiao.core.models import AuditReport, ReportLabel, VetoFloorRule
 from hulansiao_testkit.pitch_deck import FIXTURE
 
@@ -73,3 +75,16 @@ def test_check_finds_every_planted_pattern(tmp_path: Path) -> None:
     assert "河灣店" in html
     # The summary table wraps long titles, so look for the start of one.
     assert "Printed page numbers jump 15 → 20" in result.stdout
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs a file system that takes any name bytes")
+def test_check_a_deck_whose_file_name_is_not_utf8(tmp_path: Path) -> None:
+    name = os.fsdecode(b"deck\x9b.pptx")
+    shutil.copyfile(FIXTURE, tmp_path / name)
+    result = _run("check", name, "-f", "json", "-o", "out", cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    report = AuditReport.model_validate_json(
+        (tmp_path / "out" / "hulan-report.json").read_text(encoding="utf-8")
+    )
+    assert report.target.display_name == "deck\ufffd.pptx"
+    assert {f.detector for f in report.findings} == PLANTED
