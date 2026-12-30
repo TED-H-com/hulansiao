@@ -59,7 +59,9 @@ def test_every_command_in_the_skill_exists() -> None:
     group = typer.main.get_command(app)
     assert isinstance(group, TyperGroup)
     text = SKILL.read_text("utf-8")
-    for words in re.findall(r"`hulansiao ((?:[a-z]+ ?)+)", text):
+    named = re.findall(r"`hulansiao ((?:[a-z][a-z-]* ?)+)", text)
+    assert "mock-upstream" in named, "expected hyphenated command names to be checked"
+    for words in named:
         command: object = group
         for word in words.split():
             commands = getattr(command, "commands", None)

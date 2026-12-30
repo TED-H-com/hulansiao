@@ -323,6 +323,47 @@ def mcp(llm: LlmOption = None, model: ModelOption = None, env_file: EnvFileOptio
         create_server(runtime.service).run(transport="stdio")
 
 
+@app.command("mock-upstream")
+def mock_upstream(
+    host: Annotated[
+        str,
+        typer.Option("--host", help="Loopback address to listen on: 127.0.0.1, ::1 or localhost."),
+    ] = "127.0.0.1",
+    port: Annotated[
+        int, typer.Option("--port", min=0, max=65535, help="TCP port; 0 picks a free one.")
+    ] = 8791,
+    data_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--data-dir",
+            help="Directory of scripted LLM answers: llm/<model>.txt is returned verbatim for "
+            "requests to that model.",
+        ),
+    ] = None,
+) -> None:
+    """Serve the Local Mock Upstream: keyless stand-ins for every external API, on loopback.
+
+    It mocks the LLM providers, the scholarly indexes and the fact-check services for offline
+    demos and closed-loop tests. It prints the URL it listens on and the matching
+    `export HULANSIAO_MOCK_UPSTREAM=<url>` line; audits run with that variable send every
+    external call to it. Stop it with Ctrl+C.
+    """
+    from hulansiao.mock_upstream.server import run
+    from hulansiao.web.server import is_loopback
+
+    bare = host.strip("[]")
+    try:
+        if not is_loopback(bare):
+            raise InputError(
+                f"the mock upstream listens only on a loopback address, not {host}",
+                hint="It accepts any API key, so it stays on this machine: use --host 127.0.0.1 "
+                "(the default), ::1 or localhost.",
+            )
+        run(bare, port, data_dir=data_dir)
+    except HulansiaoError as exc:
+        fail(exc)
+
+
 # ------------------------------------------------------------------- history and cache
 
 ReportIdArgument = Annotated[

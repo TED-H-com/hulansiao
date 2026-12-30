@@ -47,6 +47,11 @@ With hulansiao installed, the command is `hulansiao check <target> -f json,md -o
   `openrouter`, `ollama`, or `none` to turn the review off) and `--model MODEL` replaces the
   selected provider's model. The provider's key is still read from the environment or the
   `.env` file; a missing key stops the run with exit code `3` and names the variable.
+- `hulansiao mock-upstream` serves keyless stand-ins for every external API (LLM providers,
+  scholarly indexes, fact-check services) for offline demos and tests. It listens on
+  `127.0.0.1` port 8791 (`--port 0` picks a free port; `--host` accepts loopback addresses
+  only) and prints the `export HULANSIAO_MOCK_UPSTREAM=<url>` line that sends every external
+  call of later audits to it. `--data-dir DIR` scripts LLM answers (`llm/<model>.txt`).
 
 ## Use it as an MCP server
 
