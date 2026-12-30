@@ -51,6 +51,7 @@ from hulansiao.core.ports import LLMClient
 from hulansiao.core.router import Target, route
 from hulansiao.report.card import Layout, render_card
 from hulansiao.report.html import render_html
+from hulansiao.report.labels import BAND_LABELS
 from hulansiao.report.markdown import render_markdown
 from hulansiao.service.audit import AuditOutcome
 from hulansiao.service.byok import OwnKeyLLM, own_key_llm
@@ -647,6 +648,8 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
             "md": f"{base}/report.md",
             "png": f"{base}/card.png",
             "view": f"{base}/view",
+            # Answered while the audit that made the report is kept by this server.
+            "interrogate": f"/api/audits/{report_id}/interrogate",
         }
 
     @app.get("/api/history")
@@ -658,7 +661,11 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
         )
         return {
             "reports": [
-                {**summary.model_dump(mode="json"), "links": history_links(summary.id)}
+                {
+                    **summary.model_dump(mode="json"),
+                    "band_label": list(BAND_LABELS[summary.band]),
+                    "links": history_links(summary.id),
+                }
                 for summary in summaries
             ]
         }

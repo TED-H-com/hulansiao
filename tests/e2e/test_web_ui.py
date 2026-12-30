@@ -1,8 +1,9 @@
 """Headless Chromium drives the drop UI against a real `hulansiao serve` process.
 
 Covers upload -> live progress -> score + evidence cards -> downloads, the language toggle,
-drag-and-drop and screenshot paste, the `/<target_url>` route, and no horizontal overflow
-at desktop (1440 px) and phone (390 px) widths.
+drag-and-drop and screenshot paste, the `/<target_url>` route, the saved-history panel of a
+server that keeps no history, and no horizontal overflow at desktop (1440 px) and phone
+(390 px) widths.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import httpx
 import pytest
 from playwright.sync_api import Browser, ConsoleMessage, Page, expect, sync_playwright
 
+from hulansiao.service.config import load_settings
 from hulansiao_testkit.decks import build_deck, numbered
 from hulansiao_testkit.server import RunningServer, running_server
 
@@ -96,7 +98,7 @@ def test_upload_shows_score_evidence_and_downloads(
     expect(cards.first.locator("h3")).to_contain_text("pages 16–19 missing")
     expect(cards.first.locator(".evidence li").first).to_be_visible()
     expect(page.locator("#progress")).to_be_hidden()
-    expect(page.locator("#history-list li").first).to_contain_text("bakery-deck.pptx")
+    expect(page.locator("#session-list li").first).to_contain_text("bakery-deck.pptx")
     assert_no_horizontal_overflow(page, width)
 
     for link, kind in (("#dl-html", "text/html"), ("#dl-png", "image/png"), ("#dl-json", "json")):
@@ -148,3 +150,40 @@ def test_target_url_in_the_path_is_audited(browser: Browser, server: RunningServ
         audits = http.get("/api/audits").json()["audits"]
     assert any("example.com" in audit["display"] for audit in audits)
     page.close()
+
+
+#: History state -> (English label, part of the note, Traditional Chinese label).
+SAVED_STATES = {
+    "off": ("History off", "started with --no-history", "歷史紀錄：關閉"),
+    "unavailable": ("History unavailable", "could not be opened", "歷史紀錄：無法使用"),
+}
+
+
+@pytest.mark.parametrize("state", sorted(SAVED_STATES))
+def test_saved_panel_says_why_no_report_is_kept(
+    browser: Browser, tmp_path: Path, state: str
+) -> None:
+    label, note, chinese = SAVED_STATES[state]
+    args: tuple[str, ...] = ("--no-history",) if state == "off" else ()
+    if state == "unavailable":
+        store = load_settings(env={"XDG_DATA_HOME": str(tmp_path / ".xdg-data")}).db_path
+        store.parent.mkdir(parents=True)
+        store.write_bytes(b"fictional bytes that are not SQLite " * 8)
+    with running_server(tmp_path, *args) as server:
+        page, problems = open_page(browser, server.base_url, 390, 844)
+        expect(page.locator("#saved-state")).to_have_text(label)
+        expect(page.locator("#saved-note")).to_contain_text(note)
+        expect(page.locator("#saved-search")).to_be_hidden()
+        expect(page.locator("#saved-list > li")).to_have_count(0)
+        expect(page.locator("#saved-empty")).to_be_hidden()
+        page.click("#lang-toggle")
+        expect(page.locator("#saved-state")).to_have_text(chinese)
+        expect(page.locator("#saved-title")).to_have_text("已儲存的報告（查核歷史）")
+        assert_no_horizontal_overflow(page, 390)
+        fetched: list[str] = page.evaluate(
+            "performance.getEntriesByType('resource').map((entry) => entry.name)"
+        )
+        page.close()
+    assert not problems, problems
+    assert any(url.endswith("/api/health") for url in fetched)
+    assert not any("/api/history" in url for url in fetched)

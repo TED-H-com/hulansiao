@@ -58,6 +58,21 @@ const I18N = {
     question_empty: "Type a question about this finding first.",
     no_llm: "No LLM is set up. Add your own key with the LLM key button, or start hulansiao serve with HULANSIAO_LLM set.",
     cut_off: "The answer was cut off: the connection to the local server closed.",
+    saved: "Saved reports (audit history)",
+    saved_on: "History on",
+    saved_off: "History off",
+    saved_unavailable: "History unavailable",
+    saved_off_note: "This server was started with --no-history, so finished reports are not saved. Download a report to keep it.",
+    saved_unavailable_note: "The audit history could not be opened, so finished reports are not saved. The server log says why.",
+    saved_search: "Search saved reports",
+    saved_placeholder: "Search by name, title, report id or SHA-256 prefix",
+    saved_none: "No saved reports yet. Finished audits appear here.",
+    saved_none_match: "No saved report matches this search.",
+    load_more: "Load more",
+    delete: "Delete",
+    delete_confirm: "Delete this saved report?",
+    keep: "Keep",
+    deleted: (name) => `Deleted ${name}.`,
   },
   zh: {
     headline: "丟進來就好。給你證據，不給感覺。",
@@ -115,6 +130,21 @@ const I18N = {
     question_empty: "請先輸入關於這個發現的問題。",
     no_llm: "尚未設定 LLM。請用「LLM 金鑰」按鈕加入你的金鑰，或在啟動 hulansiao serve 時設定 HULANSIAO_LLM。",
     cut_off: "回答中斷：與本機伺服器的連線已關閉。",
+    saved: "已儲存的報告（查核歷史）",
+    saved_on: "歷史紀錄：開啟",
+    saved_off: "歷史紀錄：關閉",
+    saved_unavailable: "歷史紀錄：無法使用",
+    saved_off_note: "這台伺服器以 --no-history 啟動，完成的報告不會被儲存。如需保留，請下載報告。",
+    saved_unavailable_note: "無法開啟查核歷史紀錄，因此完成的報告不會被儲存。原因請見伺服器日誌。",
+    saved_search: "搜尋已儲存的報告",
+    saved_placeholder: "以名稱、標題、報告編號或 SHA-256 前綴搜尋",
+    saved_none: "還沒有已儲存的報告。完成的查核會出現在這裡。",
+    saved_none_match: "沒有符合這個搜尋的已儲存報告。",
+    load_more: "載入更多",
+    delete: "刪除",
+    delete_confirm: "要刪除這份已儲存的報告嗎？",
+    keep: "保留",
+    deleted: (name) => `已刪除 ${name}。`,
   },
 };
 
@@ -134,6 +164,8 @@ function initialLanguage() {
 
 const state = {
   lang: initialLanguage(), file: null, job: null, source: null, shown: null, config: null, drawer: null,
+  // The audit history panel: mode is on, off or unavailable (null until /api/health answers).
+  saved: { mode: null, query: "", reports: [], more: false, loaded: false, ticket: 0, timer: null },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -446,7 +478,8 @@ function startProgress(job) {
 
 function finish() {
   $("submit").disabled = false;
-  refreshHistory();
+  refreshSession();
+  loadSaved(true);
 }
 
 async function openReport(job) {
@@ -715,7 +748,7 @@ function wireDrawer() {
   $("drawer").addEventListener("close", closedDrawer);
 }
 
-async function refreshHistory() {
+async function refreshSession() {
   try {
     const data = await api("/api/audits");
     const lang = state.lang === "zh" ? 1 : 0;
@@ -731,11 +764,174 @@ async function refreshHistory() {
       }
       return li;
     });
-    $("history-list").replaceChildren(...items);
-    $("history").hidden = items.length === 0;
+    $("session-list").replaceChildren(...items);
+    $("session").hidden = items.length === 0;
   } catch (error) {
-    $("history").hidden = true;
+    $("session").hidden = true;
   }
+}
+
+// ------------------------------------------------------------ saved reports (audit history)
+// /api/health says whether the history is on, off (--no-history) or unavailable (the store
+// did not open); /api/history is asked only when it is on. Pages hold SAVED_PAGE reports,
+// newest first; one more is asked for to know whether there are more.
+
+const SAVED_PAGE = 20;
+const SAVED_MODES = ["on", "off", "unavailable"];
+
+function savedError(message) {
+  $("saved-error").textContent = message;
+  $("saved-error").hidden = !message;
+}
+
+function savedRow(report) {
+  const lang = state.lang === "zh" ? 1 : 0;
+  const when = report.finished_at.slice(0, 16).replace("T", " ");
+  const facts = `${Math.round(report.score)} · ${report.band_label[lang]} · ${t("findings_n")(report.finding_count)} · ${when} UTC`;
+  const open = el("button", { type: "button", class: "ghost", text: t("open") });
+  const remove = el("button", { type: "button", class: "ghost", text: t("delete") });
+  const actions = el("span", { class: "row-actions" }, open, remove);
+  open.addEventListener("click", () => openSaved(report));
+  remove.addEventListener("click", () => confirmDelete(report, actions, remove));
+  const text = el("span", { class: "row-text" },
+    el("span", { class: "row-name", text: report.display_name }),
+    el("span", { class: "muted fine", text: `${report.title} · ${facts}` }));
+  return el("li", {}, text, actions);
+}
+
+function renderSaved() {
+  const saved = state.saved;
+  $("saved").hidden = saved.mode === null;
+  if (saved.mode === null) return;
+  const on = saved.mode === "on";
+  $("saved-state").dataset.state = saved.mode;
+  $("saved-state").textContent = t(`saved_${saved.mode}`);
+  $("saved-note").textContent = on ? "" : t(`saved_${saved.mode}_note`);
+  $("saved-note").hidden = on;
+  $("saved-search").hidden = !on;
+  $("saved-list").replaceChildren(...(on ? saved.reports.map(savedRow) : []));
+  $("saved-empty").textContent = t(saved.query ? "saved_none_match" : "saved_none");
+  $("saved-empty").hidden = !on || !saved.loaded || saved.reports.length > 0;
+  $("saved-more").hidden = !on || !saved.more;
+}
+
+async function loadSaved(reset) {
+  const saved = state.saved;
+  if (saved.mode !== "on") return;
+  const ticket = ++saved.ticket;
+  const params = new URLSearchParams({
+    limit: String(SAVED_PAGE + 1),
+    offset: String(reset ? 0 : saved.reports.length),
+  });
+  if (saved.query) params.set("query", saved.query);
+  try {
+    const data = await api(`/api/history?${params}`);
+    if (ticket !== saved.ticket) return; // a newer search or page was asked for meanwhile
+    const page = data.reports.slice(0, SAVED_PAGE);
+    const known = new Set(reset ? [] : saved.reports.map((report) => report.id));
+    saved.reports = [...(reset ? [] : saved.reports), ...page.filter((report) => !known.has(report.id))];
+    saved.more = data.reports.length > SAVED_PAGE;
+    saved.loaded = true;
+    savedError("");
+    renderSaved();
+  } catch (error) {
+    if (ticket === saved.ticket) savedError(error.message);
+  }
+}
+
+async function loadMore() {
+  const before = state.saved.reports.length;
+  await loadSaved(false);
+  // The button stays focused while there is more; otherwise focus goes to the first new row.
+  const first = $("saved-list").children[before];
+  if (!state.saved.more && first) first.querySelector("button").focus();
+}
+
+async function openSaved(report) {
+  savedError("");
+  try {
+    const view = await api(report.links.view);
+    renderReport(view, report.links);
+    $("result").scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (error) {
+    savedError(error.message);
+  }
+}
+
+function confirmDelete(report, actions, remove) {
+  const yes = el("button", { type: "button", class: "primary", text: t("delete") });
+  const keep = el("button", { type: "button", class: "ghost", text: t("keep") });
+  // A labelled group, so a screen reader names the question when focus lands on Keep.
+  const ask = el(
+    "span", { class: "row-actions confirm", role: "group", "aria-label": t("delete_confirm") },
+    el("span", { text: t("delete_confirm") }), yes, keep,
+  );
+  keep.addEventListener("click", () => {
+    ask.replaceWith(actions);
+    remove.focus();
+  });
+  yes.addEventListener("click", () => deleteSaved(report, ask));
+  actions.replaceWith(ask);
+  keep.focus();
+}
+
+async function deleteSaved(report, ask) {
+  const buttons = [...ask.querySelectorAll("button")];
+  for (const button of buttons) button.disabled = true;
+  try {
+    await api(report.links.self, { method: "DELETE" });
+  } catch (error) {
+    savedError(error.message);
+    for (const button of buttons) button.disabled = false;
+    return;
+  }
+  const saved = state.saved;
+  const index = saved.reports.findIndex((item) => item.id === report.id);
+  saved.reports = saved.reports.filter((item) => item.id !== report.id);
+  if (state.shown && state.shown.links.self === report.links.self) {
+    state.shown = null; // its downloads would point at the deleted report
+    $("result").hidden = true;
+  }
+  savedError("");
+  renderSaved();
+  $("saved-status").textContent = t("deleted")(report.display_name);
+  const rows = $("saved-list").children;
+  const next = rows[Math.min(index, rows.length - 1)];
+  (next ? next.querySelector("button") : $("saved-query")).focus();
+}
+
+// Typing searches once the query changes; Enter searches again even when it has not.
+function searchSaved(again) {
+  const saved = state.saved;
+  clearTimeout(saved.timer);
+  const query = $("saved-query").value.trim();
+  if (query === saved.query && again !== true) return;
+  saved.query = query;
+  $("saved-status").textContent = "";
+  loadSaved(true);
+}
+
+async function loadHealth() {
+  try {
+    const health = await api("/api/health");
+    state.saved.mode = SAVED_MODES.includes(health.history) ? health.history : null;
+  } catch (error) {
+    state.saved.mode = null; // the server is not answering: the panel stays hidden
+  }
+  renderSaved();
+  await loadSaved(true);
+}
+
+function wireSaved() {
+  $("saved-query").addEventListener("input", () => {
+    clearTimeout(state.saved.timer);
+    state.saved.timer = setTimeout(searchSaved, 250);
+  });
+  $("saved-search").addEventListener("submit", (event) => {
+    event.preventDefault();
+    searchSaved(true);
+  });
+  $("saved-more").addEventListener("click", loadMore);
 }
 
 function targetFromPath() {
@@ -774,7 +970,9 @@ function init() {
   wireDropZone();
   wireKeyDialog();
   wireDrawer();
+  wireSaved();
   loadConfig();
+  loadHealth();
   $("drop-form").addEventListener("submit", submit);
   $("cancel").addEventListener("click", async () => {
     if (state.job) await api(`/api/audits/${state.job.id}`, { method: "DELETE" }).catch((e) => showError(e.message));
@@ -788,9 +986,10 @@ function init() {
     }
     applyLanguage();
     if (state.shown) renderReport(state.shown.view, state.shown.links);
-    refreshHistory();
+    refreshSession();
+    renderSaved();
   });
-  refreshHistory();
+  refreshSession();
   const fromPath = targetFromPath();
   if (fromPath) {
     $("target").value = fromPath;

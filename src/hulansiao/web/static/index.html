@@ -126,9 +126,26 @@
     <div id="cards"></div>
   </section>
 
-  <section id="history" class="panel" hidden>
+  <section id="session" class="panel" hidden>
     <h2 data-i18n="recent">Recent audits (this server session)</h2>
-    <ul id="history-list" class="history"></ul>
+    <ul id="session-list" class="history"></ul>
+  </section>
+
+  <section id="saved" class="panel" aria-labelledby="saved-title" hidden>
+    <div class="panel-head">
+      <h2 id="saved-title" data-i18n="saved">Saved reports (audit history)</h2>
+      <span id="saved-state" class="state-chip" data-state="off"></span>
+    </div>
+    <p id="saved-note" class="muted fine" hidden></p>
+    <form id="saved-search" role="search" autocomplete="off">
+      <label for="saved-query" class="sr-only" data-i18n="saved_search">Search saved reports</label>
+      <input id="saved-query" type="search" maxlength="200" spellcheck="false" data-i18n-placeholder="saved_placeholder" placeholder="Search by name, title, report id or SHA-256 prefix">
+    </form>
+    <ul id="saved-list" class="history"></ul>
+    <p id="saved-empty" class="muted" hidden></p>
+    <p id="saved-status" class="muted fine" role="status"></p>
+    <p id="saved-error" class="error" role="alert" hidden></p>
+    <button type="button" id="saved-more" class="ghost" data-i18n="load_more" hidden>Load more</button>
   </section>
 </main>
 <footer class="foot">

@@ -465,7 +465,9 @@ def test_finished_audits_are_kept_in_the_history(deck_bytes: bytes, data_home: P
         entry = listed[1]
         assert entry["display_name"] == "Q3_deck.pptx"
         assert (entry["score"], entry["band"], entry["finding_count"]) == (75.0, "HYPE", 1)
+        assert entry["band_label"] == ["Hype", "過度炒作"]
         assert entry["links"]["view"] == f"/api/history/{first['report_id']}/view"
+        assert entry["links"]["interrogate"] == f"/api/audits/{first['report_id']}/interrogate"
         found = client.get("/api/history", params={"query": "q3"}).json()["reports"]
         assert [r["id"] for r in found] == [first["report_id"]]
         page = client.get("/api/history", params={"limit": "1", "offset": "1"}).json()

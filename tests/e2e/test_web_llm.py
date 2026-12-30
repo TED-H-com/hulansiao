@@ -1,7 +1,8 @@
 """Headless Chromium drives `hulansiao serve` behind the Local Mock Upstream: the user brings
-their own LLM key in the key dialog, audits a deck with it and interrogates a finding in the
-drawer (a streamed answer, then a slow one stopped), at desktop (1440 px) and phone (390 px)
-widths, with no horizontal overflow and no console errors.
+their own LLM key in the key dialog, audits a deck with it, interrogates a finding in the
+drawer (a streamed answer, then a slow one stopped) and finds, opens and deletes the report in
+the saved-history panel, at desktop (1440 px) and phone (390 px) widths, with no horizontal
+overflow and no console errors. The history starts with 25 saved reports, so it has pages.
 
 The key must stay in the browser's localStorage and the request headers: it never shows in
 the page, a URL, the server log or the server's data files.
@@ -14,14 +15,19 @@ import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 import uvicorn
 from playwright.sync_api import Browser, ConsoleMessage, Page, Request, expect, sync_playwright
 
+from hulansiao.core.ports import FixedClock
 from hulansiao.mock_upstream.server import bind, bound_url
 from hulansiao.mock_upstream.server import create_app as create_mock_upstream
+from hulansiao.service.audit import AuditService
+from hulansiao.service.config import load_settings
+from hulansiao.store.audits import AuditStore
 from hulansiao_testkit.decks import claims_deck
 from hulansiao_testkit.server import RunningServer, running_server
 
@@ -29,6 +35,9 @@ pytestmark = [pytest.mark.browser, pytest.mark.sockets]
 WIDTHS = [(1440, 900), (390, 844)]
 KEY = "byok-browser-key-fictional-3141"
 QUESTION = "Which figures in this deck need a source?"
+#: Saved before the server starts, older than any audit the test runs.
+SEEDED = 25
+SEEDED_AT = datetime(2025, 3, 14, 9, 0, tzinfo=UTC)
 #: Counts the changes to the answer box, to tell a streamed answer from one written at once.
 COUNT_CHANGES = """() => {
   window.answerChanges = 0;
@@ -73,10 +82,32 @@ def upstream() -> Iterator[str]:
         sock.close()
 
 
+def seed_history(workdir: Path) -> None:
+    """SEEDED saved reports of fictional decks in the history the server will open."""
+    deck = workdir / "fictional-deck.pptx"
+    deck.write_bytes(claims_deck())
+    report = AuditService(clock=FixedClock(SEEDED_AT)).audit(str(deck))
+    with AuditStore(
+        load_settings(env={"XDG_DATA_HOME": str(workdir / ".xdg-data")}).db_path
+    ) as store:
+        for number in range(SEEDED):
+            started = SEEDED_AT + timedelta(minutes=number)
+            name = f"fictional-deck-{number:02d}.pptx"
+            copy = {
+                "id": f"R{number:025d}",
+                "started_at": started,
+                "finished_at": started + timedelta(seconds=3),
+                "target": report.target.model_copy(update={"display_name": name}),
+            }
+            store.save_report(report.model_copy(update=copy))
+
+
 @pytest.fixture(scope="module")
 def server(tmp_path_factory: pytest.TempPathFactory, upstream: str) -> Iterator[RunningServer]:
+    workdir = tmp_path_factory.mktemp("serve")
+    seed_history(workdir)
     env = {"HULANSIAO_MOCK_UPSTREAM": upstream, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
-    with running_server(tmp_path_factory.mktemp("serve"), env=env) as running:
+    with running_server(workdir, env=env) as running:
         yield running
 
 
@@ -187,6 +218,56 @@ def stop_a_slow_answer(page: Page, width: int) -> None:
     expect(page.locator("#drawer-error")).to_be_hidden()
 
 
+def find_open_and_delete_the_saved_report(page: Page, width: int) -> None:
+    """The saved panel lists the audit first and has pages; a search narrows it to the audit,
+    which opens from there and is deleted after a confirmation."""
+    name = f"lumen-deck-{width}.pptx"
+    rows = page.locator("#saved-list > li")
+    more = page.locator("#saved-more")
+    expect(page.locator("#session h2")).to_have_text("Recent audits (this server session)")
+    expect(page.locator("#saved-title")).to_have_text("Saved reports (audit history)")
+    expect(page.locator("#saved-state")).to_have_text("History on")
+    expect(rows).to_have_count(20)
+    expect(rows.first).to_contain_text(name)
+    expect(rows.nth(1)).to_contain_text(f"fictional-deck-{SEEDED - 1:02d}.pptx")
+    more.click()
+    expect(more).to_be_hidden()
+    expect(rows.last).to_contain_text("fictional-deck-00.pptx")
+    assert rows.count() > 20
+
+    query = page.locator("#saved-query")
+    query.fill(f"lumen-deck-{width}")
+    expect(rows).to_have_count(1)
+    expect(rows.first).to_contain_text(name)
+    query.fill("no-such-fictional-report")
+    expect(rows).to_have_count(0)
+    expect(page.locator("#saved-empty")).to_have_text("No saved report matches this search.")
+    query.fill(f"lumen-deck-{width}")
+    expect(rows).to_have_count(1)
+    assert_no_horizontal_overflow(page, width)
+
+    row = rows.first
+    row.get_by_role("button", name="Open").click()
+    expect(page.locator("#result-title")).to_have_text("Lumen Pastry Robotics seed deck")
+    expect(page.locator("#dl-json")).to_have_attribute(
+        "href", re.compile(r"^/api/history/[^/]+/report\.json$")
+    )
+    row.get_by_role("button", name="Delete").click()
+    expect(row).to_contain_text("Delete this saved report?")
+    expect(row.get_by_role("button", name="Keep")).to_be_focused()
+    row.get_by_role("button", name="Keep").click()
+    expect(row.get_by_role("button", name="Delete")).to_be_focused()
+    row.get_by_role("button", name="Delete").click()
+    row.get_by_role("button", name="Delete").click()
+    expect(rows).to_have_count(0)
+    expect(page.locator("#saved-status")).to_have_text(f"Deleted {name}.")
+    expect(page.locator("#result")).to_be_hidden()
+    expect(query).to_be_focused()
+    query.fill("")
+    expect(rows).to_have_count(20)
+    expect(rows.first).not_to_contain_text(name)
+
+
 @pytest.mark.parametrize(("width", "height"), WIDTHS)
 def test_own_key_from_the_dialog_drives_the_audit(
     server: RunningServer, browser: Browser, tmp_path: Path, width: int, height: int
@@ -229,6 +310,7 @@ def test_own_key_from_the_dialog_drives_the_audit(
     page.click("#drawer-close")
     expect(page.locator("#drawer")).to_be_hidden()
 
+    find_open_and_delete_the_saved_report(page, width)
     assert not seen.problems, seen.problems
     assert not any(KEY in url for url in seen.urls)
     page.close()
