@@ -1,0 +1,95 @@
+---
+name: hulansiao
+description: Audit a pitch deck (.pptx), guru or social post, code repository, paper (PDF, DOI, arXiv id) or news article for hype and unsupported claims with hulansiao, then report evidence-anchored findings in neutral wording. Use when the user asks whether a deck, post, README, paper or article is credible, inflated, cherry-picked or self-contradictory.
+---
+
+# hulansiao: evidence-grounded hype audits
+
+hulansiao (唬爛洨) runs deterministic forensic checks on a target and returns a 0–100 Hulan
+Score plus findings. Every finding names where its evidence is (slide and XML part, file and
+line range, PDF page, image box, URL or registry entry) and quotes the audited text.
+
+## Run an audit
+
+One-off, without installing (needs [uv](https://docs.astral.sh/uv/)):
+
+```bash
+uvx --from git+https://github.com/TED-H-com/hulansiao hulansiao check <target> -f json,md -o hulansiao-out
+```
+
+With hulansiao installed, the command is `hulansiao check <target> -f json,md -o hulansiao-out`.
+
+- `<target>` is a local file or directory, a URL, a DOI, an arXiv id, or the pasted text of a
+  post (quote it).
+- `-f/--format` takes any of `html,json,md,png` (default: all four). `-o/--out` is the output
+  directory (default `hulansiao-out`). `--card portrait` renders a portrait share card.
+- Read `hulansiao-out/hulan-report.json` for the full result and `hulan-report.md` for a
+  human-readable version. `hulan-report.html` is self-contained; `hulan-card.png` is a share card.
+- Exit codes: `0` audited (whatever the score), `2` bad input, `3` configuration error,
+  `4` network error, `5` timeout, `6` missing optional dependency, `130` cancelled.
+- API keys and settings come from environment variables or `~/.config/hulansiao/.env`
+  (see `.env.example`); `--env-file PATH` picks another file. Never put keys on the command line.
+
+## Use it as an MCP server
+
+`hulansiao mcp` serves four tools over stdio: `audit_target` (any target, optional `out_dir`
+for the report files), `diff_pptx_forensics` (.pptx only), `verify_citations` (papers only)
+and `trace_repo_claims` (repositories only). Relative paths resolve against the server's
+working directory, so prefer absolute paths.
+
+Claude Code:
+
+```bash
+claude mcp add hulansiao -- uvx --from git+https://github.com/TED-H-com/hulansiao hulansiao mcp
+```
+
+Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.hulansiao]
+command = "uvx"
+args = ["--from", "git+https://github.com/TED-H-com/hulansiao", "hulansiao", "mcp"]
+```
+
+To install this skill, copy the `skills/hulansiao` folder to `~/.claude/skills/` (Claude
+Code) or `~/.codex/skills/` (Codex).
+
+## Read the result
+
+| Score | Band |
+| --- | --- |
+| 0–19 | Solid 紮實 |
+| 20–39 | Mostly solid 大致可信 |
+| 40–59 | Mixed 虛實參半 |
+| 60–79 | Hype 過度炒作 |
+| 80–100 | Pure hulansiao 純唬爛 |
+
+`INSUFFICIENT` means too little was checkable to score; say so instead of quoting a number.
+
+Each finding has:
+
+- `verdict`: `VERIFIED`, `UNVERIFIED_BOAST`, `CHERRY_PICKED`, `INTERNAL_CONTRADICTION`,
+  `CONTRADICTED_BY_SOURCE` or `FABRICATED_OR_ANACHRONISM`.
+- `basis`: `DETERMINISTIC` (parsed from the file itself), `REGISTRY` (dated entry in the bundled
+  AI tool registry), `EXTERNAL_LOOKUP` (a scholarly or fact-check API answer, with URL) or
+  `PROBABILISTIC` (heuristic or LLM inference).
+- `confidence` (0–1), `severity` and one or more `evidence` anchors with a quote.
+
+`floors` lists veto floors that raised the score: a confirmed fabrication sets at least 70,
+and a financial deck with a confirmed critical omission plus a slide-versus-notes
+contradiction sets at least 65. Only non-probabilistic findings with confidence ≥ 0.9 can
+trigger a floor.
+
+## Report findings responsibly
+
+- Cite the evidence for every finding you repeat: the location and the quoted text, for
+  example "slide 15 (`ppt/slides/slide15.xml`) prints 15, the next slide prints 20".
+- Describe what the evidence shows, not motives: "pages 16–19 are not in this file", "not
+  corroborated as of 2026-12-30", "the cited paper reports the opposite result". Do not call
+  anyone a liar or a fraud, and do not guess at intent.
+- Mark `PROBABILISTIC` findings as needing human review, and keep dated findings dated: a
+  registry fact is true as of the audit date shown in `audited_at`.
+- A low score is not a certificate of truth; it means the checks that ran found little.
+  Pass on anything listed in `notices`, such as a check that could not run.
+- Keep the audited material private: do not upload decks or reports elsewhere unless the user
+  asks.

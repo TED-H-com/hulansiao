@@ -203,6 +203,18 @@ def serve(
         fail(exc)
 
 
+@app.command()
+def mcp(env_file: EnvFileOption = None) -> None:
+    """Run the MCP server on stdio for Claude Code, Codex and other MCP clients."""
+    from hulansiao.mcp.server import create_server
+
+    try:
+        settings = settings_from(env_file)
+    except HulansiaoError as exc:
+        fail(exc)
+    create_server(AuditService(options=engine_options(settings))).run(transport="stdio")
+
+
 def main() -> None:
     try:
         app()

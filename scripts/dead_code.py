@@ -17,8 +17,8 @@ ROOT: Final = Path(__file__).resolve().parent.parent
 CHECKED_TYPES: Final = frozenset(
     {"function", "method", "class", "property", "import", "unreachable_code"}
 )
-#: Functions registered on a typer or FastAPI `app` object are called by the framework.
-FRAMEWORK_DECORATORS: Final = ["@app.*"]
+#: Functions registered on a typer / FastAPI `app` or an MCP `server` are framework hooks.
+FRAMEWORK_DECORATORS: Final = ["@app.*", "@server.tool"]
 
 
 def main() -> int:
