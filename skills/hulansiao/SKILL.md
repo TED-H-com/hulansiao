@@ -38,8 +38,9 @@ With hulansiao installed, the command is `hulansiao check <target> -f json,md -o
   `hulansiao history show <id> -f md -o DIR` writes a saved report's files again without
   re-auditing; `hulansiao history delete <id>` removes one. `hulansiao cache purge` empties
   the cache of fetched web responses.
-- `hulansiao doctor` checks the installation (settings, which keys are set, the audit store,
-  fonts, extras) and exits 1 when something needed is broken; `--json` gives the same as JSON.
+- `hulansiao doctor` checks the installation (settings, the selected LLM provider and whether
+  its key is set, lookups, the audit store, fonts, extras) and exits 1 when something needed
+  is broken; `--json` gives the same as JSON.
 - API keys and settings come from environment variables or `~/.config/hulansiao/.env`
   (see `.env.example`); `--env-file PATH` picks another file. Never put keys on the command line.
 - The adversarial LLM review is opt-in. `HULANSIAO_LLM` selects its provider; for one run of
@@ -47,11 +48,12 @@ With hulansiao installed, the command is `hulansiao check <target> -f json,md -o
   `openrouter`, `ollama`, or `none` to turn the review off) and `--model MODEL` replaces the
   selected provider's model. The provider's key is still read from the environment or the
   `.env` file; a missing key stops the run with exit code `3` and names the variable.
-- `hulansiao mock-upstream` serves keyless stand-ins for every external API (LLM providers,
-  scholarly indexes, fact-check services) for offline demos and tests. It listens on
-  `127.0.0.1` port 8791 (`--port 0` picks a free port; `--host` accepts loopback addresses
-  only) and prints the `export HULANSIAO_MOCK_UPSTREAM=<url>` line that sends every external
-  call of later audits to it. `--data-dir DIR` scripts LLM answers (`llm/<model>.txt`).
+- `hulansiao mock-upstream` serves keyless stand-ins for the LLM providers, scholarly
+  indexes and fact-check services for offline demos and tests. It listens on `127.0.0.1` port
+  8791 (`--port 0` picks a free port; `--host` accepts loopback addresses only) and prints the
+  `export HULANSIAO_MOCK_UPSTREAM=<url>` line, which sends the LLM, scholarly and fact-check
+  calls of later audits to it (audited URLs, repository clones and `registry verify` still go
+  to their real hosts). `--data-dir DIR` scripts LLM answers (`llm/<model>.txt`).
 
 ## Use it as an MCP server
 
@@ -87,7 +89,9 @@ Code) or `~/.codex/skills/` (Codex).
 | 60–79 | Hype 過度炒作 |
 | 80–100 | Pure hulansiao 純唬爛 |
 
-`INSUFFICIENT` means too little was checkable to score; say so instead of quoting a number.
+`INSUFFICIENT` means the findings carry too little weight to give a score (impact weight ×
+confidence sums to less than 0.5), for example when nothing in a deck was flagged; say so
+instead of quoting a number.
 
 Each finding has:
 
@@ -98,10 +102,10 @@ Each finding has:
   `PROBABILISTIC` (heuristic or LLM inference).
 - `confidence` (0–1), `severity` and one or more `evidence` anchors with a quote.
 
-`floors` lists veto floors that raised the score: a confirmed fabrication sets at least 70,
-and a financial deck with a confirmed critical omission plus a slide-versus-notes
-contradiction sets at least 65. Only non-probabilistic findings with confidence ≥ 0.9 can
-trigger a floor.
+`floors` lists the veto floors that apply, and the score is never below them: a confirmed
+fabrication sets at least 70, and a financial deck with a confirmed critical omission plus a
+slide-versus-notes contradiction sets at least 65. Only non-probabilistic findings with
+confidence ≥ 0.9 can trigger a floor.
 
 ## Look up the AI tool registry
 
@@ -119,10 +123,13 @@ trigger a floor.
   ids given) and looks for each quote in the text a reader sees, ignoring typography such as
   curly quotes, dash variants and spacing. Each fact ends `confirmed`, `quote_not_found` (the
   page may render its text with JavaScript, or may have changed since `as_of`) or
-  `unreachable` (an HTTP error status or a network failure). Exit code `0` when every quote
-  was found, `1` otherwise; it needs the network, so `--offline` or `HULANSIAO_OFFLINE` stops
-  it with exit code `3`. `--timeout SECONDS` (default 600, the audit limit; `0` for none)
-  reports the pages not fetched by then as unreachable; `-q` hides the progress lines.
+  `unreachable` (an HTTP error status or a network failure). The quotes of a page that is not
+  HTML or text, or that cannot be read as text, also end `quote_not_found`, with a detail that
+  says to compare the page by hand, and the run goes on with the other pages. Exit code `0`
+  when every quote was found, `1` otherwise; it needs the network, so `--offline` or
+  `HULANSIAO_OFFLINE` stops it with exit code `3`. `--timeout SECONDS` (default 600, the audit
+  limit; `0` for none) reports the pages not fetched by then as unreachable; `-q` hides the
+  progress lines.
 - All three take `--json`.
 
 ## Report findings responsibly
@@ -133,7 +140,8 @@ trigger a floor.
   corroborated as of 2026-12-30", "the cited paper reports the opposite result". Do not call
   anyone a liar or a fraud, and do not guess at intent.
 - Mark `PROBABILISTIC` findings as needing human review, and keep dated findings dated: a
-  registry fact is true as of the audit date shown in `audited_at`.
+  registry fact is true as of the audit date (`audited_at` in the MCP summary, the date of
+  `finished_at` in `hulan-report.json`).
 - A low score is not a certificate of truth; it means the checks that ran found little.
   Pass on anything listed in `notices`, such as a check that could not run.
 - Keep the audited material private: do not upload decks or reports elsewhere unless the user
