@@ -395,7 +395,7 @@ _RATIO_UNITS: Final = frozenset({"PERCENT", "MULTIPLE"})
 
 
 def same_unit(a: str, b: str) -> bool:
-    """Equal units; a bare number (30兆) also matches an amount or a count (新台幣30兆元)."""
+    """Equal units; a bare number (1,200) also matches an amount or a count (1,200元)."""
     if a == b:
         return True
     if "PLAIN" in (a, b):

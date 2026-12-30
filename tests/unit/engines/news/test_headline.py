@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+import pytest
+
 from hulansiao.core.models import (
     Basis,
     Finding,
@@ -93,6 +95,21 @@ def test_headline_figure_missing_from_the_body() -> None:
     assert finding.verdict is Verdict.UNVERIFIED_BOAST
     assert finding.basis is Basis.DETERMINISTIC
     assert _spans(article, finding)[0].quote == "500人"
+
+
+@pytest.mark.parametrize(
+    ("headline", "body"),
+    [
+        ("松丘食品去年營收 3.5 億元", "松丘食品今（28）日公布自結財報，2025 年營收 3億5,000萬元。"),
+        ("松丘食品去年營收 3億5,000萬元", "松丘食品今（28）日公布自結財報，2025 年營收 3.5 億元。"),
+        ("松丘食品 11 月營收 3.5 億元", "松丘食品 11 月自結營收 3億4,876萬元，創下新高。"),
+        ("明年總預算 2.88 兆元", "行政院今（28）日通過明年度總預算案，歲出規模 2兆8,800億元。"),
+        ("霧港新能源砸2千億元擴廠", "霧港新能源今（28）日宣布，將投資 2,000 億元擴建新廠。"),
+    ],
+)
+def test_compound_amount_supports_the_same_figure(headline: str, body: str) -> None:
+    # 3億5,000萬元 is one amount (3.5億), not 3億 followed by 5,000萬.
+    assert _findings(_article(headline, [body]), NUMBER) == []
 
 
 def test_smaller_headline_figure_is_a_supporting_detail() -> None:

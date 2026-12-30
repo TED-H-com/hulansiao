@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import MAX_EMAX, MAX_PREC, MIN_EMIN, Context, Decimal
 from enum import StrEnum
 
 
@@ -231,6 +231,11 @@ _POWERS = {
     "百萬": 6,
     "千萬": 7,
     "億": 8,
+    "十億": 9,
+    "百億": 10,
+    "千億": 11,
+    "萬億": 12,
+    "兆": 12,
     "k": 3,
     "thousand": 3,
     "m": 6,
@@ -239,7 +244,19 @@ _POWERS = {
     "b": 9,
     "bn": 9,
     "billion": 9,
+    "tn": 12,
+    "trillion": 12,
 }
+# Before a unit, 兆 is the prefix mega (300兆瓦 is 300 MW, 300兆寬頻 300 Mbps), not 10**12.
+_NOT_MEGA = "(?!瓦|赫|位|比特|字節|字节|焦耳|帕|伏|歐(?!元)|像素|畫素|寬頻|頻寬|宽带|带宽)"
+# The second and third part of a compound amount (1兆2,000億 / 3億5,000萬 / 3億5千萬): a
+# number of fewer than 10,000 units of the 億 or 萬 that follows it.
+_PART = rf"""
+    (?:[0-9](?:\.[0-9]+)?[ ]?千|[0-9]{{1,2}}(?:\.[0-9]+)?[ ]?百|[0-9]{{1,3}}(?:\.[0-9]+)?[ ]?十
+      | (?:[0-9],[0-9]{{3}}|[0-9]{{1,4}})(?:\.[0-9]+)?|{_HAN}+)
+"""
+# Exact arithmetic for the parts of a compound amount, whatever the number of digits.
+_EXACT = Context(prec=MAX_PREC, Emax=MAX_EMAX, Emin=MIN_EMIN)
 
 _QUANTITY = re.compile(
     rf"""
@@ -250,11 +267,15 @@ _QUANTITY = re.compile(
     (?:(?P<prefix>NT\$|US\$|HK\$|NTD|TWD|USD|HKD|RMB|CNY|JP¥|[¥€£$])\s*)?
     (?P<sign>[+–—-])?
     (?:
-        (?P<number>(?:[0-9]{{1,3}}(?:,[0-9]{{3}})+|[0-9]+)(?:\.[0-9]+)?)
+        (?P<number>(?:[0-9]{{1,3}}(?:,[0-9]{{3}})+|[0-9]+)(?P<fraction>\.[0-9]+)?)
       | (?P<han>(?:(?!百分點){_HAN})+)
     )
-    (?:[ ]?(?P<scale>十萬|百萬|千萬|[千萬億]|
-        (?:thousand|million|billion|mn|bn|k|m|(?-i:B))(?![a-z])))?
+    (?:[ ]?(?P<scale>十萬|百萬|千萬|十億|百億|千億|萬億|[千萬億]|兆{_NOT_MEGA}|
+        (?:thousand|million|billion|trillion|mn|bn|tn|k|m|(?-i:B))(?![a-z])))?
+    (?(fraction)|
+        (?:(?<=兆)[ ]?(?P<yi>{_PART})[ ]?億)?
+        (?:(?<=[兆億])[ ]?(?P<wan>{_PART})[ ]?萬)?
+    )
     (?:\s*(?P<suffix>新台幣|台幣|美元|美金|港幣|港元|人民幣|日圓|日元|歐元|元|塊))?
     (?(open)\s*\)|
         (?:\s*(?:
@@ -305,6 +326,15 @@ def _unit(match: re.Match[str], scale: str | None) -> QuantityUnit:
     return QuantityUnit.PLAIN
 
 
+def _part(raw: str, power: int) -> Decimal:
+    """One later part of a compound amount: 2,000 (億) -> 2E+11, 5千 (萬) -> 5E+7."""
+    raw = raw.replace(" ", "")
+    if raw[0] not in "0123456789":
+        return Decimal(f"{_small_number(raw)}e{power}")
+    place = {"十": 1, "百": 2, "千": 3}.get(raw[-1], 0)
+    return Decimal(f"{raw.rstrip('十百千').replace(',', '')}e{power + place}")
+
+
 def _quantity(text: str, match: re.Match[str]) -> Quantity | None:
     scale = match["scale"]
     scale_word = text[match.start("scale") : match.end("scale")] if scale else None
@@ -322,6 +352,9 @@ def _quantity(text: str, match: re.Match[str]) -> Quantity | None:
     if scale:
         digits += f"e{_POWERS[scale.lower()]}"
     value = Decimal(digits)
+    for part, power in (("yi", 8), ("wan", 4)):
+        if match[part]:
+            value = _EXACT.add(value, _part(match[part], power))
     if match["open"] or match["sign"] in {"-", "–", "—"}:
         value = value.copy_negate()
     marker = match["prefix"] or match["suffix"] or ""

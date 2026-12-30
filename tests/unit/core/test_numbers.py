@@ -77,6 +77,78 @@ def test_amounts(
 
 
 @pytest.mark.parametrize(
+    ("text", "raw", "value", "currency", "scale"),
+    [
+        ("營收 3億5,000萬元", "3億5,000萬元", "350000000", None, "億"),
+        ("自結營收 3億4,876萬元", "3億4,876萬元", "348760000", None, "億"),
+        ("營收3億5000萬元", "3億5000萬元", "350000000", None, "億"),
+        ("營收 1億2千萬元", "1億2千萬元", "120000000", None, "億"),
+        ("營收三億五千萬元", "三億五千萬元", "350000000", None, "億"),
+        ("營收新台幣 38 億 4,000 萬元", "38 億 4,000 萬元", "3840000000", None, "億"),
+        ("營收 1兆2,000億元", "1兆2,000億元", "1200000000000", None, "兆"),
+        ("歲出 2兆8,800億元", "2兆8,800億元", "2880000000000", None, "兆"),
+        ("營收 1.2 兆元", "1.2 兆元", "1200000000000", None, "兆"),
+        ("一兆五千億", "一兆五千億", "1500000000000", None, "兆"),
+        ("NT$1兆2,345億6,789萬", "NT$1兆2,345億6,789萬", "1234567890000", "TWD", "兆"),
+        ("revenue NT$1.2 trillion", "NT$1.2 trillion", "1200000000000", "TWD", "trillion"),
+        ("debt of $1.2tn", "$1.2tn", "1200000000000", "USD", "tn"),
+        ("虧損 (3億5,000萬元)", "(3億5,000萬元)", "-350000000", None, "億"),
+        ("砸2千億元擴廠", "2千億元", "200000000000", None, "千億"),
+        ("投資 2千億5,000萬元", "2千億5,000萬元", "200050000000", None, "千億"),
+        ("三千億元", "三千億元", "300000000000", None, "千億"),
+        ("募資 3百億元", "3百億元", "30000000000", None, "百億"),
+        ("1.2萬億港元", "1.2萬億港元", "1200000000000", "HKD", "萬億"),
+        ("五萬億元", "五萬億元", "5000000000000", None, "萬億"),
+    ],
+)
+def test_compound_amounts(
+    text: str, raw: str, value: str, currency: str | None, scale: str
+) -> None:
+    _check_quantity(text, raw, value, Unit.CURRENCY, currency=currency, scale=scale)
+
+
+def test_compound_count() -> None:
+    _check_quantity(
+        "用戶 3億5,000萬人", "3億5,000萬人", "350000000", Unit.COUNT, counter="人", scale="億"
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "raws"),
+    [
+        # Not a compound: the second number is not smaller than one unit of the first scale,
+        # the first number has decimals, the scales do not descend, or a comma separates them.
+        ("3億15,000萬", ["3億", "15,000萬"]),
+        ("3億12千萬", ["3億", "12千萬"]),
+        ("3.5億5,000萬", ["3.5億", "5,000萬"]),
+        ("3億5億", ["3億", "5億"]),
+        ("3億，5,000萬元", ["3億", "5,000萬元"]),
+    ],
+)
+def test_amounts_that_are_not_compounds(text: str, raws: list[str]) -> None:
+    assert [q.raw for q in parse_quantities(text)] == raws
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["裝置容量 300兆瓦", "頻寬 300兆赫", "速率 300兆位元", "推出 300兆寬頻", "絕緣電阻 300兆歐"],
+)
+def test_mega_prefix_is_not_a_trillion(text: str) -> None:
+    _check_quantity(text, "300", "300", Unit.PLAIN)
+
+
+def test_trillion_euros() -> None:
+    _check_quantity("1兆歐元", "1兆歐元", "1E+12", Unit.CURRENCY, currency="EUR", scale="兆")
+
+
+@pytest.mark.parametrize("size", [10, 1_000_100])
+def test_compound_with_a_huge_first_number(size: int) -> None:
+    # The sum is exact whatever the length of the digits before 億.
+    (quantity,) = parse_quantities("1" * size + "億5萬")
+    assert quantity.value == Decimal("1" * size + "00050000")
+
+
+@pytest.mark.parametrize(
     ("raw", "currency"),
     [
         ("NT$7", "TWD"),
@@ -121,6 +193,7 @@ def test_currency_markers(raw: str, currency: str | None) -> None:
         ("百萬", "2500000"),
         ("千萬", "25000000"),
         ("億", "250000000"),
+        ("兆", "2500000000000"),
         ("k", "2500"),
         ("K", "2500"),
         ("thousand", "2500"),
@@ -131,6 +204,8 @@ def test_currency_markers(raw: str, currency: str | None) -> None:
         ("B", "2500000000"),
         ("bn", "2500000000"),
         ("billion", "2500000000"),
+        ("tn", "2500000000000"),
+        ("trillion", "2500000000000"),
     ],
 )
 @pytest.mark.parametrize("gap", ["", " "])
