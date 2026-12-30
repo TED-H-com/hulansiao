@@ -135,8 +135,8 @@ PERSONAS: Final[Mapping[str, Persona]] = {
             ),
         ),
         Persona(
-            "news_editor",
-            "a news editor fact-checking an article before publication",
+            "investigative_journalist",
+            "an investigative journalist fact-checking a news article before it is shared",
             (
                 "the headline or lead says more than the body supports",
                 "a number, date or quote has no attribution",

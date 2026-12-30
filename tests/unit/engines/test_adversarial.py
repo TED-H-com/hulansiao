@@ -550,7 +550,7 @@ def test_every_persona_has_its_own_voice_and_unknown_ones_fall_back(tmp_path: Pa
         "social_guru_skeptic",
         "code_auditor",
         "peer_reviewer",
-        "news_editor",
+        "investigative_journalist",
     }
     for name, persona in PERSONAS.items():
         llm = FakeLLM()
