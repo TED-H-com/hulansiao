@@ -22,10 +22,12 @@ from hulansiao.engines.base import (
     dedupe,
     read_target_bytes,
 )
+from hulansiao.engines.pptx_forensics.benchmark import benchmark_findings
 from hulansiao.engines.pptx_forensics.deck import Deck, read_deck
 from hulansiao.engines.pptx_forensics.dual_track import dual_track_findings
 from hulansiao.engines.pptx_forensics.facts import FactTable, extract_facts
 from hulansiao.engines.pptx_forensics.pagination import hidden_slide_findings, pagination_findings
+from hulansiao.engines.pptx_forensics.same_store import same_store_findings
 from hulansiao.engines.pptx_forensics.windows import short_sample_findings, window_findings
 
 Detector = Callable[[Deck, FactTable], list[Finding]]
@@ -47,6 +49,8 @@ DETECTORS: Final[tuple[tuple[str, str, Detector], ...]] = (
     ("pptx.slide_notes", "comparing slides with their speaker notes", dual_track_findings),
     ("pptx.windows", "comparing measurement windows", window_findings),
     ("pptx.short_sample", "checking short samples stretched to a year", short_sample_findings),
+    ("pptx.same_store", "separating new-store growth from same-store sales", same_store_findings),
+    ("pptx.benchmark", "comparing targets with cited benchmarks", benchmark_findings),
 )
 
 FINANCIAL_TERMS: Final = tuple(
