@@ -1,9 +1,10 @@
-"""A stalled git host on loopback, for tests of the clone's time limit, cancel and clean-up.
+"""A stalled git host on loopback, and a runner that clones from loopback or local remotes.
 
 StalledGitHost accepts connections on 127.0.0.1 and never answers, like a git host that has
 stopped responding: git and git-remote-http wait on it until something stops them.
-LoopbackRunner hands git the host's http URL in place of the https URL the clone policy
-validated. That substitution exists in tests only and is never reachable from user input.
+LoopbackRunner hands git the host's http URL, or the file:// URL of a local bare repository,
+in place of the https URL the clone policy validated. That substitution exists in tests only
+and is never reachable from user input.
 """
 
 from __future__ import annotations
@@ -95,12 +96,14 @@ class StalledGitHost:
 
 
 class LoopbackRunner:
-    """A GitRunner that has git fetch `url` from `local`, a plain http URL on loopback, with no
-    proxy; every other argument and the hardening settings stay as GitCloner made them."""
+    """A GitRunner that has git fetch `url` from `local`, a plain http URL on loopback or the
+    file:// URL of a local repository, with no proxy; every other argument and the hardening
+    settings stay as GitCloner made them."""
 
     def __init__(self, url: str, local: str) -> None:
         self.url = url
         self.local = local
+        self.scheme = local.split(":", 1)[0]
 
     def __call__(
         self,
@@ -110,11 +113,12 @@ class LoopbackRunner:
         timeout: float,
         cwd: Path | None = None,
         cancel: Cancellable | None = None,
+        max_output: int | None = None,
     ) -> subprocess.CompletedProcess[bytes]:
         args = [
             self.local
             if arg == self.url
-            else "protocol.http.allow=always"
+            else f"protocol.{self.scheme}.allow=always"
             if arg == "protocol.https.allow=always"
             else arg
             for arg in argv
@@ -122,10 +126,11 @@ class LoopbackRunner:
         direct = {key: value for key, value in env.items() if "proxy" not in key.lower()}
         return run_git(
             args,
-            env={**direct, "GIT_ALLOW_PROTOCOL": "http"},
+            env={**direct, "GIT_ALLOW_PROTOCOL": self.scheme},
             timeout=timeout,
             cwd=cwd,
             cancel=cancel,
+            max_output=max_output,
         )
 
 

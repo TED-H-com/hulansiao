@@ -31,6 +31,8 @@ from hulansiao.net.clone import (
     DEFAULT_HOSTS,
     HARDENING,
     GitCloner,
+    OutputLimitError,
+    _SizeWatch,
     is_public_address,
     parse_repo_url,
     resolve_public,
@@ -66,6 +68,7 @@ class LocalRemote:
         timeout: float,
         cwd: Path | None = None,
         cancel: Cancellable | None = None,
+        max_output: int | None = None,
     ) -> subprocess.CompletedProcess[bytes]:
         self.calls.append((list(argv), dict(env)))
         local = [
@@ -82,6 +85,7 @@ class LocalRemote:
             timeout=timeout,
             cwd=cwd,
             cancel=cancel,
+            max_output=max_output,
         )
 
 
@@ -101,8 +105,9 @@ class Scripted:
         timeout: float,
         cwd: Path | None = None,
         cancel: Cancellable | None = None,
+        max_output: int | None = None,
     ) -> subprocess.CompletedProcess[bytes]:
-        del env, timeout, cwd, cancel
+        del env, timeout, cwd, cancel, max_output
         if self.error is not None:
             raise self.error
         return subprocess.CompletedProcess(list(argv), self.returncode, b"", self.stderr)
@@ -434,3 +439,84 @@ def test_runner_keeps_only_the_end_of_a_flood_of_error_output() -> None:
     assert result.stdout == b"ok"
     assert result.stderr.endswith(b"x\nfatal: the last word\n")
     assert len(result.stderr) <= 64 * 1024
+
+
+def test_runner_stops_git_once_its_output_passes_the_cap(tmp_path: Path) -> None:
+    """A listing from a hostile tree is read only up to the cap: git and its helpers are
+    stopped there instead of filling memory."""
+    ready = tmp_path / "group"
+    script = f'echo $$ > "{ready}.tmp" && mv "{ready}.tmp" "{ready}"; sleep 60 & exec yes'
+    started = time.monotonic()
+    with pytest.raises(OutputLimitError, match="more than 100000 bytes"):
+        run_git(["sh", "-c", script], env=dict(os.environ), timeout=120, max_output=100_000)
+    assert time.monotonic() - started < 30
+    group = int(ready.read_text())
+    assert wait_until(lambda: _group_gone(group), 10), f"process group {group} is still running"
+
+
+class GrowingDownload:
+    """A GitRunner whose `git clone` writes `size` bytes into the new repository and then
+    waits, like a download still in progress (the shell stands in for git)."""
+
+    def __init__(self, ready: Path, size: int) -> None:
+        self.ready = ready
+        self.size = size
+
+    def __call__(
+        self,
+        argv: Sequence[str],
+        *,
+        env: Mapping[str, str],
+        timeout: float,
+        cwd: Path | None = None,
+        cancel: Cancellable | None = None,
+        max_output: int | None = None,
+    ) -> subprocess.CompletedProcess[bytes]:
+        assert "clone" in argv
+        del env
+        script = (
+            'mkdir -p "$1/.git/objects/pack" && echo $$ > "$2.tmp" && mv "$2.tmp" "$2" && '
+            'head -c "$3" /dev/zero > "$1/.git/objects/pack/tmp_pack_1" && exec sleep 120'
+        )
+        return run_git(
+            ["sh", "-c", script, "sh", argv[-1], str(self.ready), str(self.size)],
+            env=dict(os.environ),
+            timeout=timeout,
+            cwd=cwd,
+            cancel=cancel,
+            max_output=max_output,
+        )
+
+
+def test_a_download_past_the_size_limit_is_stopped_while_it_runs(tmp_path: Path) -> None:
+    """A clone that has written more than the size limit is stopped then, not when the
+    download ends or the clone's time limit passes."""
+    limit = 1024 * 1024
+    ready = tmp_path / "group"
+    cloner = GitCloner(
+        limits=Limits(clone_max_bytes=limit, clone_timeout_s=30.0),
+        resolver=public_resolver,
+        runner=GrowingDownload(ready, 4 * limit),
+    )
+    started = time.monotonic()
+    with pytest.raises(LimitExceededError, match=f"larger than {limit} bytes"):
+        cloner.clone(URL, tmp_path / "dest")
+    assert time.monotonic() - started < 20
+    assert not (tmp_path / "dest").exists()
+    group = int(ready.read_text())
+    assert wait_until(lambda: _group_gone(group), 10), f"process group {group} is still running"
+
+
+def test_a_pack_under_two_names_while_it_is_moved_into_place_counts_once(
+    tmp_path: Path,
+) -> None:
+    """git links a downloaded pack to its final name before it removes the temporary name;
+    a size check in between must not count it twice and refuse a clone under the limit."""
+    pack = tmp_path / "repo" / ".git" / "objects" / "pack"
+    pack.mkdir(parents=True)
+    (pack / "tmp_pack_1").write_bytes(b"p" * 600)
+    os.link(pack / "tmp_pack_1", pack / "pack-1.pack")
+    _SizeWatch(None, tmp_path / "repo", 1000).raise_if_cancelled()
+    (pack / "pack-1.idx").write_bytes(b"i" * 401)
+    with pytest.raises(LimitExceededError, match="larger than 1000 bytes"):
+        _SizeWatch(None, tmp_path / "repo", 1000).raise_if_cancelled()

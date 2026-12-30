@@ -22,7 +22,12 @@ Every rule below is enforced before or around the git process:
 * Blobs above the per-file limit are never downloaded: the clone is partial
   (``--filter=blob:limit=<n>``) and unchecked out, the missing blobs are excluded through a
   sparse-checkout file, and only then is the tree checked out with lazy fetching disabled.
-  The result is measured against the clone size limit and removed when it is too large.
+* The clone size limit holds while git runs, not only at the end. git is stopped within
+  CANCEL_POLL_S of the clone directory passing the limit, download included. Before the
+  checkout, the files and the directories at HEAD are counted against the file limit, and
+  what the checkout would write (each downloaded blob once for every path that uses it) is
+  added to what the download wrote; the checkout then writes exactly those bytes, with no
+  line-ending, ident, filter or encoding conversion. A clone that fails any check is removed.
 """
 
 from __future__ import annotations
@@ -107,13 +112,24 @@ _AUTH_HINTS: Final = (
 #: not be able to fill memory with progress or "remote:" lines.
 _STDERR_KEPT: Final = 64 * 1024
 _READ_CHUNK: Final = 64 * 1024
+#: Bytes allowed per entry, on average, when git lists the tree at HEAD (`ls-tree`) and the
+#: downloaded objects (`cat-file`): with the file limit, they bound how much of a listing of a
+#: hostile tree is read. A path takes up most of a tree entry; an object line is about 50.
+_TREE_ENTRY_BYTES: Final = 1024
+_OBJECT_LINE_BYTES: Final = 128
+#: $GIT_DIR/info/attributes for the checkout. It outranks the repository's own .gitattributes,
+#: so files are written as committed (and as measured): no line-ending, ident, filter or
+#: working-tree-encoding conversion, each of which can make a file larger than its blob.
+_AS_COMMITTED: Final = b"* -text -ident -filter -working-tree-encoding\n"
+_SMALLER: Final = "Clone it yourself and audit a smaller directory."
 #: Process groups of the git commands running now; see _kill_running.
 _RUNNING: set[int] = set()
 _RUNNING_LOCK: Final = threading.Lock()
 
 
 class GitRunner(Protocol):
-    """Runs one git command; tests substitute a runner that points git at a local bare repo."""
+    """Runs one git command, as run_git does; tests substitute a runner that points git at a
+    local bare repository."""
 
     def __call__(
         self,
@@ -123,7 +139,16 @@ class GitRunner(Protocol):
         timeout: float,
         cwd: Path | None = None,
         cancel: Cancellable | None = None,
+        max_output: int | None = None,
     ) -> subprocess.CompletedProcess[bytes]: ...
+
+
+class OutputLimitError(subprocess.SubprocessError):
+    """git wrote more than `limit` bytes to its standard output, and was stopped."""
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"git wrote more than {limit} bytes of output")
+        self.limit = limit
 
 
 Resolver = Callable[[str], Sequence[str]]
@@ -145,13 +170,15 @@ def run_git(
     timeout: float,
     cwd: Path | None = None,
     cancel: Cancellable | None = None,
+    max_output: int | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
     """Run git in a session of its own, so that stopping it stops git-remote-https too.
 
     Threads drain git's output while this thread waits for git in CANCEL_POLL_S slices. The
     whole process group is killed once `timeout` has passed (TimeoutExpired), once `cancel`
-    raises (its error), and on any other exception, KeyboardInterrupt and SystemExit
-    included: the terminal's Ctrl+C never reaches a process in another session.
+    raises (its error), once standard output passes `max_output` bytes (OutputLimitError),
+    and on any other exception, KeyboardInterrupt and SystemExit included: the terminal's
+    Ctrl+C never reaches a process in another session.
     """
     if cancel is not None:
         cancel.raise_if_cancelled()
@@ -167,7 +194,7 @@ def run_git(
     with _RUNNING_LOCK:
         _RUNNING.add(proc.pid)
     try:
-        out = _Drain(proc.stdout)
+        out = _Drain(proc.stdout, limit=max_output)
         err = _Drain(proc.stderr, keep_last=_STDERR_KEPT)
         _wait(proc, (out, err), timeout=timeout, cancel=cancel)
     except BaseException:
@@ -188,10 +215,12 @@ def _wait(
     timeout: float,
     cancel: Cancellable | None,
 ) -> None:
-    """Return once git has exited and its output is read; check `cancel` and the time left
-    before every slice."""
+    """Return once git has exited and its output is read; check the output read so far,
+    `cancel` and the time left before every slice."""
     end = time.monotonic() + timeout
     while True:
+        for pipe in pipes:
+            pipe.check()
         exited = proc.poll() is not None
         reading = [pipe for pipe in pipes if pipe.reading]
         if exited and not reading:
@@ -211,10 +240,15 @@ def _wait(
 
 class _Drain:
     """Reads one of git's output pipes on a thread of its own, so git never stalls on a full
-    pipe while run_git waits. keep_last: keep only about that many of the last bytes."""
+    pipe while run_git waits. keep_last: keep only about that many of the last bytes. limit:
+    stop reading, and close the pipe, once more than that many bytes have arrived."""
 
-    def __init__(self, stream: IO[bytes] | None, *, keep_last: int | None = None) -> None:
+    def __init__(
+        self, stream: IO[bytes] | None, *, keep_last: int | None = None, limit: int | None = None
+    ) -> None:
         self._keep_last = keep_last
+        self._limit = limit
+        self._passed: int | None = None  # the limit, once the output has passed it
         self._chunks: deque[bytes] = deque()
         self._size = 0
         self._thread = threading.Thread(
@@ -229,6 +263,11 @@ class _Drain:
     def join(self, timeout: float) -> None:
         self._thread.join(timeout)
 
+    def check(self) -> None:
+        """Raise OutputLimitError once the output has passed the limit."""
+        if self._passed is not None:
+            raise OutputLimitError(self._passed)
+
     def data(self) -> bytes:
         data = b"".join(self._chunks)
         return data if self._keep_last is None else data[-self._keep_last :]
@@ -240,6 +279,9 @@ class _Drain:
             while chunk := os.read(stream.fileno(), _READ_CHUNK):
                 self._chunks.append(chunk)
                 self._size += len(chunk)
+                if self._limit is not None and self._size > self._limit:
+                    self._passed = self._limit
+                    return
                 keep = self._keep_last
                 while keep is not None and self._size - len(self._chunks[0]) >= keep:
                     self._size -= len(self._chunks.popleft())
@@ -409,6 +451,49 @@ def _sparse_pattern(path: str) -> str:
     return f"!/{escaped}"
 
 
+def _bytes_under(folder: Path, limit: int) -> int:
+    """The bytes in the files under folder, counted until they pass limit. git moves its
+    temporary files into place while they are counted: a file that has gone counts as empty,
+    and a file under two names at once (linked, then unlinked) counts once."""
+    total = 0
+    linked: set[tuple[int, int]] = set()
+    for parent, _dirs, names in os.walk(folder):
+        for name in names:
+            try:
+                info = os.lstat(os.path.join(parent, name))
+            except FileNotFoundError:
+                continue
+            if info.st_nlink > 1:
+                if (info.st_dev, info.st_ino) in linked:
+                    continue
+                linked.add((info.st_dev, info.st_ino))
+            total += info.st_size
+            if total > limit:
+                return total
+    return total
+
+
+def _too_large(limit: int) -> LimitExceededError:
+    return LimitExceededError(f"the cloned repository is larger than {limit} bytes", hint=_SMALLER)
+
+
+class _SizeWatch:
+    """What run_git checks before every slice of a clone's git commands: the audit's cancel,
+    then the bytes under the clone directory. git is stopped once they pass the clone size
+    limit, rather than when a download or a checkout that keeps growing ends."""
+
+    def __init__(self, cancel: Cancellable | None, folder: Path, limit: int) -> None:
+        self._cancel = cancel
+        self._folder = folder
+        self._limit = limit
+
+    def raise_if_cancelled(self) -> None:
+        if self._cancel is not None:
+            self._cancel.raise_if_cancelled()
+        if _bytes_under(self._folder, self._limit) > self._limit:
+            raise _too_large(self._limit)
+
+
 class GitCloner:
     """RepoCloner implementation: hardened, shallow, size-bounded https clones."""
 
@@ -437,6 +522,7 @@ class GitCloner:
         if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
             raise InputError(f"clone destination {dest} already exists and is not empty")
         deadline = time.monotonic() + self.limits.clone_timeout_s
+        watch = _SizeWatch(cancel, dest, self.limits.clone_max_bytes)
         with tempfile.TemporaryDirectory(prefix="hulansiao-git-home-") as home:
             env = self._env(Path(home))
             try:
@@ -458,10 +544,10 @@ class GitCloner:
                     ],
                     env=env,
                     deadline=deadline,
-                    cancel=cancel,
+                    cancel=watch,
                     action=f"git clone {repo.url}",
                 )
-                self._checkout_small_blobs(dest, env=env, deadline=deadline, cancel=cancel)
+                self._checkout_small_blobs(dest, env=env, deadline=deadline, cancel=watch)
                 self._enforce_size(dest)
             except BaseException:
                 shutil.rmtree(dest, ignore_errors=True)
@@ -473,35 +559,11 @@ class GitCloner:
     def _checkout_small_blobs(
         self, dest: Path, *, env: Mapping[str, str], deadline: float, cancel: Cancellable | None
     ) -> None:
-        listing = self._git_run(
-            ["-C", str(dest), "rev-list", "--objects", "--missing=print", "HEAD"],
-            env=env,
-            deadline=deadline,
-            cancel=cancel,
-            action="list missing blobs",
-        )
-        missing = {
-            line[1:].strip()
-            for line in listing.stdout.decode("ascii", "replace").splitlines()
-            if line.startswith("?")
-        }
-        patterns: list[str] = []
-        if missing:
-            tree = self._git_run(
-                ["-C", str(dest), "ls-tree", "-r", "-z", "HEAD"],
-                env=env,
-                deadline=deadline,
-                cancel=cancel,
-                action="list the checked-in tree",
-            )
-            for record in tree.stdout.split(b"\0"):
-                meta, _, raw_path = record.partition(b"\t")
-                fields = meta.split()
-                if len(fields) == 3 and fields[2].decode("ascii", "replace") in missing:
-                    patterns.append(_sparse_pattern(os.fsdecode(raw_path)))
+        patterns = self._measure_checkout(dest, env=env, deadline=deadline, cancel=cancel)
+        info = dest / ".git" / "info"
+        info.mkdir(parents=True, exist_ok=True)
+        (info / "attributes").write_bytes(_AS_COMMITTED)
         if patterns:
-            info = dest / ".git" / "info"
-            info.mkdir(parents=True, exist_ok=True)
             body = "\n".join(["/*", *sorted(patterns)]) + "\n"
             (info / "sparse-checkout").write_bytes(os.fsencode(body))
         self._git_run(
@@ -520,17 +582,82 @@ class GitCloner:
             action="check out the repository",
         )
 
+    def _measure_checkout(
+        self, dest: Path, *, env: Mapping[str, str], deadline: float, cancel: Cancellable | None
+    ) -> list[str]:
+        """Refuse the clone when its checkout would pass the limits. Otherwise return the
+        sparse-checkout patterns that leave out the blobs the filter did not download.
+
+        The checkout would add each downloaded blob, once for every path that uses it, to
+        what the download wrote; the files and directories at HEAD count against the file
+        limit, which also bounds how much of git's listings is read."""
+        limits = self.limits
+        total = _bytes_under(dest, limits.clone_max_bytes)
+        if total > limits.clone_max_bytes:
+            raise _too_large(limits.clone_max_bytes)
+        entries = 2 * limits.repo_max_files + 2  # files, directories, root tree and commit
+        tree = self._git_run(
+            ["-C", str(dest), "ls-tree", "-r", "-t", "-z", "HEAD"],
+            env=env,
+            deadline=deadline,
+            cancel=cancel,
+            action="list the files at HEAD",
+            max_output=entries * _TREE_ENTRY_BYTES,
+        )
+        files = directories = 0
+        blobs: list[tuple[bytes, bytes]] = []
+        for record in tree.stdout.split(b"\0"):
+            meta, _, raw_path = record.partition(b"\t")
+            fields = meta.split()
+            if len(fields) != 3:
+                continue
+            if fields[1] == b"tree":
+                directories += 1
+                continue
+            files += 1  # blobs and submodule entries alike take an index entry
+            if fields[1] == b"blob":
+                blobs.append((fields[2], raw_path))
+        for count, kind in ((files, "files"), (directories, "directories")):
+            if count > limits.repo_max_files:
+                raise LimitExceededError(
+                    f"the repository has more than {limits.repo_max_files} {kind} at HEAD",
+                    hint=_SMALLER,
+                )
+        objects = self._git_run(
+            [
+                "-C",
+                str(dest),
+                "cat-file",
+                "--batch-all-objects",
+                "--unordered",
+                "--batch-check=%(objectname) %(objectsize)",
+            ],
+            env=env,
+            deadline=deadline,
+            cancel=cancel,
+            action="list the downloaded objects",
+            max_output=entries * _OBJECT_LINE_BYTES,
+        )
+        sizes: dict[bytes, int] = {}
+        for line in objects.stdout.splitlines():
+            oid, _, number = line.partition(b" ")
+            if number.isdigit():
+                sizes[oid] = int(number)
+        patterns: list[str] = []
+        for oid, raw_path in blobs:
+            size = sizes.get(oid)
+            if size is None:  # left out by the filter: above the per-file limit
+                patterns.append(_sparse_pattern(os.fsdecode(raw_path)))
+                continue
+            total += size
+            if total > limits.clone_max_bytes:
+                raise _too_large(limits.clone_max_bytes)
+        return patterns
+
     def _enforce_size(self, dest: Path) -> None:
         limit = self.limits.clone_max_bytes
-        total = 0
-        for folder, _dirs, files in os.walk(dest):
-            for name in files:
-                total += os.lstat(os.path.join(folder, name)).st_size
-                if total > limit:
-                    raise LimitExceededError(
-                        f"the cloned repository is larger than {limit} bytes",
-                        hint="Clone it yourself and audit a smaller directory.",
-                    )
+        if _bytes_under(dest, limit) > limit:
+            raise _too_large(limit)
 
     # ------------------------------------------------------------------ plumbing
 
@@ -565,6 +692,7 @@ class GitCloner:
         deadline: float,
         cancel: Cancellable | None,
         action: str,
+        max_output: int | None = None,
     ) -> subprocess.CompletedProcess[bytes]:
         if cancel is not None:
             cancel.raise_if_cancelled()
@@ -579,10 +707,18 @@ class GitCloner:
             argv += ["-c", setting]
         argv += list(args)
         try:
-            result = self._runner(argv, env=env, timeout=remaining, cancel=cancel)
+            result = self._runner(
+                argv, env=env, timeout=remaining, cancel=cancel, max_output=max_output
+            )
         except FileNotFoundError as exc:
             raise OptionalDependencyError(
                 "git is not installed", hint="Install git to audit repositories by URL."
+            ) from exc
+        except OutputLimitError as exc:
+            raise LimitExceededError(
+                f"the repository is too large to {action}: the list is longer than "
+                f"{exc.limit} bytes",
+                hint=_SMALLER,
             ) from exc
         except subprocess.TimeoutExpired as exc:
             raise NetworkError(
