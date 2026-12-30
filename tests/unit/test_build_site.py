@@ -9,12 +9,14 @@ import hashlib
 import io
 import json
 import re
+import subprocess
 import tarfile
 import zipfile
 from collections import Counter
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -250,6 +252,42 @@ def test_check_privacy_rejects_local_paths(tmp_path: Path, where: str) -> None:
     report.write_text(f"Audited {needle / 'deck.pptx'}\n", encoding="utf-8")
     with pytest.raises(build_site.BuildError, match="contains the local path"):
         build_site.check_privacy(tmp_path)
+
+
+@dataclass
+class FakeBench:
+    """Stands in for the scripts/bench.py subprocess and records what it was asked to time."""
+
+    returncode: int = 0
+    targets: list[Path] = field(default_factory=list)
+    existed: list[bool] = field(default_factory=list)
+    argv: list[str] = field(default_factory=list)
+
+    def __call__(self, command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        self.argv = command
+        self.targets = [Path(arg) for arg in command[2 : command.index("--runs")]]
+        self.existed = [target.exists() for target in self.targets]
+        table = "| Measurement | Runs | Median | Range |"
+        return subprocess.CompletedProcess(command, self.returncode, table, "boom")
+
+
+def test_perf_times_every_demo_input(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    bench = FakeBench()
+    monkeypatch.setattr(build_site, "subprocess", SimpleNamespace(run=bench))
+    build_site.write_perf(tmp_path, runs=3, warmup=1)
+    assert [t.name for t in bench.targets] == [Path(d.path).name for d in build_site.DEMOS]
+    assert all(bench.existed), "every input exists while the benchmark runs"
+    built = [t for t, d in zip(bench.targets, build_site.DEMOS, strict=True) if d.build]
+    assert built, "fixture 3 is built for the benchmark"
+    assert not any(t.exists() for t in built), "built inputs are removed afterwards"
+    perf = str(tmp_path / "perf.json")
+    assert bench.argv[-6:] == ["--runs", "3", "--warmup", "1", "--json", perf]
+
+
+def test_perf_reports_a_failed_benchmark(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(build_site, "subprocess", SimpleNamespace(run=FakeBench(returncode=1)))
+    with pytest.raises(build_site.BuildError, match=re.escape("bench.py failed:\nboom")):
+        build_site.write_perf(tmp_path, runs=1, warmup=0)
 
 
 def test_main_reports_build_errors(capsys: pytest.CaptureFixture[str]) -> None:

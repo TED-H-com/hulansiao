@@ -8,7 +8,8 @@ The output holds site/ (HTML, CSS and JavaScript) plus the files generated here:
   DEMOS, audited offline (no network lookups, no LLM) with the clock fixed at 2026-12-30
   09:00 UTC, and reports/index.json listing them. Report ids are derived from the input
   and stage timings are left out, so every build writes the same report files.
-* perf.json, measured on this machine by scripts/bench.py (--bench-runs 0 leaves it out).
+* perf.json, every demo input measured on this machine by scripts/bench.py (--bench-runs 0
+  leaves it out).
 * wheels/: the hulansiao wheel (built with uv, or --wheel) and the pure-Python wheels the
   deck engine needs that Pyodide does not ship, pinned by uv.lock.
 * pyodide/: the Pyodide runtime and the packages the in-browser checker loads, copied from
@@ -252,12 +253,20 @@ def demo_report_id(demo: Demo, report: AuditReport) -> str:
     return "".join(_CROCKFORD[(value >> shift) & 31] for shift in range(125, -1, -5))
 
 
+def demo_input(demo: Demo, scratch: Path) -> Path:
+    """The demo's input file or directory, built in scratch when the demo has a builder."""
+    if demo.build is None:
+        return ROOT / demo.path
+    demo.build(scratch)
+    return scratch / demo.path
+
+
 def audit_demo(demo: Demo, service: AuditService) -> AuditReport:
     if demo.build is None:
         report = service.audit(demo.path, base_dir=ROOT)
     else:
         with tempfile.TemporaryDirectory(prefix="hulansiao-demo-") as tmp:
-            demo.build(Path(tmp))
+            demo_input(demo, Path(tmp))
             report = service.audit(demo.path, base_dir=Path(tmp))
     return report.model_copy(
         update={
@@ -335,10 +344,14 @@ def write_json(path: Path, payload: object) -> None:
 
 
 def write_perf(out: Path, *, runs: int, warmup: int) -> None:
-    """Run scripts/bench.py; its numbers are measured on this machine, never estimated."""
-    command = [sys.executable, str(ROOT / "scripts" / "bench.py")]
-    command += ["--runs", str(runs), "--warmup", str(warmup), "--json", str(out / "perf.json")]
-    result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=3600)
+    """Run scripts/bench.py on every demo input; its numbers are measured on this machine,
+    never estimated."""
+    with tempfile.TemporaryDirectory(prefix="hulansiao-bench-") as tmp:
+        targets = [str(demo_input(demo, Path(tmp))) for demo in DEMOS]
+        command = [sys.executable, str(ROOT / "scripts" / "bench.py"), *targets]
+        command += ["--runs", str(runs), "--warmup", str(warmup)]
+        command += ["--json", str(out / "perf.json")]
+        result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=3600)
     if result.returncode != 0:
         raise BuildError(f"scripts/bench.py failed:\n{result.stderr.strip()[-2000:]}")
     print(result.stdout.strip())
