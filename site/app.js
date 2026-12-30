@@ -1,0 +1,1093 @@
+(function () {
+  "use strict";
+
+  const STORAGE_KEY = "hulansiao-site-lang";
+  const MB = 1024 * 1024;
+
+  const I18N = {
+    en: {
+      "meta.title": "唬爛洨 hulansiao — Open-source bullshit, hype & forensics auditor",
+      "meta.description": "Open-source universal bullshit, hype & forensics auditor for pitch decks, guru posts, repositories, papers and news articles.",
+      "skip": "Skip to content",
+      "nav.aria": "Primary navigation",
+      "nav.how": "How it works",
+      "nav.demos": "Demos",
+      "nav.try": "Try it",
+      "nav.install": "Install",
+      "header.langToggle": "中文",
+      "header.langAria": "Switch language to Traditional Chinese",
+
+      "hero.tagline": "The open-source universal bullshit, hype & forensics auditor.",
+      "hero.body": "Drop in a pitch deck, a guru post, a repository, a paper or a news article. It finds exaggerated, cherry-picked or fabricated claims and attaches proof a reader can open.",
+      "hero.ctaTry": "Try it in your browser",
+      "hero.ctaInstall": "Install",
+
+      "catches.title": "What it catches",
+      "catches.lead": "Concrete detectors across five target types, grounded in the underlying file structure and public records.",
+      "catches.deck.meta": ".pptx",
+      "catches.deck.title": "Pitch decks",
+      "catches.deck.1": "Printed page numbers that jump (15 → 20 means pages 16–19 are not in this file) and hidden slides.",
+      "catches.deck.2": "Speaker notes that contradict the slide, cropped images, and the full table behind a chart in embedded workbooks.",
+      "catches.deck.3": "Time windows that differ between charts (Mar–Aug vs Jan–Sep vs Jan–Nov), or total growth from new stores while same-store sales fell.",
+      "catches.deck.4": "A target set at a multiple (for example 3.2×) of the benchmark store cited earlier.",
+
+      "catches.guru.meta": "text, screenshots, short videos",
+      "catches.guru.title": "Guru posts",
+      "catches.guru.1": "AI-tool claims checked against a dated registry (a tool announced as read-only or shut down by its vendor cannot be \"running your company\").",
+      "catches.guru.2": "\"Demo\" / 示意 badges and mock data on screenshots.",
+      "catches.guru.3": "Org charts that just line up vendor logos in boxes.",
+      "catches.guru.4": "Zero-artifact \"100% zero-human\" claims with no repo, commit or trace.",
+
+      "catches.repo.meta": "git / source tree",
+      "catches.repo.title": "Repositories",
+      "catches.repo.1": "README claims that have no code behind them.",
+      "catches.repo.2a": "Stub functions (",
+      "catches.repo.2b": ") in place of real logic.",
+      "catches.repo.3": "Hard-coded fake data and sleep timers pretending to be AI work.",
+      "catches.repo.4": "Tests that mock the unit under test.",
+      "catches.repo.label": "Result label:",
+
+      "catches.paper.meta": "PDF, DOI, arXiv",
+      "catches.paper.title": "Papers",
+      "catches.paper.1": "References that do not exist, checked against OpenAlex, Crossref, Semantic Scholar and arXiv.",
+      "catches.paper.2": "Real papers cited for a conclusion they do not support.",
+      "catches.paper.3": "Abstract superlatives that the tables do not back up.",
+
+      "catches.news.meta": "URL / article text",
+      "catches.news.title": "News articles",
+      "catches.news.1": "Headline vs body mismatches.",
+      "catches.news.2": "Claims checked against fact-check sources (Cofacts and other fact-check services).",
+      "catches.news.3": "Source ratings from a dataset the user supplies.",
+
+      "how.title": "How it works",
+      "how.lead": "Every input passes through deterministic parsers before any optional model review.",
+      "how.flowAria": "Audit pipeline",
+      "how.step1": "Universal drop (URL, file, screenshot, text)",
+      "how.step2": "Target router",
+      "how.step3": "Deterministic forensics: 5 engines",
+      "how.step4": "Adversarial LLM second stage (optional, bring your own key)",
+      "how.step5": "Evidence-grounded report: HTML, JSON, Markdown, PNG share card",
+      "how.p1.title": "Evidence or it did not happen",
+      "how.p1.bodyA": "Every finding carries an anchor you can open: slide + XML path, ",
+      "how.p1.bodyB": ", image region, text span, URL, registry entry or workbook cell.",
+      "how.p2.title": "Deterministic first",
+      "how.p2.body": "Parsers and rules run before any language model. LLM findings are marked probabilistic, must quote the audited text verbatim, have capped confidence and can never raise the score floor on their own.",
+      "how.p3.title": "Neutral wording",
+      "how.p3.body": "Findings say what the evidence shows (\"not corroborated as of 2026-12-30\") and flag items for human review; no insults, no guessing at intent.",
+
+      "score.title": "The Hulan Score",
+      "score.lead": "0 = rock-solid, 100 = pure hulansiao.",
+      "score.weightsTitle": "Impact weights",
+      "score.wThesis": "Core thesis",
+      "score.wMetric": "Quantitative metric",
+      "score.wSupport": "Supporting detail",
+      "score.wTrivia": "Background trivia",
+      "score.weightsNote": "Nine true trivia lines cannot dilute one core fabrication.",
+      "score.vetoTitle": "Veto floors",
+      "score.veto70": "A confirmed fabrication or anachronism sets the score to at least 70.",
+      "score.veto65": "A confirmed critical omission plus a slide-vs-notes contradiction in a financial deck sets it to at least 65.",
+      "score.bandsAria": "Hulan Score bands",
+      "band.SOLID": "Solid",
+      "band.MOSTLY_SOLID": "Mostly solid",
+      "band.MIXED": "Mixed",
+      "band.HYPE": "Hype",
+      "band.PURE_HULANSIAO": "Pure hulansiao",
+      "band.INSUFFICIENT": "Insufficient evidence",
+      "score.insufficientDesc": "Shown when nothing could be checked.",
+
+      "sev.CRITICAL": "Critical",
+      "sev.HIGH": "High",
+      "sev.MEDIUM": "Medium",
+      "sev.LOW": "Low",
+      "sev.INFO": "Info",
+
+      "demos.title": "Demos",
+      "demos.lead": "Demo inputs are fictional and generated in CI: invented people, companies and amounts. Each one is audited offline, without an LLM, when the site is built.",
+      "demos.empty": "The demo reports are generated when the site is built.",
+      "demos.openReport": "Open the full report",
+      "demos.openJson": "JSON",
+      "demos.openMarkdown": "Markdown",
+      "demos.versionLabel": "Version",
+      "demos.auditedLabel": "Audited as of",
+      "findings.one": "1 finding",
+      "findings.other": "{n} findings",
+
+      "try.title": "Try it in your browser",
+      "try.lead": "Checks a .pptx deck with the deterministic deck engine, entirely in this browser tab via WebAssembly (Pyodide). The file is not uploaded anywhere.",
+      "try.size": "The first check downloads about {mb} MB (the Python runtime, its packages and hulansiao), so it takes a moment; later checks in this tab reuse them.",
+      "try.dropTitle": "Drop a .pptx file here, or click to choose",
+      "try.dropHint": "PowerPoint (.pptx) only, checked in this browser.",
+      "try.limit": "Up to {mb} MB.",
+      "try.unavailable": "The in-browser checker is not available here. Use the command line instead.",
+      "try.stage.file": "Reading the file…",
+      "try.stage.runtime": "Loading the Python runtime…",
+      "try.stage.packages": "Loading Python packages…",
+      "try.stage.install": "Installing hulansiao…",
+      "try.stage.read": "Reading the slide XML…",
+      "try.stage.facts": "Extracting figures from slides, notes, charts and tables…",
+      "try.stage.checks": "Running the deck checks…",
+      "try.stage.render": "Writing the reports…",
+      "try.done": "Check complete.",
+      "try.err.not_pptx": "Only .pptx files can be checked in the browser. Use the command line for other formats.",
+      "try.err.too_large": "This file is larger than {mb} MB, the limit of the in-browser checker. Use the command line instead.",
+      "try.err.unavailable": "The in-browser checker is not available here. Use the command line instead.",
+      "try.err.runtime": "The Python runtime could not be loaded in this browser. Reload the page to try again, or use the command line.",
+      "try.err.input_error": "This file could not be read as a PowerPoint deck.",
+      "try.err.limit_exceeded": "This deck goes over one of the checker's safety limits (size, number of parts or compression ratio).",
+      "try.err.unsafe_input": "This deck contains a part the checker refuses to open for safety reasons.",
+      "try.err.internal": "The checker stopped with an internal error. Reload the page to try again, or use the command line.",
+      "try.err.detail": "Details: {detail}",
+      "try.findingsTitle": "Findings",
+      "try.noFindings": "No findings: nothing in this deck could be checked or flagged.",
+      "try.downloadLabel": "Download the report:",
+      "try.downloadHtml": "HTML",
+      "try.downloadJson": "JSON",
+      "try.downloadMd": "Markdown",
+      "try.another": "Check another file",
+      "try.iframeTitle": "Audit report preview",
+
+      "install.title": "Install",
+      "install.lead": "Run a single check with uvx, install the CLI, start the local web UI, or connect an agent.",
+      "install.copy": "Copy",
+      "install.copied": "Copied",
+      "install.uvxTitle": "One-off run with uv",
+      "install.shTitle": "Install the command (Linux/macOS)",
+      "install.uvToolTitle": "Install the command (any OS with uv)",
+      "install.webTitle": "Local web app",
+      "install.webPre": "Then open ",
+      "install.webPost": " in your browser.",
+      "install.dockerTitle": "Docker",
+      "install.dockerBuildLabel": "Build image",
+      "install.dockerRunLabel": "Run container",
+      "install.mcpTitle": "MCP server for agents",
+      "install.skillTitle": "Agent Skill",
+      "install.skillPre": "Copy ",
+      "install.skillMid": " into ",
+      "install.skillOr": " or ",
+      "install.skillPost": ".",
+      "install.keysTitle": "Keys are optional",
+      "install.keysPre": "All deterministic checks work without any API key. An LLM second stage can use Gemini, Anthropic, OpenAI, OpenRouter or a local Ollama, with keys read from your environment or ",
+      "install.keysPost": ", never sent anywhere except the provider you chose.",
+
+      "perf.title": "Performance",
+      "perf.colLabel": "Benchmark",
+      "perf.colRuns": "Runs",
+      "perf.colMedian": "Median",
+      "perf.colRange": "Min–Max",
+      "perf.measuredLabel": "Measured",
+      "perf.envLabel": "Environment",
+
+      "footer.license": "MIT License",
+      "footer.fictional": "All demo inputs are fictional: invented people, companies and amounts.",
+      "footer.disclaimer": "Findings are evidence for human review, not verdicts about people."
+    },
+
+    "zh-TW": {
+      "meta.title": "唬爛洨 hulansiao — 開源的萬用唬爛、炒作與鑑識稽核工具",
+      "meta.description": "開源的萬用唬爛、炒作與鑑識稽核工具，支援募資簡報、大師貼文、程式碼儲存庫、學術論文與新聞報導。",
+      "skip": "跳至主要內容",
+      "nav.aria": "主要導覽",
+      "nav.how": "運作方式",
+      "nav.demos": "範例報告",
+      "nav.try": "線上試用",
+      "nav.install": "安裝",
+      "header.langToggle": "English",
+      "header.langAria": "切換語言為英文",
+
+      "hero.tagline": "開源的萬用唬爛、炒作與鑑識稽核工具",
+      "hero.body": "丟入一份簡報、大師貼文、程式碼儲存庫、學術論文或新聞報導，工具會揪出誇大、挑櫻桃或捏造的宣稱，並附上讀者可直接開啟查驗的證據。",
+      "hero.ctaTry": "在瀏覽器中試用",
+      "hero.ctaInstall": "安裝工具",
+
+      "catches.title": "能抓出哪些問題",
+      "catches.lead": "針對五類常見目標，直接深入底層檔案結構與公開紀錄進行具體檢驗。",
+      "catches.deck.meta": ".pptx",
+      "catches.deck.title": "募資簡報",
+      "catches.deck.1": "頁碼跳號（例如 15 → 20 代表第 16–19 頁不在這份檔案裡）以及隱藏投影片。",
+      "catches.deck.2": "與投影片內容矛盾的講者備忘稿、遭裁切的圖片，以及內嵌試算表中圖表背後的完整資料表。",
+      "catches.deck.3": "不同圖表各自挑選時間區間（3–8 月 vs 1–9 月 vs 1–11 月），或是總營收靠新展店撐起、既有同店營收卻下滑。",
+      "catches.deck.4": "將業績目標直接設為前文所引標竿店家的倍數（例如 3.2×）。",
+
+      "catches.guru.meta": "文字、截圖、短影音",
+      "catches.guru.title": "大師貼文",
+      "catches.guru.1": "將 AI 工具宣稱比對附日期的功能登錄檔（官方當時僅開放唯讀或已關閉的產品，不可能「正在自動營運你的公司」）。",
+      "catches.guru.2": "截圖角落的「Demo」或「示意」字樣與假資料。",
+      "catches.guru.3": "只是在方框裡排滿各家廠商圖示的所謂 AI 組織架構圖。",
+      "catches.guru.4": "號稱「100% 零人工」，卻提不出任何儲存庫、commit 或執行軌跡的零產物宣稱。",
+
+      "catches.repo.meta": "git / 原始碼目錄",
+      "catches.repo.title": "程式碼儲存庫",
+      "catches.repo.1": "README 寫得天花亂墜，背後卻沒有對應程式碼的宣稱。",
+      "catches.repo.2a": "空殼函式（",
+      "catches.repo.2b": "），並未實作實際邏輯。",
+      "catches.repo.3": "寫死的假資料與用來假裝 AI 正在運算的 sleep 計時器。",
+      "catches.repo.4": "在測試裡把受測單元本身直接 mock 掉。",
+      "catches.repo.label": "判定標籤：",
+
+      "catches.paper.meta": "PDF、DOI、arXiv",
+      "catches.paper.title": "學術論文",
+      "catches.paper.1": "交叉比對 OpenAlex、Crossref、Semantic Scholar 與 arXiv，揪出根本不存在的幽靈文獻。",
+      "catches.paper.2": "引用真實存在的論文，但該文獻根本不支持文中宣稱的結論。",
+      "catches.paper.3": "摘要裡的最高級誇飾用語，與內文表格呈現的資料不符。",
+
+      "catches.news.meta": "網址 / 報導內文",
+      "catches.news.title": "新聞報導",
+      "catches.news.1": "標題與內文不符（標題誇大或內文直接否定標題）。",
+      "catches.news.2": "將報導宣稱比對事實查核資料來源（Cofacts 真的假的及其他查核服務）。",
+      "catches.news.3": "依據使用者自備的資料集標註來源評級。",
+
+      "how.title": "運作方式",
+      "how.lead": "所有輸入皆先經過確定性剖析器與規則檢驗，之後才進入選用的語言模型複審。",
+      "how.flowAria": "稽核流程",
+      "how.step1": "萬用輸入（網址、檔案、截圖、文字）",
+      "how.step2": "目標路由器",
+      "how.step3": "確定性鑑識：5 大引擎",
+      "how.step4": "對抗式 LLM 第二階段（選用，自備金鑰）",
+      "how.step5": "附證據錨點的報告：HTML、JSON、Markdown、PNG 分享卡",
+      "how.p1.title": "沒證據就不算數",
+      "how.p1.bodyA": "每項發現都附帶可開啟查驗的證據錨點：投影片與 XML 路徑、",
+      "how.p1.bodyB": "、影像區域、文字區段、網址、登錄檔條目或試算表儲存格。",
+      "how.p2.title": "確定性檢驗優先",
+      "how.p2.body": "剖析器與規則引擎一律先於語言模型執行。LLM 的發現會標示為機率性推論、必須逐字引述受稽核原文、設有信心上限，且永遠無法單獨拉高分數下限。",
+      "how.p3.title": "措辭中立客觀",
+      "how.p3.body": "報告只陳述證據顯示的結果（例如「截至 2026-12-30 查無佐證」），並標記項目供人工複核；不謾罵，也不臆測動機。",
+
+      "score.title": "唬爛指數（Hulan Score）",
+      "score.lead": "0 = 紮實可靠，100 = 純唬爛。",
+      "score.weightsTitle": "影響權重",
+      "score.wThesis": "核心論點",
+      "score.wMetric": "量化指標",
+      "score.wSupport": "佐證細節",
+      "score.wTrivia": "背景瑣事",
+      "score.weightsNote": "九句真實的背景瑣事，也無法稀釋一項核心捏造。",
+      "score.vetoTitle": "下限門檻（Veto floors）",
+      "score.veto70": "確認存在捏造內容或時代錯置時，分數至少為 70。",
+      "score.veto65": "財務簡報中若同時確認有重大遺漏與「投影片對講者備忘稿矛盾」，分數至少為 65。",
+      "score.bandsAria": "唬爛指數區間",
+      "band.SOLID": "紮實",
+      "band.MOSTLY_SOLID": "大致可信",
+      "band.MIXED": "虛實參半",
+      "band.HYPE": "過度炒作",
+      "band.PURE_HULANSIAO": "純唬爛",
+      "band.INSUFFICIENT": "證據不足",
+      "score.insufficientDesc": "當沒有任何可查驗的內容時顯示。",
+
+      "sev.CRITICAL": "致命",
+      "sev.HIGH": "嚴重",
+      "sev.MEDIUM": "中等",
+      "sev.LOW": "輕微",
+      "sev.INFO": "資訊",
+
+      "demos.title": "範例報告",
+      "demos.lead": "範例輸入皆為虛構並於 CI 自動產生：包含虛構的人物、公司與金額。每一份都在建置網站時離線稽核，不使用 LLM。",
+      "demos.empty": "範例報告會在建置網站時自動產生。",
+      "demos.openReport": "開啟完整報告",
+      "demos.openJson": "JSON",
+      "demos.openMarkdown": "Markdown",
+      "demos.versionLabel": "版本",
+      "demos.auditedLabel": "稽核基準日",
+      "findings.one": "1 項發現",
+      "findings.other": "{n} 項發現",
+
+      "try.title": "在瀏覽器中試用",
+      "try.lead": "透過 WebAssembly（Pyodide）在此瀏覽器分頁內以確定性簡報引擎檢驗 .pptx 簡報。檔案不會上傳至任何地方。",
+      "try.size": "第一次檢驗會下載約 {mb} MB（Python 執行環境、相關套件與 hulansiao），需要一點時間；同一分頁之後的檢驗會直接沿用。",
+      "try.dropTitle": "將 .pptx 檔案拖放到此處，或點擊選擇檔案",
+      "try.dropHint": "僅限 PowerPoint（.pptx）檔案，完全在本機瀏覽器內檢驗。",
+      "try.limit": "上限 {mb} MB。",
+      "try.unavailable": "這裡無法使用瀏覽器內建檢驗器，請改用命令列工具。",
+      "try.stage.file": "正在讀取檔案…",
+      "try.stage.runtime": "正在載入 Python 執行環境…",
+      "try.stage.packages": "正在載入 Python 套件…",
+      "try.stage.install": "正在安裝 hulansiao…",
+      "try.stage.read": "正在讀取投影片 XML…",
+      "try.stage.facts": "正在擷取投影片、備忘稿、圖表與表格中的數字…",
+      "try.stage.checks": "正在執行簡報檢驗…",
+      "try.stage.render": "正在產生報告…",
+      "try.done": "檢驗完成。",
+      "try.err.not_pptx": "瀏覽器內只能檢驗 .pptx 檔案，其他格式請改用命令列工具。",
+      "try.err.too_large": "檔案超過瀏覽器檢驗器的 {mb} MB 上限，請改用命令列工具。",
+      "try.err.unavailable": "這裡無法使用瀏覽器內建檢驗器，請改用命令列工具。",
+      "try.err.runtime": "此瀏覽器無法載入 Python 執行環境。請重新整理頁面再試一次，或改用命令列工具。",
+      "try.err.input_error": "無法將這個檔案當作 PowerPoint 簡報讀取。",
+      "try.err.limit_exceeded": "這份簡報超出檢驗器的安全上限（檔案大小、內部檔案數量或壓縮比）。",
+      "try.err.unsafe_input": "這份簡報含有檢驗器基於安全考量拒絕開啟的內容。",
+      "try.err.internal": "檢驗器發生內部錯誤而中止。請重新整理頁面再試一次，或改用命令列工具。",
+      "try.err.detail": "詳細訊息：{detail}",
+      "try.findingsTitle": "發現",
+      "try.noFindings": "沒有發現：這份簡報中沒有可檢驗或需要標記的內容。",
+      "try.downloadLabel": "下載報告：",
+      "try.downloadHtml": "HTML",
+      "try.downloadJson": "JSON",
+      "try.downloadMd": "Markdown",
+      "try.another": "檢驗其他檔案",
+      "try.iframeTitle": "稽核報告預覽",
+
+      "install.title": "安裝與執行",
+      "install.lead": "可透過 uvx 單次執行、安裝命令列工具、啟動本機網頁介面，或串接 AI 代理。",
+      "install.copy": "複製",
+      "install.copied": "已複製",
+      "install.uvxTitle": "使用 uv 單次執行",
+      "install.shTitle": "安裝命令列工具（Linux / macOS）",
+      "install.uvToolTitle": "安裝命令列工具（任何已安裝 uv 的作業系統）",
+      "install.webTitle": "本機網頁應用程式",
+      "install.webPre": "接著開啟 ",
+      "install.webPost": " 即可使用。",
+      "install.dockerTitle": "Docker",
+      "install.dockerBuildLabel": "建置映像檔",
+      "install.dockerRunLabel": "啟動容器",
+      "install.mcpTitle": "AI 代理用 MCP 伺服器",
+      "install.skillTitle": "Agent Skill（代理技能）",
+      "install.skillPre": "將 ",
+      "install.skillMid": " 複製到 ",
+      "install.skillOr": " 或 ",
+      "install.skillPost": "。",
+      "install.keysTitle": "金鑰為選用項目",
+      "install.keysPre": "所有確定性檢驗無須任何 API 金鑰即可運作。LLM 第二階段可使用 Gemini、Anthropic、OpenAI、OpenRouter 或本機 Ollama，金鑰會從環境變數或 ",
+      "install.keysPost": " 讀取，除了你所選的服務供應商之外，絕不傳送至其他地方。",
+
+      "perf.title": "效能實測",
+      "perf.colLabel": "測試項目",
+      "perf.colRuns": "執行次數",
+      "perf.colMedian": "中位數",
+      "perf.colRange": "最小–最大",
+      "perf.measuredLabel": "量測日期",
+      "perf.envLabel": "測試環境",
+
+      "footer.license": "MIT 授權條款",
+      "footer.fictional": "所有範例輸入皆為虛構：包含虛構的人物、公司與金額。",
+      "footer.disclaimer": "稽核發現僅為供人工複核的證據，並非對個人的裁決。"
+    }
+  };
+
+  const BAND_CLASSES = {
+    SOLID: "band-solid",
+    MOSTLY_SOLID: "band-mostly-solid",
+    MIXED: "band-mixed",
+    HYPE: "band-hype",
+    PURE_HULANSIAO: "band-pure-hulansiao",
+    INSUFFICIENT: "band-insufficient"
+  };
+
+  const SEVERITY_CLASSES = {
+    CRITICAL: "sev-critical",
+    HIGH: "sev-high",
+    MEDIUM: "sev-medium",
+    LOW: "sev-low",
+    INFO: "sev-info"
+  };
+
+  /* Error codes from try.js (and the engine) that have their own message. */
+  const TRY_ERRORS = new Set([
+    "not_pptx",
+    "too_large",
+    "unavailable",
+    "runtime",
+    "input_error",
+    "limit_exceeded",
+    "unsafe_input"
+  ]);
+
+  const DOWNLOADS = [
+    { id: "try-download-html", field: "html", type: "text/html;charset=utf-8", suffix: ".html" },
+    { id: "try-download-json", field: "json", type: "application/json;charset=utf-8", suffix: ".json" },
+    { id: "try-download-md", field: "markdown", type: "text/markdown;charset=utf-8", suffix: ".md" }
+  ];
+
+  let currentLang = detectInitialLang();
+  let demosData = null;
+  let perfData = null;
+
+  const tryState = {
+    info: null,
+    busy: false,
+    runId: 0,
+    progress: null,
+    statusKey: null,
+    error: null,
+    result: null,
+    blobUrls: []
+  };
+
+  function hasKey(table, key) {
+    return Object.prototype.hasOwnProperty.call(table, key);
+  }
+
+  function validateDictionaries() {
+    const languages = Object.keys(I18N);
+    for (const lang of languages) {
+      for (const other of languages) {
+        for (const key of Object.keys(I18N[lang])) {
+          if (!hasKey(I18N[other], key)) {
+            console.error("[hulansiao i18n] Key missing in " + other + ":", key);
+          }
+        }
+      }
+    }
+  }
+
+  function normalizeLangTag(raw) {
+    return raw === "en" || raw === "zh-TW" ? raw : null;
+  }
+
+  function detectInitialLang() {
+    const fromQuery = normalizeLangTag(new URLSearchParams(window.location.search).get("lang"));
+    if (fromQuery) {
+      return fromQuery;
+    }
+    try {
+      const saved = normalizeLangTag(window.localStorage.getItem(STORAGE_KEY));
+      if (saved) {
+        return saved;
+      }
+    } catch (_err) {
+      // Storage can be disabled; the browser language decides then.
+    }
+    const navLang = window.navigator && window.navigator.language ? window.navigator.language : "";
+    return navLang.toLowerCase().startsWith("zh") ? "zh-TW" : "en";
+  }
+
+  /* t("findings.other", {n: 3}) fills {n}; unknown keys are reported and shown as the key. */
+  function t(key, vars) {
+    const table = I18N[currentLang];
+    let text;
+    if (hasKey(table, key)) {
+      text = table[key];
+    } else {
+      console.error("[hulansiao i18n] Unknown key:", key);
+      text = key;
+    }
+    if (vars) {
+      text = text.replace(/\{(\w+)\}/g, function (match, name) {
+        return hasKey(vars, name) ? String(vars[name]) : match;
+      });
+    }
+    return text;
+  }
+
+  function el(tag, attrs, children) {
+    const node = document.createElement(tag);
+    if (attrs) {
+      for (const [name, value] of Object.entries(attrs)) {
+        if (value === null || value === undefined || value === false) {
+          continue;
+        }
+        if (name === "className") {
+          node.className = String(value);
+        } else if (value === true) {
+          node.setAttribute(name, "");
+        } else {
+          node.setAttribute(name, String(value));
+        }
+      }
+    }
+    const list = Array.isArray(children) ? children : [children];
+    for (const child of list) {
+      if (child === null || child === undefined) {
+        continue;
+      }
+      node.appendChild(child instanceof Node ? child : document.createTextNode(String(child)));
+    }
+    return node;
+  }
+
+  function byId(id) {
+    return document.getElementById(id);
+  }
+
+  function pickLocalized(value) {
+    if (typeof value === "string") {
+      return value;
+    }
+    if (value && typeof value === "object") {
+      for (const lang of [currentLang, "en", "zh-TW"]) {
+        if (typeof value[lang] === "string" && value[lang]) {
+          return value[lang];
+        }
+      }
+    }
+    return "";
+  }
+
+  /* Only same-site relative paths from the generated JSON become links or images. */
+  function safeRelativeUrl(raw) {
+    if (typeof raw !== "string") {
+      return null;
+    }
+    const trimmed = raw.trim();
+    if (!trimmed || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) || trimmed.startsWith("/") || trimmed.startsWith("\\")) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  function normalizeBand(rawBand) {
+    const upper = String(rawBand || "")
+      .trim()
+      .toUpperCase()
+      .replace(/[\s-]+/g, "_");
+    return hasKey(BAND_CLASSES, upper) ? upper : "INSUFFICIENT";
+  }
+
+  function formatScoreNumber(score) {
+    if (typeof score !== "number" || !Number.isFinite(score)) {
+      return "";
+    }
+    return String(Math.round(score));
+  }
+
+  function formatBadgeText(score, rawBand) {
+    const number = formatScoreNumber(score);
+    const label = t("band." + normalizeBand(rawBand));
+    return number ? number + " · " + label : label;
+  }
+
+  function formatFindings(count) {
+    const n = Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0;
+    return n === 1 ? t("findings.one") : t("findings.other", { n: n });
+  }
+
+  function formatMs(value) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      return "—";
+    }
+    return (Math.round(value * 10) / 10).toFixed(1);
+  }
+
+  function formatMb(bytes) {
+    const mb = bytes / MB;
+    return mb >= 10 ? String(Math.round(mb)) : String(Math.round(mb * 10) / 10);
+  }
+
+  function readVars(node) {
+    const raw = node.getAttribute("data-i18n-vars");
+    if (!raw) {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch (_err) {
+      console.error("[hulansiao i18n] Bad data-i18n-vars on", node);
+      return null;
+    }
+  }
+
+  function applyTranslations() {
+    document.documentElement.lang = currentLang;
+    document.title = t("meta.title");
+    const metaDesc = document.querySelector('meta[name="description"]');
+    if (metaDesc) {
+      metaDesc.setAttribute("content", t("meta.description"));
+    }
+    const langBtn = byId("lang-toggle");
+    if (langBtn) {
+      langBtn.setAttribute("lang", currentLang === "en" ? "zh-TW" : "en");
+    }
+
+    for (const node of document.querySelectorAll("[data-i18n]")) {
+      if (node.classList.contains("copy-btn") && node.dataset.copied === "true") {
+        node.textContent = t("install.copied");
+        continue;
+      }
+      node.textContent = t(node.getAttribute("data-i18n"), readVars(node));
+    }
+
+    for (const node of document.querySelectorAll("[data-i18n-attr]")) {
+      for (const pair of node.getAttribute("data-i18n-attr").split(",")) {
+        const sep = pair.indexOf(":");
+        if (sep > 0) {
+          node.setAttribute(pair.slice(0, sep).trim(), t(pair.slice(sep + 1).trim()));
+        }
+      }
+    }
+
+    if (demosData) {
+      renderDemos(demosData);
+    }
+    if (perfData) {
+      renderPerformance(perfData);
+    }
+    renderTryStatus();
+    renderTryError();
+    renderTryResult();
+  }
+
+  function setLanguage(nextLang) {
+    currentLang = nextLang === "zh-TW" ? "zh-TW" : "en";
+    try {
+      window.localStorage.setItem(STORAGE_KEY, currentLang);
+    } catch (_err) {
+      // The choice still applies to this page view.
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.set("lang", currentLang);
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    applyTranslations();
+  }
+
+  /* Demos */
+  function renderDemos(data) {
+    const contentWrap = byId("demos-content");
+    const emptyNotice = byId("demos-empty");
+    const metaEl = byId("demos-meta");
+    const gridEl = byId("demos-grid");
+
+    const metaParts = [];
+    if (typeof data.version === "string" && data.version.trim()) {
+      metaParts.push(t("demos.versionLabel") + " " + data.version.trim());
+    }
+    if (typeof data.generated_at === "string" && data.generated_at.trim()) {
+      metaParts.push(t("demos.auditedLabel") + " " + data.generated_at.trim());
+    }
+    metaEl.textContent = metaParts.join(" · ");
+    metaEl.hidden = metaParts.length === 0;
+
+    const cards = [];
+    for (const item of data.reports) {
+      if (!item || typeof item !== "object") {
+        continue;
+      }
+      const titleText = pickLocalized(item.title) || String(item.id || "");
+      const summaryText = pickLocalized(item.summary);
+      const children = [];
+
+      const cardUrl = safeRelativeUrl(item.card);
+      if (cardUrl) {
+        const img = el("img", {
+          className: "demo-card-img",
+          src: cardUrl,
+          alt: titleText,
+          width: 1200,
+          height: 630,
+          loading: "lazy",
+          decoding: "async"
+        });
+        const imgWrap = el("div", { className: "demo-card-img-wrap" }, img);
+        img.addEventListener("error", function () {
+          imgWrap.hidden = true;
+        });
+        children.push(imgWrap);
+      }
+
+      const badge = el(
+        "span",
+        { className: "score-badge " + BAND_CLASSES[normalizeBand(item.band)] },
+        formatBadgeText(item.score, item.band)
+      );
+      const count = typeof item.findings === "number" ? item.findings : 0;
+      children.push(el("div", { className: "demo-card-top" }, [badge, el("span", { className: "demo-findings" }, formatFindings(count))]));
+      children.push(el("h3", { className: "demo-title" }, titleText));
+      if (summaryText) {
+        children.push(el("p", { className: "demo-summary" }, summaryText));
+      }
+
+      const links = [];
+      const targets = [
+        [item.report, "demos.openReport"],
+        [item.json, "demos.openJson"],
+        [item.markdown, "demos.openMarkdown"]
+      ];
+      for (const [raw, key] of targets) {
+        const href = safeRelativeUrl(raw);
+        if (href) {
+          links.push(el("a", { href: href }, t(key)));
+        }
+      }
+      if (links.length > 0) {
+        children.push(el("div", { className: "demo-links" }, links));
+      }
+      cards.push(el("article", { className: "card demo-card", "data-demo": String(item.id || "") }, children));
+    }
+
+    if (cards.length === 0) {
+      contentWrap.hidden = true;
+      emptyNotice.hidden = false;
+      return;
+    }
+    gridEl.replaceChildren(...cards);
+    emptyNotice.hidden = true;
+    contentWrap.hidden = false;
+  }
+
+  async function fetchJson(url) {
+    const response = await window.fetch(url, { headers: { Accept: "application/json" } });
+    if (!response.ok) {
+      throw new Error(url + ": HTTP " + response.status);
+    }
+    return response.json();
+  }
+
+  async function loadDemos() {
+    try {
+      const data = await fetchJson("reports/index.json");
+      if (!data || !Array.isArray(data.reports) || data.reports.length === 0) {
+        throw new Error("reports/index.json lists no reports");
+      }
+      demosData = data;
+      renderDemos(demosData);
+    } catch (_err) {
+      demosData = null;
+      byId("demos-content").hidden = true;
+      byId("demos-empty").hidden = false;
+    }
+  }
+
+  /* Performance */
+  function renderPerformance(data) {
+    const section = byId("performance");
+    const metaParts = [];
+    if (typeof data.measured_at === "string" && data.measured_at.trim()) {
+      metaParts.push(t("perf.measuredLabel") + ": " + data.measured_at.trim());
+    }
+    if (typeof data.environment === "string" && data.environment.trim()) {
+      metaParts.push(t("perf.envLabel") + ": " + data.environment.trim());
+    }
+    const metaEl = byId("perf-meta");
+    metaEl.textContent = metaParts.join(" · ");
+    metaEl.hidden = metaParts.length === 0;
+
+    const rows = [];
+    for (const row of data.rows) {
+      if (!row || typeof row !== "object") {
+        continue;
+      }
+      const runs = typeof row.runs === "number" && Number.isFinite(row.runs) ? String(row.runs) : "—";
+      rows.push(
+        el("tr", null, [
+          el("td", null, pickLocalized(row.label)),
+          el("td", { className: "num" }, runs),
+          el("td", { className: "num" }, formatMs(row.median_ms) + " ms"),
+          el("td", { className: "num" }, formatMs(row.min_ms) + "–" + formatMs(row.max_ms) + " ms")
+        ])
+      );
+    }
+    if (rows.length === 0) {
+      section.hidden = true;
+      return;
+    }
+    byId("perf-tbody").replaceChildren(...rows);
+    section.hidden = false;
+  }
+
+  async function loadPerformance() {
+    try {
+      const data = await fetchJson("perf.json");
+      if (!data || !Array.isArray(data.rows) || data.rows.length === 0) {
+        throw new Error("perf.json has no rows");
+      }
+      perfData = data;
+      renderPerformance(perfData);
+    } catch (_err) {
+      perfData = null;
+      byId("performance").hidden = true;
+    }
+  }
+
+  /* Try it in your browser: the page side. try.js loads the checker and runs the audit. */
+  function setVars(node, vars) {
+    node.setAttribute("data-i18n-vars", JSON.stringify(vars));
+    node.textContent = t(node.getAttribute("data-i18n"), vars);
+    node.hidden = false;
+  }
+
+  function setTryEnabled(enabled) {
+    byId("try-file-input").disabled = !enabled;
+    byId("try-dropzone").classList.toggle("is-disabled", !enabled);
+  }
+
+  function markTryUnavailable() {
+    tryState.info = null;
+    setTryEnabled(false);
+    byId("try-unavailable").hidden = false;
+  }
+
+  async function loadTryInfo() {
+    const checker = window.HulansiaoTry;
+    if (!checker || typeof checker.info !== "function") {
+      markTryUnavailable();
+      return;
+    }
+    try {
+      const info = await checker.info();
+      tryState.info = info;
+      setVars(byId("try-size"), { mb: formatMb(info.downloadBytes) });
+      setVars(byId("try-limit"), { mb: formatMb(info.maxDeckBytes) });
+      setTryEnabled(!tryState.busy);
+    } catch (_err) {
+      markTryUnavailable();
+    }
+  }
+
+  function revokeBlobUrls() {
+    for (const url of tryState.blobUrls) {
+      URL.revokeObjectURL(url);
+    }
+    tryState.blobUrls = [];
+  }
+
+  function renderTryStatus() {
+    const status = byId("try-status");
+    const wrap = byId("try-progress");
+    const bar = byId("try-progress-bar");
+    const progress = tryState.progress;
+    if (progress) {
+      status.textContent = t("try.stage." + progress.stage);
+      if (typeof progress.fraction === "number" && Number.isFinite(progress.fraction)) {
+        bar.value = Math.min(1, Math.max(0, progress.fraction));
+      } else {
+        bar.removeAttribute("value");
+      }
+      wrap.hidden = false;
+      return;
+    }
+    wrap.hidden = true;
+    status.textContent = tryState.statusKey ? t(tryState.statusKey) : "";
+  }
+
+  function renderTryError() {
+    const box = byId("try-error");
+    const error = tryState.error;
+    if (!error) {
+      box.hidden = true;
+      return;
+    }
+    byId("try-error-text").textContent = t(error.key, error.vars);
+    const detail = byId("try-error-detail");
+    detail.textContent = error.detail ? t("try.err.detail", { detail: error.detail }) : "";
+    detail.hidden = !error.detail;
+    box.hidden = false;
+  }
+
+  function renderTryResult() {
+    const wrap = byId("try-result");
+    const result = tryState.result;
+    if (!result) {
+      wrap.hidden = true;
+      return;
+    }
+    const report = result.report;
+    const score = report.score && typeof report.score === "object" ? report.score : {};
+    const findings = Array.isArray(report.findings) ? report.findings : [];
+    byId("try-result-title").textContent = typeof report.title === "string" && report.title ? report.title : result.fileName;
+    const badge = byId("try-result-badge");
+    badge.className = "score-badge " + BAND_CLASSES[normalizeBand(score.band)];
+    badge.textContent = formatBadgeText(score.value, score.band);
+    byId("try-result-findings").textContent = formatFindings(findings.length);
+
+    const items = [];
+    for (const finding of findings) {
+      const severity = hasKey(SEVERITY_CLASSES, finding.severity) ? finding.severity : "INFO";
+      items.push(
+        el("li", { className: "finding-item" }, [
+          el("span", { className: "sev-badge " + SEVERITY_CLASSES[severity] }, t("sev." + severity)),
+          el("span", { className: "finding-title" }, String(finding.title || ""))
+        ])
+      );
+    }
+    byId("try-findings").replaceChildren(...items);
+    byId("try-findings").hidden = items.length === 0;
+    byId("try-findings-empty").hidden = items.length > 0;
+    wrap.hidden = false;
+  }
+
+  function downloadName(fileName, suffix) {
+    const base = String(fileName || "deck")
+      .replace(/\.pptx$/i, "")
+      .replace(/[^a-zA-Z0-9._\u4e00-\u9fff-]+/g, "-")
+      .replace(/^[-.]+|-+$/g, "");
+    return (base || "deck") + "-hulan-report" + suffix;
+  }
+
+  function showTryResult(fileName, result) {
+    revokeBlobUrls();
+    for (const item of DOWNLOADS) {
+      const url = URL.createObjectURL(new Blob([result[item.field]], { type: item.type }));
+      tryState.blobUrls.push(url);
+      const link = byId(item.id);
+      link.href = url;
+      link.download = downloadName(fileName, item.suffix);
+    }
+    byId("try-iframe").srcdoc = result.html;
+    tryState.result = { fileName: fileName, report: result.report };
+    renderTryResult();
+  }
+
+  function resetTry(focusInput) {
+    tryState.runId += 1;
+    tryState.busy = false;
+    tryState.progress = null;
+    tryState.statusKey = null;
+    tryState.error = null;
+    tryState.result = null;
+    revokeBlobUrls();
+    for (const item of DOWNLOADS) {
+      byId(item.id).removeAttribute("href");
+    }
+    byId("try-iframe").removeAttribute("srcdoc");
+    renderTryStatus();
+    renderTryError();
+    renderTryResult();
+    const input = byId("try-file-input");
+    input.value = "";
+    if (tryState.info) {
+      setTryEnabled(true);
+      if (focusInput) {
+        input.focus();
+      }
+    }
+  }
+
+  function failTry(code, vars, detail) {
+    tryState.progress = null;
+    tryState.statusKey = null;
+    tryState.error = {
+      key: TRY_ERRORS.has(code) ? "try.err." + code : "try.err.internal",
+      vars: vars || null,
+      detail: detail || ""
+    };
+    renderTryStatus();
+    renderTryError();
+  }
+
+  async function chooseFile(file) {
+    if (!file || tryState.busy) {
+      return;
+    }
+    const info = tryState.info;
+    const checker = window.HulansiaoTry;
+    resetTry(false);
+    if (!info || !checker) {
+      failTry("unavailable");
+      return;
+    }
+    if (!/\.pptx$/i.test(file.name || "")) {
+      failTry("not_pptx");
+      return;
+    }
+    if (file.size > info.maxDeckBytes) {
+      failTry("too_large", { mb: formatMb(info.maxDeckBytes) });
+      return;
+    }
+
+    const runId = tryState.runId;
+    tryState.busy = true;
+    setTryEnabled(false);
+    tryState.progress = { stage: "file", fraction: null };
+    renderTryStatus();
+    try {
+      const result = await checker.audit(file, function (event) {
+        if (runId === tryState.runId) {
+          tryState.progress = event;
+          renderTryStatus();
+        }
+      });
+      if (runId !== tryState.runId) {
+        return;
+      }
+      tryState.progress = null;
+      tryState.statusKey = "try.done";
+      renderTryStatus();
+      showTryResult(file.name, result);
+    } catch (err) {
+      if (runId !== tryState.runId) {
+        return;
+      }
+      const code = err && typeof err.code === "string" ? err.code : "internal";
+      const vars = code === "too_large" ? { mb: formatMb(info.maxDeckBytes) } : null;
+      failTry(code, vars, err && typeof err.detail === "string" ? err.detail : "");
+    } finally {
+      if (runId === tryState.runId) {
+        tryState.busy = false;
+        setTryEnabled(true);
+        byId("try-file-input").value = "";
+      }
+    }
+  }
+
+  function setupTrySection() {
+    const input = byId("try-file-input");
+    const dropzone = byId("try-dropzone");
+
+    input.addEventListener("change", function () {
+      if (input.files && input.files[0]) {
+        chooseFile(input.files[0]);
+      }
+    });
+
+    function canDrop() {
+      return Boolean(tryState.info) && !tryState.busy;
+    }
+    for (const type of ["dragenter", "dragover"]) {
+      dropzone.addEventListener(type, function (event) {
+        event.preventDefault();
+        dropzone.classList.toggle("is-dragover", canDrop());
+      });
+    }
+    dropzone.addEventListener("dragleave", function (event) {
+      if (!dropzone.contains(event.relatedTarget)) {
+        dropzone.classList.remove("is-dragover");
+      }
+    });
+    dropzone.addEventListener("drop", function (event) {
+      event.preventDefault();
+      dropzone.classList.remove("is-dragover");
+      const files = event.dataTransfer && event.dataTransfer.files;
+      if (canDrop() && files && files[0]) {
+        chooseFile(files[0]);
+      }
+    });
+
+    byId("try-reset").addEventListener("click", function () {
+      resetTry(true);
+    });
+    window.addEventListener("pagehide", revokeBlobUrls);
+    // try.js is the next deferred script; it has run by the time DOMContentLoaded fires.
+    document.addEventListener("DOMContentLoaded", loadTryInfo);
+  }
+
+  /* Copy buttons */
+  function setupCopyButtons() {
+    const timers = new WeakMap();
+    for (const btn of document.querySelectorAll(".copy-btn[data-copy-target]")) {
+      btn.addEventListener("click", async function () {
+        const source = byId(btn.getAttribute("data-copy-target"));
+        const clipboard = window.navigator.clipboard;
+        if (!source || !clipboard || typeof clipboard.writeText !== "function") {
+          return;
+        }
+        try {
+          await clipboard.writeText(source.textContent || "");
+        } catch (_err) {
+          return; // Clipboard access refused: the command stays selectable in its box.
+        }
+        window.clearTimeout(timers.get(btn));
+        btn.dataset.copied = "true";
+        btn.classList.add("is-copied");
+        btn.textContent = t("install.copied");
+        timers.set(
+          btn,
+          window.setTimeout(function () {
+            delete btn.dataset.copied;
+            btn.classList.remove("is-copied");
+            btn.textContent = t("install.copy");
+          }, 1800)
+        );
+      });
+    }
+  }
+
+  function init() {
+    validateDictionaries();
+    byId("lang-toggle").addEventListener("click", function () {
+      setLanguage(currentLang === "en" ? "zh-TW" : "en");
+    });
+    applyTranslations();
+    setupTrySection();
+    setupCopyButtons();
+    loadDemos();
+    loadPerformance();
+  }
+
+  init();
+})();

@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- Everything comes from this site. 'wasm-unsafe-eval' lets Pyodide compile WebAssembly in
+       browsers that apply this policy to the checker's worker; inline styles and data: images
+       are what the report preview needs, because its srcdoc frame inherits this policy. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>唬爛洨 hulansiao — Open-source bullshit, hype &amp; forensics auditor</title>
+  <meta name="description" content="Open-source universal bullshit, hype &amp; forensics auditor for pitch decks, guru posts, repositories, papers and news articles.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+  <script src="try.js" defer></script>
+</head>
+<body id="top">
+  <a class="skip-link" href="#main-content" data-i18n="skip">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top">
+        <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+          <rect width="64" height="64" rx="14" fill="#b91c1c"/>
+          <circle cx="27" cy="27" r="12.5" fill="none" stroke="#ffffff" stroke-width="5.5"/>
+          <line x1="36.5" y1="36.5" x2="49.5" y2="49.5" stroke="#ffffff" stroke-width="6" stroke-linecap="round"/>
+        </svg>
+        <span>唬爛洨 hulansiao</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary navigation" data-i18n-attr="aria-label:nav.aria">
+        <a href="#how-it-works" data-i18n="nav.how">How it works</a>
+        <a href="#demos" data-i18n="nav.demos">Demos</a>
+        <a href="#try" data-i18n="nav.try">Try it</a>
+        <a href="#install" data-i18n="nav.install">Install</a>
+        <a href="https://github.com/TED-H-com/hulansiao" rel="noopener noreferrer">GitHub</a>
+      </nav>
+
+      <button type="button" id="lang-toggle" class="lang-btn" lang="zh-TW" data-i18n="header.langToggle" data-i18n-attr="aria-label:header.langAria">中文</button>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <section class="hero" aria-labelledby="hero-heading">
+      <div class="container">
+        <div class="hero-inner">
+          <h1 id="hero-heading">唬爛洨 hulansiao</h1>
+          <p class="hero-tagline" data-i18n="hero.tagline">The open-source universal bullshit, hype &amp; forensics auditor.</p>
+          <p class="hero-body" data-i18n="hero.body">Drop in a pitch deck, a guru post, a repository, a paper or a news article. It finds exaggerated, cherry-picked or fabricated claims and attaches proof a reader can open.</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#try" data-i18n="hero.ctaTry">Try it in your browser</a>
+            <a class="btn btn-secondary" href="#install" data-i18n="hero.ctaInstall">Install</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="catches" class="section" aria-labelledby="catches-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="catches-heading" class="section-title" data-i18n="catches.title">What it catches</h2>
+          <p class="section-lead" data-i18n="catches.lead">Concrete detectors across five target types, grounded in the underlying file structure and public records.</p>
+        </div>
+
+        <div class="catches-grid">
+          <article class="card">
+            <span class="target-meta" data-i18n="catches.deck.meta">.pptx</span>
+            <h3 data-i18n="catches.deck.title">Pitch decks</h3>
+            <ul class="detector-list">
+              <li data-i18n="catches.deck.1">Printed page numbers that jump (15 → 20 means pages 16–19 are not in this file) and hidden slides.</li>
+              <li data-i18n="catches.deck.2">Speaker notes that contradict the slide, cropped images, and the full table behind a chart in embedded workbooks.</li>
+              <li data-i18n="catches.deck.3">Time windows that differ between charts (Mar–Aug vs Jan–Sep vs Jan–Nov), or total growth from new stores while same-store sales fell.</li>
+              <li data-i18n="catches.deck.4">A target set at a multiple (for example 3.2×) of the benchmark store cited earlier.</li>
+            </ul>
+          </article>
+
+          <article class="card">
+            <span class="target-meta" data-i18n="catches.guru.meta">text, screenshots, short videos</span>
+            <h3 data-i18n="catches.guru.title">Guru posts</h3>
+            <ul class="detector-list">
+              <li data-i18n="catches.guru.1">AI-tool claims checked against a dated registry (a tool announced as read-only or shut down by its vendor cannot be "running your company").</li>
+              <li data-i18n="catches.guru.2">"Demo" / 示意 badges and mock data on screenshots.</li>
+              <li data-i18n="catches.guru.3">Org charts that just line up vendor logos in boxes.</li>
+              <li data-i18n="catches.guru.4">Zero-artifact "100% zero-human" claims with no repo, commit or trace.</li>
+            </ul>
+          </article>
+
+          <article class="card">
+            <span class="target-meta" data-i18n="catches.repo.meta">git / source tree</span>
+            <h3 data-i18n="catches.repo.title">Repositories</h3>
+            <ul class="detector-list">
+              <li data-i18n="catches.repo.1">README claims that have no code behind them.</li>
+              <li><span data-i18n="catches.repo.2a">Stub functions (</span><code>pass</code><span>, </span><code>NotImplementedError</code><span data-i18n="catches.repo.2b">) in place of real logic.</span></li>
+              <li data-i18n="catches.repo.3">Hard-coded fake data and sleep timers pretending to be AI work.</li>
+              <li>
+                <span data-i18n="catches.repo.4">Tests that mock the unit under test.</span>
+                <span class="result-tag"><span data-i18n="catches.repo.label">Result label:</span> <code>VAPORWARE</code></span>
+              </li>
+            </ul>
+          </article>
+
+          <article class="card">
+            <span class="target-meta" data-i18n="catches.paper.meta">PDF, DOI, arXiv</span>
+            <h3 data-i18n="catches.paper.title">Papers</h3>
+            <ul class="detector-list">
+              <li data-i18n="catches.paper.1">References that do not exist, checked against OpenAlex, Crossref, Semantic Scholar and arXiv.</li>
+              <li data-i18n="catches.paper.2">Real papers cited for a conclusion they do not support.</li>
+              <li data-i18n="catches.paper.3">Abstract superlatives that the tables do not back up.</li>
+            </ul>
+          </article>
+
+          <article class="card">
+            <span class="target-meta" data-i18n="catches.news.meta">URL / article text</span>
+            <h3 data-i18n="catches.news.title">News articles</h3>
+            <ul class="detector-list">
+              <li data-i18n="catches.news.1">Headline vs body mismatches.</li>
+              <li data-i18n="catches.news.2">Claims checked against fact-check sources (Cofacts and other fact-check services).</li>
+              <li data-i18n="catches.news.3">Source ratings from a dataset the user supplies.</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="how-it-works" class="section" aria-labelledby="how-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="how-heading" class="section-title" data-i18n="how.title">How it works</h2>
+          <p class="section-lead" data-i18n="how.lead">Every input passes through deterministic parsers before any optional model review.</p>
+        </div>
+
+        <ol class="flow-diagram" aria-label="Audit pipeline" data-i18n-attr="aria-label:how.flowAria">
+          <li class="flow-step">
+            <span class="flow-step-num">01</span>
+            <span class="flow-step-text" data-i18n="how.step1">Universal drop (URL, file, screenshot, text)</span>
+          </li>
+          <li class="flow-arrow" aria-hidden="true">
+            <span class="flow-arrow-h">→</span>
+            <span class="flow-arrow-v">↓</span>
+          </li>
+          <li class="flow-step">
+            <span class="flow-step-num">02</span>
+            <span class="flow-step-text" data-i18n="how.step2">Target router</span>
+          </li>
+          <li class="flow-arrow" aria-hidden="true">
+            <span class="flow-arrow-h">→</span>
+            <span class="flow-arrow-v">↓</span>
+          </li>
+          <li class="flow-step">
+            <span class="flow-step-num">03</span>
+            <span class="flow-step-text" data-i18n="how.step3">Deterministic forensics: 5 engines</span>
+          </li>
+          <li class="flow-arrow" aria-hidden="true">
+            <span class="flow-arrow-h">→</span>
+            <span class="flow-arrow-v">↓</span>
+          </li>
+          <li class="flow-step">
+            <span class="flow-step-num">04</span>
+            <span class="flow-step-text" data-i18n="how.step4">Adversarial LLM second stage (optional, bring your own key)</span>
+          </li>
+          <li class="flow-arrow" aria-hidden="true">
+            <span class="flow-arrow-h">→</span>
+            <span class="flow-arrow-v">↓</span>
+          </li>
+          <li class="flow-step">
+            <span class="flow-step-num">05</span>
+            <span class="flow-step-text" data-i18n="how.step5">Evidence-grounded report: HTML, JSON, Markdown, PNG share card</span>
+          </li>
+        </ol>
+
+        <div class="principles-grid">
+          <article class="card">
+            <h3 data-i18n="how.p1.title">Evidence or it did not happen</h3>
+            <p><span data-i18n="how.p1.bodyA">Every finding carries an anchor you can open: slide + XML path, </span><code>file:line</code><span data-i18n="how.p1.bodyB">, image region, text span, URL, registry entry or workbook cell.</span></p>
+          </article>
+
+          <article class="card">
+            <h3 data-i18n="how.p2.title">Deterministic first</h3>
+            <p data-i18n="how.p2.body">Parsers and rules run before any language model. LLM findings are marked probabilistic, must quote the audited text verbatim, have capped confidence and can never raise the score floor on their own.</p>
+          </article>
+
+          <article class="card">
+            <h3 data-i18n="how.p3.title">Neutral wording</h3>
+            <p data-i18n="how.p3.body">Findings say what the evidence shows ("not corroborated as of 2026-12-30") and flag items for human review; no insults, no guessing at intent.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="score" class="section" aria-labelledby="score-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="score-heading" class="section-title" data-i18n="score.title">The Hulan Score</h2>
+          <p class="section-lead" data-i18n="score.lead">0 = rock-solid, 100 = pure hulansiao.</p>
+        </div>
+
+        <div class="score-grid">
+          <article class="card">
+            <h3 data-i18n="score.weightsTitle">Impact weights</h3>
+            <ul class="weight-list">
+              <li>
+                <span data-i18n="score.wThesis">Core thesis</span>
+                <span class="weight-val">5.0</span>
+              </li>
+              <li>
+                <span data-i18n="score.wMetric">Quantitative metric</span>
+                <span class="weight-val">3.0</span>
+              </li>
+              <li>
+                <span data-i18n="score.wSupport">Supporting detail</span>
+                <span class="weight-val">1.0</span>
+              </li>
+              <li>
+                <span data-i18n="score.wTrivia">Background trivia</span>
+                <span class="weight-val">0.2</span>
+              </li>
+            </ul>
+            <p class="score-note" data-i18n="score.weightsNote">Nine true trivia lines cannot dilute one core fabrication.</p>
+          </article>
+
+          <article class="card">
+            <h3 data-i18n="score.vetoTitle">Veto floors</h3>
+            <ul class="veto-list">
+              <li>
+                <span class="veto-floor">≥ 70</span> — <span data-i18n="score.veto70">A confirmed fabrication or anachronism sets the score to at least 70.</span>
+              </li>
+              <li>
+                <span class="veto-floor">≥ 65</span> — <span data-i18n="score.veto65">A confirmed critical omission plus a slide-vs-notes contradiction in a financial deck sets it to at least 65.</span>
+              </li>
+            </ul>
+          </article>
+        </div>
+
+        <ul class="band-scale" aria-label="Hulan Score bands" data-i18n-attr="aria-label:score.bandsAria">
+          <li class="band-segment band-solid">
+            <span class="band-range">0–20</span>
+            <span class="band-name" data-i18n="band.SOLID">Solid</span>
+          </li>
+          <li class="band-segment band-mostly-solid">
+            <span class="band-range">20–40</span>
+            <span class="band-name" data-i18n="band.MOSTLY_SOLID">Mostly solid</span>
+          </li>
+          <li class="band-segment band-mixed">
+            <span class="band-range">40–60</span>
+            <span class="band-name" data-i18n="band.MIXED">Mixed</span>
+          </li>
+          <li class="band-segment band-hype">
+            <span class="band-range">60–80</span>
+            <span class="band-name" data-i18n="band.HYPE">Hype</span>
+          </li>
+          <li class="band-segment band-pure-hulansiao">
+            <span class="band-range">80–100</span>
+            <span class="band-name" data-i18n="band.PURE_HULANSIAO">Pure hulansiao</span>
+          </li>
+        </ul>
+
+        <div class="band-insufficient-row">
+          <span class="score-badge band-insufficient" data-i18n="band.INSUFFICIENT">Insufficient evidence</span>
+          <span data-i18n="score.insufficientDesc">Shown when nothing could be checked.</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="demos" class="section" aria-labelledby="demos-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="demos-heading" class="section-title" data-i18n="demos.title">Demos</h2>
+          <p class="section-lead" data-i18n="demos.lead">Demo inputs are fictional and generated in CI: invented people, companies and amounts. Each one is audited offline, without an LLM, when the site is built.</p>
+        </div>
+
+        <div id="demos-content" hidden>
+          <p id="demos-meta" class="demos-meta"></p>
+          <div id="demos-grid" class="demos-grid"></div>
+        </div>
+
+        <p id="demos-empty" class="neutral-notice" hidden data-i18n="demos.empty">The demo reports are generated when the site is built.</p>
+      </div>
+    </section>
+
+    <section id="try" class="section" aria-labelledby="try-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="try-heading" class="section-title" data-i18n="try.title">Try it in your browser</h2>
+          <p class="section-lead" data-i18n="try.lead">Checks a .pptx deck with the deterministic deck engine, entirely in this browser tab via WebAssembly (Pyodide). The file is not uploaded anywhere.</p>
+          <p id="try-size" class="section-lead try-size" data-i18n="try.size" hidden>The first check downloads the Python runtime, its packages and hulansiao, so it takes a moment; later checks in this tab reuse them.</p>
+        </div>
+
+        <p id="try-unavailable" class="neutral-notice" data-i18n="try.unavailable" hidden>The in-browser checker is not available here. Use the command line instead.</p>
+
+        <div id="try-picker" class="try-picker">
+          <input type="file" id="try-file-input" class="file-input-hidden" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation">
+          <label for="try-file-input" id="try-dropzone" class="dropzone">
+            <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <polyline points="14 2 14 8 20 8"/>
+              <line x1="12" y1="18" x2="12" y2="12"/>
+              <polyline points="9 15 12 12 15 15"/>
+            </svg>
+            <span class="dropzone-title" data-i18n="try.dropTitle">Drop a .pptx file here, or click to choose</span>
+            <span class="dropzone-hint"><span data-i18n="try.dropHint">PowerPoint (.pptx) only, checked in this browser.</span> <span id="try-limit" data-i18n="try.limit" hidden>Up to the size limit of the checker.</span></span>
+          </label>
+        </div>
+
+        <div id="try-progress" class="try-progress" hidden>
+          <progress id="try-progress-bar" class="try-progress-bar" max="1" aria-labelledby="try-status"></progress>
+        </div>
+        <p id="try-status" class="try-status" role="status"></p>
+        <div id="try-error" class="try-error" role="alert" hidden>
+          <p id="try-error-text" class="try-error-text"></p>
+          <p id="try-error-detail" class="try-error-detail" hidden></p>
+        </div>
+
+        <div id="try-result" class="try-result" hidden>
+          <div class="try-result-bar">
+            <div class="try-result-summary">
+              <span id="try-result-title" class="try-result-title"></span>
+              <span id="try-result-badge" class="score-badge"></span>
+              <span id="try-result-findings" class="demo-findings"></span>
+            </div>
+            <div class="try-result-actions">
+              <button type="button" id="try-reset" class="btn btn-secondary" data-i18n="try.another">Check another file</button>
+            </div>
+          </div>
+
+          <div class="card try-findings-card">
+            <h3 id="try-findings-heading" class="try-findings-heading" data-i18n="try.findingsTitle">Findings</h3>
+            <ol id="try-findings" class="finding-list" aria-labelledby="try-findings-heading"></ol>
+            <p id="try-findings-empty" class="try-findings-empty" data-i18n="try.noFindings" hidden>No findings: nothing in this deck could be checked or flagged.</p>
+            <div class="try-downloads">
+              <span class="try-downloads-label" data-i18n="try.downloadLabel">Download the report:</span>
+              <a id="try-download-html" class="btn btn-primary" data-i18n="try.downloadHtml">HTML</a>
+              <a id="try-download-json" class="btn btn-secondary" data-i18n="try.downloadJson">JSON</a>
+              <a id="try-download-md" class="btn btn-secondary" data-i18n="try.downloadMd">Markdown</a>
+            </div>
+          </div>
+
+          <iframe id="try-iframe" class="report-frame" sandbox="" referrerpolicy="no-referrer" title="Audit report preview" data-i18n-attr="title:try.iframeTitle"></iframe>
+        </div>
+      </div>
+    </section>
+
+    <section id="install" class="section" aria-labelledby="install-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="install-heading" class="section-title" data-i18n="install.title">Install</h2>
+          <p class="section-lead" data-i18n="install.lead">Run a single check with uvx, install the CLI, start the local web UI, or connect an agent.</p>
+        </div>
+
+        <div class="install-list">
+          <article class="card install-item">
+            <div class="install-item-head">
+              <h3 data-i18n="install.uvxTitle">One-off run with uv</h3>
+              <button type="button" class="copy-btn" data-copy-target="cmd-uvx" data-i18n="install.copy">Copy</button>
+            </div>
+            <pre><code id="cmd-uvx">uvx --from git+https://github.com/TED-H-com/hulansiao hulansiao check deck.pptx</code></pre>
+          </article>
+
+          <article class="card install-item">
+            <div class="install-item-head">
+              <h3 data-i18n="install.shTitle">Install the command (Linux/macOS)</h3>
+              <button type="button" class="copy-btn" data-copy-target="cmd-sh" data-i18n="install.copy">Copy</button>
+            </div>
+            <pre><code id="cmd-sh">curl -LsSf https://raw.githubusercontent.com/TED-H-com/hulansiao/v0.1.0/scripts/install.sh | sh</code></pre>
+          </article>
+
+          <article class="card install-item">
+            <div class="install-item-head">
+              <h3 data-i18n="install.uvToolTitle">Install the command (any OS with uv)</h3>
+              <button type="button" class="copy-btn" data-copy-target="cmd-uv-tool" data-i18n="install.copy">Copy</button>
+            </div>
+            <pre><code id="cmd-uv-tool">uv tool install "hulansiao @ git+https://github.com/TED-H-com/hulansiao@v0.1.0"</code></pre>
+          </article>
+
+          <article class="card install-item">
+            <div class="install-item-head">
+              <h3 data-i18n="install.webTitle">Local web app</h3>
+              <button type="button" class="copy-btn" data-copy-target="cmd-serve" data-i18n="install.copy">Copy</button>
+            </div>
+            <pre><code id="cmd-serve">hulansiao serve</code></pre>
+            <p class="install-note"><span data-i18n="install.webPre">Then open </span><code>http://127.0.0.1:8790</code><span data-i18n="install.webPost"> in your browser.</span></p>
+          </article>
+
+          <article class="card install-item">
+            <div class="install-item-head">
+              <h3 data-i18n="install.dockerTitle">Docker</h3>
+            </div>
+            <div class="cmd-box">
+              <div class="cmd-toolbar">
+                <span class="cmd-label" data-i18n="install.dockerBuildLabel">Build image</span>
+                <button type="button" class="copy-btn" data-copy-target="cmd-docker-build" data-i18n="install.copy">Copy</button>
+              </div>
+              <pre><code id="cmd-docker-build">docker build -t hulansiao https://github.com/TED-H-com/hulansiao.git#v0.1.0</code></pre>
+            </div>
+            <div class="cmd-box">
+              <div class="cmd-toolbar">
+                <span class="cmd-label" data-i18n="install.dockerRunLabel">Run container</span>
+                <button type="button" class="copy-btn" data-copy-target="cmd-docker-run" data-i18n="install.copy">Copy</button>
+              </div>
+              <pre><code id="cmd-docker-run">docker run --rm -p 127.0.0.1:8790:8790 -v hulansiao-data:/data hulansiao</code></pre>
+            </div>
+          </article>
+
+          <article class="card install-item">
+            <div class="install-item-head">
+              <h3 data-i18n="install.mcpTitle">MCP server for agents</h3>
+              <button type="button" class="copy-btn" data-copy-target="cmd-mcp" data-i18n="install.copy">Copy</button>
+            </div>
+            <pre><code id="cmd-mcp">claude mcp add hulansiao -- uvx --from git+https://github.com/TED-H-com/hulansiao hulansiao mcp</code></pre>
+          </article>
+
+          <article class="card install-item">
+            <div class="install-item-head">
+              <h3 data-i18n="install.skillTitle">Agent Skill</h3>
+            </div>
+            <p class="install-note"><span data-i18n="install.skillPre">Copy </span><code>skills/hulansiao</code><span data-i18n="install.skillMid"> into </span><code>~/.claude/skills/</code><span data-i18n="install.skillOr"> or </span><code>~/.codex/skills/</code><span data-i18n="install.skillPost">.</span></p>
+          </article>
+        </div>
+
+        <aside class="card keys-callout" aria-labelledby="keys-heading">
+          <h3 id="keys-heading" data-i18n="install.keysTitle">Keys are optional</h3>
+          <p><span data-i18n="install.keysPre">All deterministic checks work without any API key. An LLM second stage can use Gemini, Anthropic, OpenAI, OpenRouter or a local Ollama, with keys read from your environment or </span><code>~/.config/hulansiao/.env</code><span data-i18n="install.keysPost">, never sent anywhere except the provider you chose.</span></p>
+        </aside>
+      </div>
+    </section>
+
+    <section id="performance" class="section" aria-labelledby="perf-heading" hidden>
+      <div class="container">
+        <div class="section-header">
+          <h2 id="perf-heading" class="section-title" data-i18n="perf.title">Performance</h2>
+        </div>
+        <p id="perf-meta" class="perf-meta"></p>
+        <div class="table-scroll" tabindex="0" role="region" aria-labelledby="perf-heading">
+          <table class="perf-table">
+            <thead>
+              <tr>
+                <th scope="col" data-i18n="perf.colLabel">Benchmark</th>
+                <th scope="col" class="num" data-i18n="perf.colRuns">Runs</th>
+                <th scope="col" class="num" data-i18n="perf.colMedian">Median</th>
+                <th scope="col" class="num" data-i18n="perf.colRange">Min–Max</th>
+              </tr>
+            </thead>
+            <tbody id="perf-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-links">
+        <span data-i18n="footer.license">MIT License</span>
+        <a href="https://github.com/TED-H-com/hulansiao" rel="noopener noreferrer">GitHub</a>
+      </div>
+      <div class="footer-disclaimers">
+        <p data-i18n="footer.fictional">All demo inputs are fictional: invented people, companies and amounts.</p>
+        <p data-i18n="footer.disclaimer">Findings are evidence for human review, not verdicts about people.</p>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
