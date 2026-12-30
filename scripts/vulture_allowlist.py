@@ -41,3 +41,6 @@ from hulansiao.mock_upstream import news as mock_news  # noqa: E402
 
 mock_factcheck.routes  # composed into the mock upstream server app
 mock_news.routes  # composed into the mock upstream server app
+from hulansiao.service import adapters  # noqa: E402  (builder F entry points below)
+
+adapters.build_adapters
