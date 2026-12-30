@@ -27,11 +27,11 @@ from hulansiao.core.errors import (
 )
 from hulansiao.core.limits import Limits
 from hulansiao.core.ports import CancelToken
+from hulansiao.core.processes import OutputLimitError
 from hulansiao.net.clone import (
     DEFAULT_HOSTS,
     HARDENING,
     GitCloner,
-    OutputLimitError,
     _SizeWatch,
     is_public_address,
     parse_repo_url,

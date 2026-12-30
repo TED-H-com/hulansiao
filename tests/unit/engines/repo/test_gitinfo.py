@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import selectors
 import shutil
 import signal
 import stat
@@ -11,6 +12,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -567,3 +569,20 @@ def test_blobs_named_in_bytes_that_are_not_utf8_match_the_walked_names(tmp_path:
     info = read_git_info(root)
     assert set(info.blobs) == {"plan\ufffd.py"}
     assert info.commit_for("plan\ufffd.py", b"x = 1\n") == head
+
+
+def test_history_is_read_where_pipes_cannot_be_selected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # On Windows select() waits on sockets only, so a selector over git's pipes failed with
+    # WinError 10038 and the audit crashed; the pipes are drained by threads instead.
+    class SocketsOnly(selectors.SelectSelector):
+        def register(self, fileobj: Any, events: int, data: Any = None) -> selectors.SelectorKey:
+            raise OSError(10038, "An operation was attempted on something that is not a socket")
+
+    monkeypatch.setattr(selectors, "DefaultSelector", SocketsOnly)
+    _first, second = _two_commit_repo(tmp_path)
+    info = read_git_info(tmp_path)
+    assert info.available, info.note
+    assert info.head == second
+    assert info.commit_count == 2

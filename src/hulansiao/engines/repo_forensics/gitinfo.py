@@ -15,23 +15,20 @@ that borrows objects through objects/info/alternates, or holds a symbolic link (
 that cannot be listed) at HEAD, packed-refs or anywhere under objects/, refs/ or reftable/, is
 not read at all.
 
-Each git command runs in a process group of its own and is watched while it runs: the audit's
-cancel token (which the audit's time limit cancels too), GIT_TIMEOUT_S and the output limit are
-checked at least every POLL_S seconds, and when one of them, or anything else, ends the wait,
-the whole group is killed, so nothing git started outlives it.
+Each git command leads a group of its own (core.processes: a session on POSIX, a process group
+on Windows) and is watched while it runs: the audit's cancel token (which the audit's time limit
+cancels too), GIT_TIMEOUT_S and the output limit are checked at least every POLL_S seconds, and
+when one of them, or anything else, ends the wait, the whole group is killed, so nothing git
+started outlives it.
 """
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import os
-import selectors
-import signal
 import stat
 import subprocess
 import tempfile
-import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -40,6 +37,14 @@ from typing import Final
 
 from hulansiao.core.models import valid_unicode
 from hulansiao.core.ports import CancelToken
+from hulansiao.core.processes import (
+    Drain,
+    OutputLimitError,
+    kill_group,
+    release,
+    start_group,
+    wait,
+)
 from hulansiao.engines.repo_forensics.tree import read_regular
 
 GIT_TIMEOUT_S: Final = 30.0
@@ -48,7 +53,8 @@ POLL_S: Final = 0.1
 MAX_COMMITS: Final = 200
 GITFILE_MAX_BYTES: Final = 4096
 LS_TREE_MAX_BYTES: Final = 64 * 1024 * 1024
-_READ_CHUNK: Final = 64 * 1024
+#: The end of git's error output that is kept: enough for the message _failure reads.
+_STDERR_KEPT: Final = 64 * 1024
 HARDENING: Final = (
     "core.fsmonitor=false",
     "core.hooksPath=/dev/null",
@@ -323,72 +329,42 @@ class _Runner:
         for option in HARDENING:
             argv += ["-c", option]
         try:
-            proc = subprocess.Popen(
-                [*argv, *args],
-                env=_env(self.home, self.common_dir),
-                cwd=self.home,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                start_new_session=True,  # a group of its own, killed as a whole below
-            )
+            proc = start_group([*argv, *args], env=_env(self.home, self.common_dir), cwd=self.home)
         except FileNotFoundError as exc:
             raise GitMetadataError(
                 "git is not installed, so git history was not inspected"
             ) from exc
         except OSError as exc:
             raise GitMetadataError(f"git could not be started ({exc.strerror})") from exc
-        with proc:
-            try:
-                stdout, stderr = self._output(proc)
-            except BaseException:  # the cancel, a limit, KeyboardInterrupt or anything else
-                _kill_group(proc.pid)
-                raise
+        try:
+            out = Drain(proc.stdout, limit=LS_TREE_MAX_BYTES)
+            err = Drain(proc.stderr, keep_last=_STDERR_KEPT)
+            wait(
+                proc,
+                (out, err),
+                timeout=self.timeout,
+                poll_s=POLL_S,
+                check=self.cancel.raise_if_cancelled,
+            )
+        except BaseException as exc:  # the cancel, a limit, KeyboardInterrupt or anything else
+            kill_group(proc.pid)
+            proc.wait()
+            if isinstance(exc, subprocess.TimeoutExpired):
+                raise GitMetadataError(f"git did not answer within {self.timeout:g} s") from exc
+            if isinstance(exc, OutputLimitError):
+                raise GitMetadataError("git output exceeded the size limit") from exc
+            raise
+        finally:
+            release(proc.pid)
         if proc.returncode != 0:
             if allow_fail:
                 return b""
-            raise GitMetadataError(_failure(stderr))
-        return stdout
-
-    def _output(self, proc: subprocess.Popen[bytes]) -> tuple[bytes, bytes]:
-        """stdout and stderr of proc, read until both close and proc exits, with the cancel
-        token, the timeout and the output limit checked at least every POLL_S seconds."""
-        deadline = time.monotonic() + self.timeout
-        fds = [pipe.fileno() for pipe in (proc.stdout, proc.stderr) if pipe is not None]
-        received: dict[int, list[bytes]] = {fd: [] for fd in fds}  # stdout's, then stderr's
-        size = 0
-        with selectors.DefaultSelector() as selector:
-            for fd in fds:
-                selector.register(fd, selectors.EVENT_READ)
-            while selector.get_map() or proc.poll() is None:
-                self.cancel.raise_if_cancelled()
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    raise GitMetadataError(f"git did not answer within {self.timeout:g} s")
-                if not selector.get_map():  # both pipes closed; git is still exiting
-                    with contextlib.suppress(subprocess.TimeoutExpired):
-                        proc.wait(min(POLL_S, left))
-                    continue
-                for key, _events in selector.select(min(POLL_S, left)):
-                    data = os.read(key.fd, _READ_CHUNK)
-                    if not data:
-                        selector.unregister(key.fd)
-                    received[key.fd].append(data)
-                    size += len(data)
-                if size > LS_TREE_MAX_BYTES:
-                    raise GitMetadataError("git output exceeded the size limit")
-        out, err = (b"".join(received[fd]) for fd in fds)
-        return out, err
+            raise GitMetadataError(_failure(err.data()))
+        return out.data()
 
     def lines(self, *args: str, allow_fail: bool = False) -> list[str]:
         text = self.run(*args, allow_fail=allow_fail).decode("utf-8", "replace")
         return [line for line in text.splitlines() if line]
-
-
-def _kill_group(pid: int) -> None:
-    """SIGKILL the process group git leads (it was started in a session of its own)."""
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(pid, signal.SIGKILL)
 
 
 def _failure(stderr: bytes) -> str:
