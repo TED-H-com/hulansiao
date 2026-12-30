@@ -42,16 +42,22 @@ def usable_provider(settings: Settings) -> ProviderSettings | None:
     """The provider HULANSIAO_LLM selects, or None when none is selected.
 
     Sending audited documents to a third party is opt-in: an API key in the environment never
-    selects a provider by itself. Raises ConfigError when the selected provider cannot be
-    used: its key is missing, or offline mode would send the material off this machine (only
-    a loopback Ollama is allowed then). Behind the Local Mock Upstream every provider is usable.
+    selects a provider by itself. Raises ConfigError as check_provider does.
     """
-    name = settings.llm_provider
     provider = settings.provider()
-    if name is None or provider is None:
+    if settings.llm_provider is None or provider is None:
         return None
+    check_provider(provider, settings)
+    return provider
+
+
+def check_provider(provider: ProviderSettings, settings: Settings) -> None:
+    """Raise ConfigError when `provider` cannot be used: its key is missing, or offline mode
+    would send the material off this machine (only a loopback Ollama is allowed then).
+    Behind the Local Mock Upstream every provider is usable."""
     if settings.mock_upstream is not None:
-        return provider
+        return
+    name = provider.name
     key_env = PROVIDER_ENDPOINTS[name][0]
     if key_env is not None and not provider.configured:
         raise ConfigError(
@@ -65,7 +71,6 @@ def usable_provider(settings: Settings) -> ProviderSettings | None:
             f"HULANSIAO_LLM={name} would send it to {_host(provider.base_url)}",
             hint="Use HULANSIAO_LLM=ollama with a local Ollama, or HULANSIAO_LLM=none.",
         )
-    return provider
 
 
 def build_llm(
@@ -78,6 +83,14 @@ def build_llm(
     provider = usable_provider(settings)
     if provider is None:
         return None
+    return client_for(provider, settings, transport=transport)
+
+
+def client_for(
+    provider: ProviderSettings, settings: Settings, *, transport: httpx.BaseTransport | None = None
+) -> ClosableLLM:
+    """The adapter for a provider check_provider accepted. Behind the Local Mock Upstream it
+    sends the mock key, never the provider's own. The caller closes the client when done."""
     key = MOCK_UPSTREAM_KEY if settings.mock_upstream is not None else provider.api_key
     options = HttpOptions(transport=transport)
     model, base, name = provider.model, provider.base_url, provider.name
