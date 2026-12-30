@@ -3,16 +3,22 @@ audit's engine prepared (engines.adversarial.interrogate).
 
 The material is held only by the AuditOutcome the caller keeps; a report read back from the
 history has none, so its findings cannot be asked about without auditing the target again.
+
+An answer streams for as long as the provider writes. Its reader reads the pieces inside
+`stoppable(stop)`, so that cancelling `stop` also ends a wait for the provider in flight.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Final
 
 from hulansiao.core.errors import InputError, NotFoundError, NotReadyError
-from hulansiao.core.ports import LLMClient
+from hulansiao.core.ports import CancelToken, LLMClient
 from hulansiao.engines import adversarial
+from hulansiao.net.deadline import attempt_deadline
 from hulansiao.service.audit import AuditOutcome
 
 MAX_QUESTION_CHARS: Final = adversarial.MAX_QUESTION_CHARS
@@ -45,3 +51,13 @@ def ask(outcome: AuditOutcome, finding_id: str, question: str, llm: LLMClient) -
             hint="Read the finding's evidence anchors instead.",
         )
     return adversarial.interrogate(finding, question, outcome.material, llm)
+
+
+@contextmanager
+def stoppable(stop: CancelToken) -> Iterator[None]:
+    """Read an answer's pieces inside this block (on one thread) to have `stop` end a wait for
+    the provider: once it is cancelled, the read in flight on a client built by
+    service.adapters raises AuditCancelledError within net.deadline.CANCEL_POLL_S, and the
+    provider's connection is closed."""
+    with attempt_deadline(math.inf, stop):
+        yield

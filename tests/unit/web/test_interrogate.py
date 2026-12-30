@@ -4,6 +4,7 @@ behind it stops, releases and scrubs as it should."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import threading
@@ -24,14 +25,16 @@ from hulansiao.core.ports import FixedClock, LLMRequest, LLMResponse
 from hulansiao.core.router import route
 from hulansiao.llm.base import Secret
 from hulansiao.mock_upstream.server import create_app as create_mock_upstream
+from hulansiao.service import interrogation
 from hulansiao.service.audit import AuditOutcome, AuditService
-from hulansiao.service.byok import OwnKeyLLM
+from hulansiao.service.byok import OwnKeyLLM, own_key_llm
 from hulansiao.service.config import DEFAULT_MODELS, load_settings
 from hulansiao.service.interrogation import MAX_QUESTION_CHARS, RUN_AGAIN
 from hulansiao.web.answers import Answer, AnswerSlots
 from hulansiao.web.app import MAX_QUESTION_BODY, WebConfig, create_app
 from hulansiao.web.jobs import Job, Runner
 from hulansiao_testkit.decks import claims_deck
+from hulansiao_testkit.llm_server import LoopbackProvider
 from hulansiao_testkit.upstream import asgi_handler
 
 AT = datetime(2026, 12, 30, 9, 0, tzinfo=UTC)
@@ -353,7 +356,7 @@ def test_stop_before_the_stream_starts_asks_nothing_and_releases_once() -> None:
     assert (asked, client.closed, releases.count) == ([], 1, 1)
 
 
-def test_stop_mid_answer_frees_the_slot_and_the_pump_closes_the_client() -> None:
+def test_stop_mid_answer_frees_the_slot_once_the_pump_closed_the_stream() -> None:
     gate = threading.Event()
     closed_stream = threading.Event()
 
@@ -365,24 +368,77 @@ def test_stop_mid_answer_frees_the_slot_and_the_pump_closes_the_client() -> None
         finally:
             closed_stream.set()
 
-    client, releases = FakeClient(), Releases()
-    answer = relay(pieces(), client, releases)
+    client = FakeClient()
+    #: What was closed when the slot was freed: (the provider's stream, the client).
+    freed: list[tuple[bool, int]] = []
+    answer = Answer(
+        pieces(),
+        provider="openai",
+        model="fake-1",
+        own=OwnKeyLLM(client, Secret(KEY)),
+        release=lambda: freed.append((closed_stream.is_set(), client.closed)),
+    )
 
     async def run() -> str:
         events = answer.events(lambda: False)
         first = await events.__anext__()
         answer.stop()
-        assert releases.count == 1, "the slot is free as soon as the reader stops"
+        assert freed == [], "the slot stays taken while the pump still reads the stream"
         gate.set()
         deadline = time.monotonic() + 5
-        while not closed_stream.is_set() or client.closed == 0:
-            assert time.monotonic() < deadline, "the pump never closed the stream"
+        while not freed:
+            assert time.monotonic() < deadline, "the pump never freed the slot"
             await asyncio.sleep(0.01)
         await events.aclose()
         return first
 
     assert asyncio.run(run()) == 'event: token\ndata: {"text": "first piece"}\n\n'
-    assert (client.closed, releases.count) == (1, 1)
+    assert freed == [(True, 1)]
+
+
+@pytest.mark.sockets
+def test_stop_closes_the_providers_connection_before_the_slot_is_free(
+    tmp_path: Path, outcome: AuditOutcome
+) -> None:
+    #: Who freed the slot, and whether the provider had seen its connection closed by then.
+    freed: list[tuple[str, bool]] = []
+    with LoopbackProvider() as provider:
+        settings = load_settings(
+            {
+                "HULANSIAO_HOME": str(tmp_path / "home"),
+                "HULANSIAO_OLLAMA_BASE_URL": provider.url,
+                "HULANSIAO_OFFLINE": "1",
+            }
+        )
+        own = own_key_llm(settings, "ollama", model="fictional-thinker-1")
+        finding = outcome.report.findings[0].id
+        answer = Answer(
+            interrogation.ask(outcome, finding, QUESTION, own),
+            provider=own.provider,
+            model=own.model,
+            own=own,
+            release=lambda: freed.append(
+                (threading.current_thread().name, provider.hung_up.wait(5))
+            ),
+        )
+
+        async def stop_once_asked() -> None:
+            events = answer.events(lambda: False)
+            reader = asyncio.ensure_future(anext(events))
+            asked = await asyncio.to_thread(provider.requested.wait, 60)
+            reader.cancel()  # the reader pressed Stop: the response ends, then stops the answer
+            with contextlib.suppress(asyncio.CancelledError):
+                await reader
+            await events.aclose()
+            answer.stop()
+            assert asked, "the provider was never asked"
+
+        asyncio.run(stop_once_asked())
+        deadline = time.monotonic() + 10
+        while not freed:
+            assert time.monotonic() < deadline, "the slot was never freed"
+            time.sleep(0.01)
+    assert freed == [("hulansiao-answer", True)]
 
 
 def test_errors_are_scrubbed_of_the_users_key(caplog: pytest.LogCaptureFixture) -> None:
@@ -409,6 +465,13 @@ def test_errors_are_scrubbed_of_the_users_key(caplog: pytest.LogCaptureFixture) 
     assert client.closed == 2
     assert "RuntimeError" in caplog.text
     assert KEY not in caplog.text
+
+
+def test_the_slot_is_free_once_the_reader_sees_the_answer_end() -> None:
+    client, releases = FakeClient(), Releases()
+    events = sse_events("".join(collect(relay(iter(["piece"]), client, releases))))
+    assert [name for name, _ in events] == ["token", "done"]
+    assert (client.closed, releases.count) == (1, 1)
 
 
 def test_a_closing_server_ends_the_answer() -> None:
