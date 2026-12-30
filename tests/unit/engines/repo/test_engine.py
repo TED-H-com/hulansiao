@@ -65,6 +65,7 @@ def test_local_directory(tmp_path: Path) -> None:
         "repo.code",
         "repo.reach",
         "repo.ci",
+        "repo.claims",
         "repo.hygiene",
     ]
     assert [s.name for s in result.stages] == stages

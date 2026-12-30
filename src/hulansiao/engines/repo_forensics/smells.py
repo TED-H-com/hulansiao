@@ -166,6 +166,9 @@ _SCRIPT_SUFFIXES: Final = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts",
 class CodeFindings:
     findings: list[Finding] = field(default_factory=list)
     notices: list[str] = field(default_factory=list)
+    #: Function key -> the stub, hard-coded data or simulated-work finding about it, also for
+    #: functions beyond the reporting cap; claim grounding reads it.
+    hollow: dict[str, Finding] = field(default_factory=dict)
 
 
 def code_findings(snap: Snapshot, index: CodeIndex) -> CodeFindings:
@@ -183,10 +186,22 @@ def code_findings(snap: Snapshot, index: CodeIndex) -> CodeFindings:
         if not (facts.generated or is_auxiliary(facts.path))
         for problem in facts.suite
     ]
+    stubs: list[Finding] = []
+    fakes: list[Finding] = []
+    simulated: list[Finding] = []
+    for fn in functions:
+        for found_in, finding in (
+            (stubs, _stub(snap, index, fn)),
+            (fakes, _fake_data(snap, fn)),
+            (simulated, _simulated(snap, fn)),
+        ):
+            if finding is not None:
+                found_in.append(finding)
+                out.hollow.setdefault(fn.key, finding)
     detectors: tuple[tuple[str, Iterable[Finding | None]], ...] = (
-        ("stub functions", (_stub(snap, index, fn) for fn in functions)),
-        ("hard-coded data returns", (_fake_data(snap, fn) for fn in functions)),
-        ("simulated work functions", (_simulated(snap, fn) for fn in functions)),
+        ("stub functions", stubs),
+        ("hard-coded data returns", fakes),
+        ("simulated work functions", simulated),
         ("no-op UI handlers", (_noop_handler(snap, h) for h in handlers)),
         (
             "tests that call mocks of the code they test",

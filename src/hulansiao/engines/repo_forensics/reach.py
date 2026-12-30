@@ -147,6 +147,8 @@ class Reach:
     notices: list[str] = field(default_factory=list)
     entries: list[Entry] = field(default_factory=list)
     reached: frozenset[str] = frozenset()
+    #: Files of every module or package found dead, also beyond the reporting cap.
+    dead: frozenset[str] = frozenset()
 
 
 def is_capability_named(path: str) -> bool:
@@ -227,6 +229,7 @@ def reach_findings(snap: Snapshot, index: CodeIndex) -> Reach:
         if shown:
             dead.append((key, members, shown))
     trace["named_elsewhere"] = named[:10]
+    out.dead = frozenset(path for _, members, _ in dead for path in members)
     for key, members, shown in dead[:CAP_FINDINGS]:
         out.findings.append(
             _dead(
