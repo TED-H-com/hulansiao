@@ -250,14 +250,20 @@ class JobManager:
                 self.cancel(job.id, reason)
 
     def shutdown(self, timeout_s: float = 10.0) -> None:
-        """close(), then wait up to timeout_s for workers and remove upload directories."""
+        """close(), then wait up to timeout_s for the jobs to end and release what the ended
+        ones hold. A job still running after that keeps its upload directory and its own LLM
+        client until its audit ends and releases them itself: closing the client under it
+        would turn the cancel into a crash of its LLM stage."""
         self.close()
         with self._lock:
             jobs = list(self._jobs.values())
-        wait(list(self._futures.values()), timeout=timeout_s)
+            futures = dict(self._futures)
+        wait(list(futures.values()), timeout=timeout_s)
         self._executor.shutdown(wait=False, cancel_futures=True)
         for job in jobs:
-            self._cleanup(job)
+            future = futures.get(job.id)
+            if future is None or future.done():
+                self._cleanup(job)
 
     # ------------------------------------------------------------------ internals
 

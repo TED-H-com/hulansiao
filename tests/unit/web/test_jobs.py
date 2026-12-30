@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections.abc import Callable
@@ -14,9 +15,12 @@ from hulansiao.core.errors import BusyError, InputError
 from hulansiao.core.models import AuditReport
 from hulansiao.core.ports import FixedClock, ProgressEvent
 from hulansiao.core.router import Target, route
-from hulansiao.service.audit import AuditService
+from hulansiao.service.audit import AuditOutcome, AuditService
+from hulansiao.service.byok import own_key_llm
+from hulansiao.service.config import load_settings
 from hulansiao.web.jobs import TERMINAL_EVENTS, Job, JobManager, JobProgress, JobStatus
 from hulansiao_testkit.decks import build_deck, numbered
+from hulansiao_testkit.llm_server import LoopbackProvider
 
 AT = datetime(2026, 12, 30, 9, 0, tzinfo=UTC)
 TEXT: Target = route("A fictional guru says one AI agent replaced forty engineers overnight.")
@@ -174,6 +178,43 @@ def test_shutdown_cancels_running_jobs_and_removes_uploads(tmp_path: Path) -> No
     assert time.monotonic() - tick < 5
     assert job.status is JobStatus.CANCELLED
     assert not upload.exists()
+
+
+@pytest.mark.sockets
+def test_shutdown_ends_a_job_waiting_for_its_own_llm(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    deck = tmp_path / "fictional-deck.pptx"
+    deck.write_bytes(build_deck(numbered(20, skip=range(16, 20))))
+    service = AuditService(clock=FixedClock(AT))
+
+    def run(job: Job) -> AuditOutcome:
+        assert job.llm is not None
+        own = service.with_llm(job.llm)
+        return own.audit_outcome(job.target, progress=JobProgress(job), cancel=job.cancel)
+
+    caplog.set_level(logging.WARNING)
+    with LoopbackProvider() as provider:
+        settings = load_settings(
+            {
+                "HULANSIAO_HOME": str(tmp_path / "home"),
+                "HULANSIAO_OLLAMA_BASE_URL": provider.url,
+                "HULANSIAO_OFFLINE": "1",
+            }
+        )
+        llm = own_key_llm(settings, "ollama", model="fictional-thinker-1")
+        manager = JobManager(run)
+        job = manager.submit(route(str(deck)), display="deck", llm=llm)
+        assert provider.requested.wait(60), "the job never reached its LLM stage"
+        tick = time.monotonic()
+        manager.shutdown(timeout_s=5)
+        took = time.monotonic() - tick
+        assert provider.hung_up.wait(5), "the provider's connection stayed open"
+    assert took < 5, "shutdown waited its whole timeout for the job"
+    assert job.status is JobStatus.CANCELLED
+    assert job.events[-1].data == {"reason": "audit cancelled: server shutting down"}
+    assert job.llm is None, "the job's own client was not released"
+    assert [record.getMessage() for record in caplog.records] == []
 
 
 def test_eviction_keeps_the_most_recent_jobs(report: AuditReport) -> None:

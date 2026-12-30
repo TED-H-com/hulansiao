@@ -3,11 +3,16 @@
 route -> engine (deterministic forensics) -> adversarial LLM review (when a provider is
 configured) -> score -> AuditReport. Adapters (network, LLM, OCR, clone, page capture) are
 injected here and reach engines only through core.ports.
+
+The time limit cancels the audit's token, which engines check between steps. The LLM review
+also runs inside net.deadline.attempt_deadline, so a request in flight, or the pause before a
+retry, ends as soon as the caller cancels or the limit passes, not when the provider answers.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 import tempfile
 import threading
 import time
@@ -52,6 +57,7 @@ from hulansiao.core.router import Target, route
 from hulansiao.core.text import counted
 from hulansiao.engines import adversarial
 from hulansiao.engines.base import AuditMaterial, Engine, EngineContext, EngineResult, dedupe
+from hulansiao.net.deadline import attempt_deadline
 
 logger = logging.getLogger(__name__)
 
@@ -98,13 +104,18 @@ class Adapters:
 
 
 class _Deadline:
-    """Cancels the audit's token when the time limit passes; engines stop at their next check."""
+    """Cancels the audit's token when the time limit passes; engines stop at their next check.
+
+    It is also the cancel of the LLM stage's network operations (net.deadline), which ask it
+    before every read: it raises once the caller cancelled or the limit passed."""
 
     def __init__(self, token: CancelToken, seconds: float | None) -> None:
         self.seconds = seconds
         self.expired = False
         self._token = token
         self._started = time.monotonic()
+        #: When the limit passes, on the time.monotonic() clock; math.inf without a limit.
+        self.ends_at = math.inf if seconds is None else self._started + seconds
         self._timer: threading.Timer | None = None
         if seconds is not None:
             self._timer = threading.Timer(seconds, self._expire)
@@ -117,6 +128,14 @@ class _Deadline:
             return
         self.expired = True
         self._token.cancel(f"time limit of {self.seconds:g} s reached")
+
+    def raise_if_cancelled(self) -> None:
+        """The token's error once the caller cancelled or the limit passed. The limit is
+        checked here as well as by the timer, so a request never outlives it waiting for the
+        timer thread."""
+        if time.monotonic() >= self.ends_at:
+            self._expire()
+        self._token.raise_if_cancelled()
 
     def elapsed(self) -> float:
         return time.monotonic() - self._started
@@ -291,7 +310,8 @@ class AuditService:
         self, result: EngineResult, ctx: EngineContext, engine_id: EngineId, deadline: _Deadline
     ) -> _SecondStage:
         """The LLM reviews the engine's material. Only a cancellation by the caller ends the
-        audit here; the time limit ends just this stage, and the deterministic report stays."""
+        audit here; the time limit ends just this stage, and the deterministic report stays.
+        Either one also ends a request in flight (attempt_deadline)."""
         tick = time.perf_counter()
         llm = self.adapters.llm
         if llm is None:
@@ -329,9 +349,10 @@ class AuditService:
                     f"request is started with less than {LLM_REQUEST_MIN_S:g} s left.",
                 )
         try:
-            outcome = adversarial.review(
-                material, result.findings, llm, ctx, engine=engine_id, budget_s=budget_s
-            )
+            with attempt_deadline(deadline.ends_at, deadline):
+                outcome = adversarial.review(
+                    material, result.findings, llm, ctx, engine=engine_id, budget_s=budget_s
+                )
         except AuditCancelledError:
             if not deadline.expired or limit is None:
                 raise
