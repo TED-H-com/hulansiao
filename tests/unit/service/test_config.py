@@ -107,3 +107,41 @@ def test_dotenv_rejects_garbage(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="line 1 is not KEY=VALUE"):
         read_dotenv(dotenv)
     assert read_dotenv(tmp_path / "missing.env") == {}
+
+
+def test_engine_options_carry_service_urls_and_user_ids(tmp_path: Path) -> None:
+    from hulansiao.core import options as opt
+    from hulansiao.service.config import engine_options
+
+    settings = load_settings(
+        {
+            "XDG_DATA_HOME": str(tmp_path),
+            "COFACTS_APP_ID": "app-123",
+            "HULANSIAO_MBFC_CSV": str(tmp_path / "mbfc.csv"),
+            "HULANSIAO_CONTACT_EMAIL": "someone@example.org",
+        }
+    )
+    values = engine_options(settings, browser_profile=tmp_path / "profile")
+    assert opt.service_url(values, "crossref") == "https://api.crossref.org"
+    assert values[opt.COFACTS_APP_ID] == "app-123"
+    assert values[opt.MBFC_CSV] == str(tmp_path / "mbfc.csv")
+    assert values[opt.CONTACT_EMAIL] == "someone@example.org"
+    assert values[opt.BROWSER_PROFILE] == str(tmp_path / "profile")
+    assert values[opt.USER_AGENT] == settings.user_agent
+
+
+def test_offline_engine_options_have_no_service_urls(tmp_path: Path) -> None:
+    from hulansiao.core import options as opt
+    from hulansiao.service.config import SERVICE_URLS, engine_options
+
+    settings = load_settings({"XDG_DATA_HOME": str(tmp_path), "HULANSIAO_OFFLINE": "1"})
+    values = engine_options(settings)
+    assert all(opt.service_url(values, name) is None for name in SERVICE_URLS)
+    assert opt.COFACTS_APP_ID not in values
+
+
+def test_default_env_file_is_per_user_not_cwd(tmp_path: Path) -> None:
+    from hulansiao.service.config import default_env_file
+
+    assert default_env_file({"XDG_CONFIG_HOME": str(tmp_path)}) == tmp_path / "hulansiao" / ".env"
+    assert default_env_file({}).parts[-3:] == (".config", "hulansiao", ".env")

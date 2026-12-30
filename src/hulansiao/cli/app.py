@@ -12,13 +12,14 @@ from rich.console import Console
 from rich.table import Table
 
 from hulansiao import __version__
-from hulansiao.core.errors import HulansiaoError
+from hulansiao.core.errors import ConfigError, HulansiaoError
 from hulansiao.core.models import AuditReport
 from hulansiao.core.ports import ProgressEvent
 from hulansiao.report.html import render_html
 from hulansiao.report.labels import BAND_LABELS, SEVERITY_LABELS
 from hulansiao.report.markdown import render_markdown
 from hulansiao.service.audit import AuditService
+from hulansiao.service.config import Settings, default_env_file, engine_options, load_settings
 
 FORMATS: Final = ("html", "json", "md")
 REPORT_NAMES: Final = {
@@ -61,6 +62,14 @@ def root(
 ) -> None:
     """Audit pitch decks, guru posts, repositories, papers and news for hype."""
     del version
+
+
+def settings_from(env_file: Path | None) -> Settings:
+    """Environment variables, filled in by --env-file or the per-user .env when present."""
+    dotenv = env_file if env_file is not None else default_env_file()
+    if env_file is not None and not env_file.is_file():
+        raise ConfigError(f"--env-file {env_file} does not exist")
+    return load_settings(dotenv=dotenv)
 
 
 def parse_formats(value: str) -> list[str]:
@@ -128,12 +137,21 @@ def check(
         Path, typer.Option("--out", "-o", help="Directory for the report files.")
     ] = Path("hulansiao-out"),
     quiet: Annotated[bool, typer.Option("--quiet", "-q", help="Print only errors.")] = False,
+    env_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--env-file",
+            help="Read settings and API keys from this .env file "
+            "(default: ~/.config/hulansiao/.env when it exists).",
+        ),
+    ] = None,
 ) -> None:
     """Audit one target and write hulan-report.{html,json,md}."""
     formats = parse_formats(fmt)
-    service = AuditService()
     progress = None if quiet else ConsoleProgress(err_console)
     try:
+        settings = settings_from(env_file)
+        service = AuditService(options=engine_options(settings))
         report = service.audit(target, base_dir=Path.cwd(), progress=progress)
     except HulansiaoError as exc:
         err_console.print(f"[red]error[/red] ({exc.code}): {exc.message}")

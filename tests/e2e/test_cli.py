@@ -14,7 +14,14 @@ from hulansiao_testkit.decks import build_deck, numbered
 
 
 def _run(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "NO_COLOR": "1", "COLUMNS": "120"}
+    env = {
+        **os.environ,
+        "NO_COLOR": "1",
+        "COLUMNS": "120",
+        # Never pick up the developer's own ~/.config/hulansiao/.env or audit history.
+        "XDG_CONFIG_HOME": str(cwd / ".xdg-config"),
+        "XDG_DATA_HOME": str(cwd / ".xdg-data"),
+    }
     return subprocess.run(
         [sys.executable, "-m", "hulansiao", *args],
         cwd=cwd,
@@ -73,3 +80,24 @@ def test_legacy_ppt_gets_a_hint(tmp_path: Path) -> None:
     assert result.returncode == 2
     assert "legacy binary .ppt" in result.stderr
     assert "hint:" in result.stderr
+
+
+def test_env_file_option_is_read_and_validated(tmp_path: Path) -> None:
+    deck = tmp_path / "deck.pptx"
+    deck.write_bytes(build_deck(numbered(3)))
+    bad = tmp_path / "bad.env"
+    bad.write_text("HULANSIAO_LLM=nonsense\n", encoding="utf-8")
+    result = _run("check", str(deck), "-q", "--env-file", str(bad), cwd=tmp_path)
+    assert result.returncode == 3
+    assert "HULANSIAO_LLM" in result.stderr
+    missing = _run("check", str(deck), "-q", "--env-file", str(tmp_path / "nope.env"), cwd=tmp_path)
+    assert missing.returncode == 3
+    assert "does not exist" in missing.stderr
+
+
+def test_dotenv_in_working_directory_is_ignored(tmp_path: Path) -> None:
+    deck = tmp_path / "deck.pptx"
+    deck.write_bytes(build_deck(numbered(3)))
+    (tmp_path / ".env").write_text("HULANSIAO_LLM=nonsense\n", encoding="utf-8")
+    result = _run("check", str(deck), "-q", "-f", "json", "-o", str(tmp_path / "o"), cwd=tmp_path)
+    assert result.returncode == 0, result.stderr

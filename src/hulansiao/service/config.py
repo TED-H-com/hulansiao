@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Final
 
 from hulansiao import __version__
+from hulansiao.core import options as opt
 from hulansiao.core.errors import ConfigError
 
 LLM_PROVIDERS: Final = ("gemini", "anthropic", "openai", "openrouter", "ollama")
@@ -99,6 +100,34 @@ def _flag(env: Mapping[str, str], name: str) -> bool:
 def _optional(env: Mapping[str, str], name: str) -> str | None:
     value = env.get(name, "").strip()
     return value or None
+
+
+def default_env_file(env: Mapping[str, str] | None = None) -> Path:
+    """Per-user .env location: $XDG_CONFIG_HOME/hulansiao/.env (~/.config/hulansiao/.env).
+
+    A .env in the current directory is never read implicitly: an audited repository could
+    otherwise redirect a provider base URL and receive the API key from the environment.
+    """
+    source = os.environ if env is None else env
+    config_home = source.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(config_home).expanduser() if config_home else Path.home() / ".config"
+    return base / "hulansiao" / ".env"
+
+
+def engine_options(settings: Settings, *, browser_profile: Path | None = None) -> dict[str, str]:
+    """EngineContext.options for an audit: service URLs (none when offline) and user ids."""
+    options: dict[str, str] = {opt.USER_AGENT: settings.user_agent}
+    if not settings.offline:
+        options.update({opt.service_key(name): url for name, url in settings.services.items()})
+    if settings.cofacts_app_id:
+        options[opt.COFACTS_APP_ID] = settings.cofacts_app_id
+    if settings.mbfc_csv is not None:
+        options[opt.MBFC_CSV] = str(settings.mbfc_csv)
+    if settings.contact_email:
+        options[opt.CONTACT_EMAIL] = settings.contact_email
+    if browser_profile is not None:
+        options[opt.BROWSER_PROFILE] = str(browser_profile)
+    return options
 
 
 def read_dotenv(path: Path) -> dict[str, str]:
