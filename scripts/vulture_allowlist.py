@@ -6,7 +6,7 @@ engines and Wave 3 entry points; every entry must be gone before the Phase 4 ter
 """
 
 from hulansiao.cli import app
-from hulansiao.core import errors, models, ports, text
+from hulansiao.core import errors, models, numbers, ports, text
 from hulansiao.engines import base
 
 # --- Section 1: permanent (framework hooks, test-only helpers) ---------------------------
@@ -37,3 +37,7 @@ ports.PageCapturer.capture
 ports.FrameExtractor.frames
 ports.LLMClient.complete
 ports.LLMClient.stream
+numbers.Period.months
+numbers.Period.days
+numbers.parse_quantities
+numbers.ratio
