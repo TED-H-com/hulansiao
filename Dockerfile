@@ -24,9 +24,10 @@ RUN uv build --wheel --out-dir /dist \
        --output-file /dist/requirements.txt
 
 FROM ${PYTHON_IMAGE}
-# Noto Sans CJK lets the share card render Chinese text.
+# Noto Sans CJK lets the share card render Chinese text. git, with the CA certificates for
+# https, clones the repositories audited by URL.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends fonts-noto-cjk \
+    && apt-get install -y --no-install-recommends fonts-noto-cjk git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /dist /tmp/dist
 RUN pip install --no-cache-dir --require-hashes --requirement /tmp/dist/requirements.txt \
