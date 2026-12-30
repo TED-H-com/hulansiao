@@ -13,6 +13,7 @@ import pytest
 
 from hulansiao.core.errors import AuditCancelledError, InputError
 from hulansiao.core.limits import Limits
+from hulansiao.engines.repo_forensics import tree
 from hulansiao.engines.repo_forensics.tree import (
     IgnoreRule,
     SkipReason,
@@ -412,3 +413,18 @@ def test_names_that_are_not_utf8_are_read_and_labelled_with_a_replacement_charac
     assert files["src\ufffd/plan.py"].text == "x = 1\n"
     assert files["run\ufffd.py"].text == "y = 2\n"
     assert len(tree.digest) == 64
+
+
+def test_read_regular_works_without_the_posix_open_flags(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Windows has no O_NOFOLLOW, O_NONBLOCK or O_CLOEXEC: naming them crashed every audit of a
+    # folder there. Without O_NOFOLLOW a final link is refused before the open.
+    for name in ("O_NOFOLLOW", "O_NONBLOCK", "O_CLOEXEC"):
+        monkeypatch.delattr(os, name, raising=False)
+    monkeypatch.setattr(tree, "_NOFOLLOW", 0)
+    monkeypatch.setattr(tree, "_READ_FLAGS", os.O_RDONLY)
+    (tmp_path / "a.txt").write_bytes(b"one\r\ntwo\x1a three")
+    assert read_regular(tmp_path / "a.txt", 100) == b"one\r\ntwo\x1a three"
+    (tmp_path / "link").symlink_to(tmp_path / "a.txt")
+    assert read_regular(tmp_path / "link", 100) is None

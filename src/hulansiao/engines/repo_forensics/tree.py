@@ -1,13 +1,14 @@
 """Safe, deterministic inventory of a repository working tree.
 
-The walk never follows a directory symlink, reads a symlinked file only when it resolves to
-a regular file inside the root, opens files with O_NOFOLLOW | O_NONBLOCK so a swapped-in
-FIFO or link cannot block or redirect the read, and honours the safety limits: files above
-the per-file limit and binaries are listed but not read, the total read is capped, and the
-walk stops after the file-count limit. Dependency, build and cache directories are pruned by
-default, and .gitignore files (root and nested) are applied with git's matching rules. A
-pattern is matched in time linear in its length times the path's, however many wildcards it
-holds, and the caller's checkpoint runs before each directory so a cancel stops the walk.
+The walk never follows a directory symlink, reads a symlinked file only when it resolves to a
+regular file inside the root, opens files with O_NOFOLLOW | O_NONBLOCK so a swapped-in FIFO or
+link cannot block or redirect the read (on Windows, which has neither flag nor FIFOs in the file
+system, a link is refused before the open), and honours the safety limits: files above the
+per-file limit and binaries are listed but not read, the total read is capped, and the walk
+stops after the file-count limit. Dependency, build and cache directories are pruned by default,
+and .gitignore files (root and nested) are applied with git's matching rules. A pattern is
+matched in time linear in its length times the path's, however many wildcards it holds, and the
+caller's checkpoint runs before each directory so a cancel stops the walk.
 """
 
 from __future__ import annotations
@@ -78,6 +79,17 @@ BINARY_SUFFIXES: Final = frozenset(
 SNIFF_BYTES: Final = 8192
 GITIGNORE_MAX_BYTES: Final = 256 * 1024
 #: The [:name:] classes of git's wildmatch, over ASCII as git's own ctype is.
+#: os.open flags for read_regular. O_NOFOLLOW, O_NONBLOCK and O_CLOEXEC are POSIX only (Windows
+#: has no FIFOs in the file system and does not let children inherit descriptors); O_BINARY is
+#: Windows only, where a descriptor opened without it turns CR LF into LF and stops at Ctrl+Z.
+_NOFOLLOW: Final[int] = getattr(os, "O_NOFOLLOW", 0)
+_READ_FLAGS: Final[int] = (
+    os.O_RDONLY
+    | _NOFOLLOW
+    | getattr(os, "O_NONBLOCK", 0)
+    | getattr(os, "O_CLOEXEC", 0)
+    | getattr(os, "O_BINARY", 0)
+)
 _CHAR_CLASSES: Final = {
     "alnum": "0-9A-Za-z",
     "alpha": "A-Za-z",
@@ -529,7 +541,9 @@ def _read_file(walk: _Walk, path: Path, rel: str, *, symlink: bool) -> RepoFile:
 def read_regular(path: Path, limit: int) -> bytes | None:
     """Read a regular file without following a final symlink or blocking on a FIFO."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        if not _NOFOLLOW and os.path.islink(path):
+            return None
+        fd = os.open(path, _READ_FLAGS)
     except OSError:
         return None
     try:
