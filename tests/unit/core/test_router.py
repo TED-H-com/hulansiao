@@ -1,5 +1,6 @@
 """Route identifiers, remote locations and local artifacts without fetching them."""
 
+import os
 import struct
 from collections.abc import Callable
 from pathlib import Path
@@ -261,6 +262,72 @@ def test_directory_routing(tmp_path: Path, marker: str, kind: TargetKind) -> Non
 def test_empty_directory_is_unsupported(tmp_path: Path) -> None:
     with pytest.raises(UnsupportedTargetError):
         route(str(tmp_path))
+
+
+#: Permission bits bind only a non-root user on a POSIX system.
+needs_permission_bits = pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads files whatever their mode"
+)
+
+
+@needs_permission_bits
+def test_unreadable_file_is_an_input_error(tmp_path: Path) -> None:
+    deck = tmp_path / "Quillmere seed deck.pptx"
+    deck.write_bytes(b"PK\x03\x04")
+    deck.chmod(0)
+    try:
+        with pytest.raises(InputError) as caught:
+            route(deck.name, base_dir=tmp_path)
+    finally:
+        deck.chmod(0o600)
+    error = caught.value
+    assert error.code == "input_error"
+    assert error.message == "cannot read Quillmere seed deck.pptx: Permission denied"
+    assert error.hint.startswith("Check its permissions")
+
+
+@needs_permission_bits
+@pytest.mark.parametrize(
+    ("marker", "mode"),
+    [
+        pytest.param("post.json", 0o000, id="bundle-locked"),
+        pytest.param("post.json", 0o600, id="bundle-listable-not-searchable"),
+        pytest.param("src/main.py", 0o000, id="repo-locked"),
+        pytest.param("src/main.py", 0o300, id="repo-searchable-not-listable"),
+    ],
+)
+def test_unreadable_directory_is_an_input_error(tmp_path: Path, marker: str, mode: int) -> None:
+    """Neither a PermissionError nor 'neither a code repository nor a post bundle'."""
+    target = tmp_path / "Pat Lin bundle"
+    entry = target / marker
+    entry.parent.mkdir(parents=True)
+    post = '{"post": "Fictional Pat Lin says Example Bakery tripled its revenue"}'
+    entry.write_text(post if marker == "post.json" else "x = 1", encoding="utf-8")
+    target.chmod(mode)
+    try:
+        with pytest.raises(InputError) as caught:
+            route(str(target))
+    finally:
+        target.chmod(0o700)
+    error = caught.value
+    assert error.code == "input_error"
+    assert error.message == f"cannot read {target}: Permission denied"
+    assert error.hint.startswith("Check its permissions")
+
+
+@needs_permission_bits
+def test_post_bundle_that_cannot_be_listed_is_still_read_by_name(tmp_path: Path) -> None:
+    """The social engine opens post.json and its media by name, which needs no listing."""
+    bundle = tmp_path / "Pat Lin bundle"
+    bundle.mkdir()
+    (bundle / "post.json").write_text('{"post": "Fictional Pat Lin"}', encoding="utf-8")
+    bundle.chmod(0o300)
+    try:
+        target = route(str(bundle))
+    finally:
+        bundle.chmod(0o700)
+    assert target.kind is TargetKind.SOCIAL
+    assert target.locator is LocatorKind.LOCAL_DIR
 
 
 def test_missing_relative_path_is_not_a_post(tmp_path: Path) -> None:

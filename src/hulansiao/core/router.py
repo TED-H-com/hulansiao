@@ -6,6 +6,7 @@ Routing looks at magic bytes for local files, so a renamed file is still routed 
 from __future__ import annotations
 
 import json
+import os
 import re
 import unicodedata
 import zipfile
@@ -107,7 +108,14 @@ def route(raw: str, *, base_dir: Path | None = None, allow_local: bool = True) -
         if base_dir is not None and not path.is_absolute():
             path = base_dir / path
         if _exists(path):
-            return _route_path(raw, path)
+            try:
+                return _route_path(raw, path)
+            except OSError as exc:
+                raise InputError(
+                    f"cannot read {value}: {exc.strerror or exc}",
+                    hint="Check its permissions: your user must be able to read a file, or to "
+                    "list and open a directory.",
+                ) from exc
         if _looks_like_path(value):
             raise InputError(f"file or directory not found: {value}")
     elif single_line and _looks_like_path(value):
@@ -239,6 +247,7 @@ def _route_path(raw: str, path: Path) -> Target:
             return Target(
                 raw, TargetKind.SOCIAL, LocatorKind.LOCAL_DIR, resolved.name, path=resolved
             )
+        _check_listable(resolved)
         if (resolved / ".git").exists() or _has_code(resolved):
             return Target(raw, TargetKind.REPO, LocatorKind.LOCAL_DIR, resolved.name, path=resolved)
         raise UnsupportedTargetError(
@@ -300,6 +309,17 @@ def _route_path(raw: str, path: Path) -> Target:
             hint="Save it as .pptx in PowerPoint or LibreOffice first.",
         )
     raise UnsupportedTargetError(f"unsupported file type: {name}")
+
+
+def _check_listable(directory: Path) -> None:
+    """OSError unless this user can list `directory` and look at what it lists. A post bundle
+    is read by name, but finding code takes a listing; without this check a locked directory
+    reads as empty (rglob, and on Python 3.14 is_file and exists, keep the error to themselves)
+    and is called neither a code repository nor a post bundle."""
+    with os.scandir(directory) as entries:
+        first = next(entries, None)
+    if first is not None:
+        first.stat(follow_symlinks=False)
 
 
 def _head(path: Path, size: int = 64) -> bytes:

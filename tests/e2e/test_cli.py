@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 from hulansiao import __version__
 from hulansiao.core.models import AuditReport
@@ -82,6 +85,33 @@ def test_malformed_urls_exit_2_with_a_hint_and_no_traceback(tmp_path: Path) -> N
     )
     assert "hint: Check the host part of the address; square brackets" in broken.stderr
     for result in (typed, broken):
+        assert "Traceback" not in result.stderr
+    assert not (tmp_path / "hulansiao-out").exists()
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads files whatever their mode"
+)
+def test_unreadable_file_and_directory_exit_2_with_a_hint(tmp_path: Path) -> None:
+    deck = tmp_path / "locked.pptx"
+    deck.write_bytes(build_deck(numbered(3)))
+    bundle = tmp_path / "lockeddir"
+    bundle.mkdir()
+    post = '{"post": "Fictional Pat Lin says Example Bakery tripled its revenue"}'
+    (bundle / "post.json").write_text(post, encoding="utf-8")
+    deck.chmod(0)
+    bundle.chmod(0)
+    try:
+        results = {
+            name: _run("check", name, "-q", cwd=tmp_path) for name in ("locked.pptx", "lockeddir")
+        }
+    finally:
+        deck.chmod(0o600)
+        bundle.chmod(0o700)
+    for name, result in results.items():
+        assert result.returncode == 2, result.stderr
+        assert f"error (input_error): cannot read {name}: Permission denied\n" in result.stderr
+        assert "hint: Check its permissions" in result.stderr
         assert "Traceback" not in result.stderr
     assert not (tmp_path / "hulansiao-out").exists()
 
