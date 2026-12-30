@@ -12,7 +12,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Final
@@ -131,6 +131,11 @@ class AuditService:
     timeout_s: float | None = None
     #: Where finished reports are kept; None keeps no history.
     history: ReportArchive | None = None
+
+    def with_llm(self, llm: LLMClient) -> AuditService:
+        """A copy of this service whose adversarial stage uses `llm`; everything else is
+        shared, so one audit can run with a client the caller chose for it."""
+        return replace(self, adapters=replace(self.adapters, llm=llm))
 
     def audit(
         self,

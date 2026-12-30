@@ -24,6 +24,28 @@ const I18N = {
     failed: "Failed",
     lost: "Lost the connection to the local server. Is `hulansiao serve` still running?",
     lang_button: "中文",
+    key_button: "LLM key",
+    chip_off: "LLM off",
+    chip_server: (name) => `Server LLM: ${name}`,
+    chip_own: (name) => `Your key: ${name}`,
+    byok_title: "Bring your own LLM key",
+    byok_intro: "Your key stays in this browser's local storage. It is sent in a request header only when you start an audit or ask about a finding, is used for that request alone, and is never stored or logged by the server. Base URLs always come from the server's settings.",
+    byok_offline: "This server runs offline: only a provider on this machine (a local Ollama) may receive the material.",
+    provider: "Provider",
+    model: "Model (optional)",
+    model_default: (model) => `Leave empty for the server's default: ${model}`,
+    api_key: "API key",
+    key_needed: "Paste your API key. It is not shown again after saving.",
+    key_saved: (name) => `A key for ${name} is saved in this browser. Leave the field empty to keep it.`,
+    key_optional: "This provider does not need a key.",
+    key_missing: "Enter the API key for this provider.",
+    key_bad: "A key is up to 512 printable ASCII characters without spaces.",
+    model_bad: "A model name uses letters, digits and . _ : / @ + - only, up to 200 characters.",
+    model_has_key: "The model field holds the API key. Put the key in the key field.",
+    storage_off: "This browser does not allow local storage, so the key cannot be saved.",
+    forget: "Forget key",
+    close: "Close",
+    save: "Save",
   },
   zh: {
     headline: "丟進來就好。給你證據，不給感覺。",
@@ -47,6 +69,28 @@ const I18N = {
     failed: "失敗",
     lost: "與本機伺服器的連線中斷。`hulansiao serve` 還在執行嗎？",
     lang_button: "English",
+    key_button: "LLM 金鑰",
+    chip_off: "LLM 未啟用",
+    chip_server: (name) => `伺服器 LLM：${name}`,
+    chip_own: (name) => `你的金鑰：${name}`,
+    byok_title: "自備 LLM 金鑰",
+    byok_intro: "金鑰只存在這個瀏覽器的本機儲存空間。只有在你開始查核或追問發現時，才會放在請求標頭中送出，只用於該次請求，伺服器不會儲存或記錄。服務網址一律採用伺服器的設定。",
+    byok_offline: "這台伺服器以離線模式執行：只有這台電腦上的供應商（本機 Ollama）可以接收查核內容。",
+    provider: "供應商",
+    model: "模型（選填）",
+    model_default: (model) => `留空則使用伺服器的預設模型：${model}`,
+    api_key: "API 金鑰",
+    key_needed: "貼上你的 API 金鑰。儲存後不會再顯示。",
+    key_saved: (name) => `這個瀏覽器已儲存 ${name} 的金鑰。欄位留空即可沿用。`,
+    key_optional: "這個供應商不需要金鑰。",
+    key_missing: "請輸入這個供應商的 API 金鑰。",
+    key_bad: "金鑰最多 512 個字元，須為不含空白的可列印 ASCII 字元。",
+    model_bad: "模型名稱只能使用英數字與 . _ : / @ + -，最多 200 個字元。",
+    model_has_key: "模型欄位填的是 API 金鑰，請把金鑰移到金鑰欄位。",
+    storage_off: "這個瀏覽器不允許本機儲存，因此無法儲存金鑰。",
+    forget: "忘記金鑰",
+    close: "關閉",
+    save: "儲存",
   },
 };
 
@@ -64,7 +108,7 @@ function initialLanguage() {
   return (navigator.language || "en").toLowerCase().startsWith("zh") ? "zh" : "en";
 }
 
-const state = { lang: initialLanguage(), file: null, job: null, source: null, shown: null };
+const state = { lang: initialLanguage(), file: null, job: null, source: null, shown: null, config: null };
 
 const $ = (id) => document.getElementById(id);
 const t = (key) => I18N[state.lang][key];
@@ -96,6 +140,179 @@ function applyLanguage() {
     node.placeholder = t(node.dataset.i18nPlaceholder);
   }
   $("lang-toggle").textContent = t("lang_button");
+  renderChip();
+  if ($("key-dialog").open) updateKeyHints();
+}
+
+// ------------------------------------------------------------ bring your own key
+// The key lives in localStorage only. It travels in request headers (never in a URL) with the
+// requests that start an audit or ask about a finding, and is never put back into the page.
+
+const BYOK = "hulansiao.byok.";
+const BYOK_FIELDS = ["provider", "key", "model"];
+const KEY_PATTERN = /^[\x21-\x7e]{1,512}$/;
+const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:\/@+-]{0,199}$/;
+
+function readByok() {
+  try {
+    const provider = localStorage.getItem(`${BYOK}provider`);
+    if (!provider) return null;
+    return {
+      provider,
+      key: localStorage.getItem(`${BYOK}key`) || "",
+      model: localStorage.getItem(`${BYOK}model`) || "",
+    };
+  } catch (error) {
+    return null; // storage disabled: no key
+  }
+}
+
+function writeByok(value) {
+  try {
+    for (const field of BYOK_FIELDS) {
+      if (value[field]) localStorage.setItem(`${BYOK}${field}`, value[field]);
+      else localStorage.removeItem(`${BYOK}${field}`);
+    }
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+function forgetByok() {
+  try {
+    for (const field of BYOK_FIELDS) localStorage.removeItem(`${BYOK}${field}`);
+  } catch (error) {
+    // storage disabled: nothing was saved
+  }
+}
+
+function byokHeaders() {
+  const own = readByok();
+  if (!own) return {};
+  const headers = { "X-Hulansiao-LLM": own.provider };
+  if (own.key) headers["X-Hulansiao-LLM-Key"] = own.key;
+  if (own.model) headers["X-Hulansiao-LLM-Model"] = own.model;
+  return headers;
+}
+
+function providerInfo(name) {
+  const providers = (state.config && state.config.providers) || [];
+  return providers.find((p) => p.name === name) || null;
+}
+
+function renderChip() {
+  const chip = $("llm-chip");
+  const own = readByok();
+  const server = state.config && state.config.server_llm;
+  let mode = "off";
+  let text = t("chip_off");
+  if (own) {
+    mode = "own";
+    text = t("chip_own")(own.model ? `${own.provider} · ${own.model}` : own.provider);
+  } else if (server) {
+    mode = "server";
+    text = t("chip_server")(server);
+  }
+  chip.dataset.state = mode;
+  chip.textContent = text;
+  chip.title = text;
+}
+
+function keyError(message) {
+  $("key-error").textContent = message;
+  $("key-error").hidden = !message;
+}
+
+function updateKeyHints() {
+  const name = $("key-provider").value;
+  const info = providerInfo(name);
+  const own = readByok();
+  $("key-model").placeholder = info ? info.model : "";
+  $("key-model-hint").textContent = info ? t("model_default")(info.model) : "";
+  let hint = t("key_needed");
+  if (own && own.provider === name && own.key) hint = t("key_saved")(name);
+  else if (info && !info.needs_key) hint = t("key_optional");
+  $("key-secret-hint").textContent = hint;
+}
+
+function chooseProvider() {
+  const own = readByok();
+  const name = $("key-provider").value;
+  $("key-model").value = own && own.provider === name ? own.model : "";
+  $("key-secret").value = "";
+  keyError("");
+  updateKeyHints();
+}
+
+function openKeyDialog() {
+  const providers = (state.config && state.config.providers) || [];
+  const own = readByok();
+  const select = $("key-provider");
+  select.replaceChildren(...providers.map((p) => el("option", { value: p.name, text: p.name })));
+  const fallback = (state.config && state.config.server_llm) || (providers[0] && providers[0].name) || "";
+  select.value = own && providerInfo(own.provider) ? own.provider : fallback;
+  $("key-offline").hidden = !(state.config && state.config.offline);
+  $("key-forget").disabled = !own;
+  chooseProvider();
+  $("key-dialog").showModal();
+  select.focus();
+}
+
+function closeKeyDialog() {
+  $("key-secret").value = "";
+  if ($("key-dialog").open) $("key-dialog").close();
+}
+
+function saveKey(event) {
+  event.preventDefault();
+  const provider = $("key-provider").value;
+  const info = providerInfo(provider);
+  const own = readByok();
+  const typed = $("key-secret").value.trim();
+  const model = $("key-model").value.trim();
+  const key = typed || (own && own.provider === provider ? own.key : "");
+  if (!info) return keyError(t("key_missing"));
+  if (!key && info.needs_key) return keyError(t("key_missing"));
+  if (key && !KEY_PATTERN.test(key)) return keyError(t("key_bad"));
+  if (model && !MODEL_PATTERN.test(model)) return keyError(t("model_bad"));
+  if (key && model.includes(key)) return keyError(t("model_has_key"));
+  if (!writeByok({ provider, key, model })) return keyError(t("storage_off"));
+  closeKeyDialog();
+  renderChip();
+  return undefined;
+}
+
+function forgetKey() {
+  forgetByok();
+  $("key-model").value = "";
+  closeKeyDialog();
+  renderChip();
+}
+
+function wireKeyDialog() {
+  $("key-button").addEventListener("click", openKeyDialog);
+  $("key-form").addEventListener("submit", saveKey);
+  $("key-provider").addEventListener("change", chooseProvider);
+  $("key-cancel").addEventListener("click", closeKeyDialog);
+  $("key-forget").addEventListener("click", forgetKey);
+  $("key-dialog").addEventListener("close", () => {
+    $("key-secret").value = "";
+    keyError("");
+    $("key-button").focus();
+  });
+  window.addEventListener("storage", (event) => {
+    if (event.key === null || event.key.startsWith(BYOK)) renderChip();
+  });
+}
+
+async function loadConfig() {
+  try {
+    state.config = await api("/api/config");
+  } catch (error) {
+    state.config = null; // the chip shows "LLM off" and the dialog lists no provider
+  }
+  renderChip();
 }
 
 function showError(message) {
@@ -136,7 +353,7 @@ async function submit(event) {
   else form.append("target", text);
   $("submit").disabled = true;
   try {
-    const job = await api("/api/audits", { method: "POST", body: form });
+    const job = await api("/api/audits", { method: "POST", body: form, headers: byokHeaders() });
     startProgress(job);
   } catch (error) {
     showError(error.message);
@@ -356,6 +573,8 @@ function wireDropZone() {
 function init() {
   applyLanguage();
   wireDropZone();
+  wireKeyDialog();
+  loadConfig();
   $("drop-form").addEventListener("submit", submit);
   $("cancel").addEventListener("click", async () => {
     if (state.job) await api(`/api/audits/${state.job.id}`, { method: "DELETE" }).catch((e) => showError(e.message));

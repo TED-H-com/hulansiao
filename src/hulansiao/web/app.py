@@ -5,6 +5,10 @@ state-changing requests must be same-origin and carry `X-Hulansiao: 1` (CSRF gua
 custom header forces a CORS preflight that this server never approves) and declare a
 Content-Length within the upload limit. Uploaded files are written to a private temporary
 directory; text input never names a server-side path.
+
+Bring your own key: a request that starts an audit may name an LLM provider, an API key and
+a model in the X-Hulansiao-LLM, X-Hulansiao-LLM-Key and X-Hulansiao-LLM-Model headers. The key
+is used for that one audit's adversarial stage only and is never logged, stored or echoed.
 """
 
 from __future__ import annotations
@@ -46,8 +50,9 @@ from hulansiao.core.router import Target, route
 from hulansiao.report.card import Layout, render_card
 from hulansiao.report.html import render_html
 from hulansiao.report.markdown import render_markdown
+from hulansiao.service.byok import OwnKeyLLM, own_key_llm
 from hulansiao.service.compose import Runtime, open_runtime
-from hulansiao.service.config import LLM_PROVIDERS, Settings
+from hulansiao.service.config import LLM_PROVIDERS, PROVIDER_ENDPOINTS, Settings
 from hulansiao.store.audits import AuditStore
 from hulansiao.web.jobs import (
     TERMINAL_EVENTS,
@@ -86,6 +91,9 @@ _SAFE_NAME = re.compile(r"[^A-Za-z0-9._\-一-鿿]+")
 _URL_PATH = re.compile(r"^https?:/", re.IGNORECASE)
 POLL_S: Final = 0.2
 KEEPALIVE_S: Final = 15.0
+LLM_HEADER: Final = "x-hulansiao-llm"
+LLM_KEY_HEADER: Final = "x-hulansiao-llm-key"
+LLM_MODEL_HEADER: Final = "x-hulansiao-llm-model"
 
 
 @dataclass(frozen=True)
@@ -221,9 +229,28 @@ class ServiceRunner:
         runtime = self.runtime
         if runtime is None:
             raise BusyError("the audit service is not running", hint="Restart hulansiao serve.")
-        return runtime.service.audit_target(
-            job.target, progress=JobProgress(job), cancel=job.cancel
-        )
+        own = job.llm
+        service = runtime.service if own is None else runtime.service.with_llm(own)
+        return service.audit_target(job.target, progress=JobProgress(job), cancel=job.cancel)
+
+
+def own_llm(settings: Settings, headers: Headers) -> OwnKeyLLM | None:
+    """The client a request brings its own key for, or None when it names no provider.
+
+    The headers are read here rather than declared as endpoint parameters, so that no
+    validation error can ever quote them back.
+    """
+    provider = headers.get(LLM_HEADER, "").strip()
+    key = headers.get(LLM_KEY_HEADER)
+    model = headers.get(LLM_MODEL_HEADER)
+    if not provider:
+        if (key or "").strip() or (model or "").strip():
+            raise InputError(
+                "an LLM key or model was sent without its provider",
+                hint="Choose a provider in the LLM key dialog, or forget the key.",
+            )
+        return None
+    return own_key_llm(settings, provider, key=key, model=model)
 
 
 def _layout(value: str) -> Layout:
@@ -357,6 +384,7 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
                     "name": name,
                     "model": settings.providers[name].model,
                     "server_key": settings.providers[name].configured,
+                    "needs_key": PROVIDER_ENDPOINTS[name][0] is not None,
                 }
                 for name in LLM_PROVIDERS
                 if name in settings.providers
@@ -364,26 +392,37 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
             "max_upload_mb": config.limits.max_input_bytes // (1024 * 1024),
         }
 
-    @app.post("/api/audits", status_code=202)
-    async def create_audit(
-        target: Annotated[str | None, Form()] = None,
-        file: Annotated[UploadFile | None, File()] = None,
-    ) -> JSONResponse:
+    async def submit_audit(
+        target: str | None, file: UploadFile | None, own: OwnKeyLLM | None
+    ) -> Job:
         if file is not None and file.filename:
             upload_dir, saved = await save_upload(file, config.limits.max_input_bytes)
             try:
                 routed: Target = route(str(saved))
-                job = jobs.submit(routed, display=saved.name, upload_dir=upload_dir)
+                return jobs.submit(routed, display=saved.name, upload_dir=upload_dir, llm=own)
             except HulansiaoError:
                 shutil.rmtree(upload_dir, ignore_errors=True)
                 raise
-        elif target and target.strip():
+        if target and target.strip():
             routed = route(target, allow_local=False)
-            job = jobs.submit(routed, display=routed.display_name)
-        else:
-            raise InputError(
-                "nothing to audit", hint="Paste a URL, DOI, arXiv id or text, or drop a file."
-            )
+            return jobs.submit(routed, display=routed.display_name, llm=own)
+        raise InputError(
+            "nothing to audit", hint="Paste a URL, DOI, arXiv id or text, or drop a file."
+        )
+
+    @app.post("/api/audits", status_code=202)
+    async def create_audit(
+        request: Request,
+        target: Annotated[str | None, Form()] = None,
+        file: Annotated[UploadFile | None, File()] = None,
+    ) -> JSONResponse:
+        own = await asyncio.to_thread(own_llm, config.settings, request.headers)
+        try:
+            job = await submit_audit(target, file, own)
+        except BaseException:
+            if own is not None:
+                own.close()
+            raise
         return JSONResponse({**job.summary(), "links": links(job)}, status_code=202)
 
     @app.get("/api/audits")

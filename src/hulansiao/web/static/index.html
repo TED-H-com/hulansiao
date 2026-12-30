@@ -12,9 +12,33 @@
 <header class="top">
   <div class="brand">hulansiao <span>唬爛洨</span></div>
   <nav class="top-actions">
+    <span id="llm-chip" class="llm-chip" role="status" data-state="off">LLM off</span>
+    <button type="button" id="key-button" class="ghost" aria-haspopup="dialog" aria-controls="key-dialog" data-i18n="key_button">LLM key</button>
     <button type="button" id="lang-toggle" class="ghost" aria-label="Switch language">中文</button>
   </nav>
 </header>
+<dialog id="key-dialog" class="modal" aria-labelledby="key-title">
+  <form id="key-form" autocomplete="off" novalidate>
+    <h2 id="key-title" data-i18n="byok_title">Bring your own LLM key</h2>
+    <p class="muted fine" data-i18n="byok_intro">Your key stays in this browser's local storage. It is sent in a request header only when you start an audit or ask about a finding, is used for that request alone, and is never stored or logged by the server. Base URLs always come from the server's settings.</p>
+    <p id="key-offline" class="notice" data-i18n="byok_offline" hidden>This server runs offline: only a provider on this machine (a local Ollama) may receive the material.</p>
+    <label for="key-provider" data-i18n="provider">Provider</label>
+    <select id="key-provider" name="provider"></select>
+    <label for="key-model" data-i18n="model">Model (optional)</label>
+    <input id="key-model" name="model" type="text" maxlength="200" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="key-model-hint">
+    <p id="key-model-hint" class="muted fine hint"></p>
+    <label for="key-secret" data-i18n="api_key">API key</label>
+    <input id="key-secret" name="key" type="password" maxlength="512" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="key-secret-hint">
+    <p id="key-secret-hint" class="muted fine hint"></p>
+    <p id="key-error" class="error" role="alert" hidden></p>
+    <div class="modal-actions">
+      <button type="button" id="key-forget" class="ghost" data-i18n="forget">Forget key</button>
+      <span class="spacer"></span>
+      <button type="button" id="key-cancel" class="ghost" data-i18n="close">Close</button>
+      <button type="submit" id="key-save" class="primary" data-i18n="save">Save</button>
+    </div>
+  </form>
+</dialog>
 <main>
   <section class="hero">
     <h1 data-i18n="headline">Drop anything. Get evidence, not vibes.</h1>

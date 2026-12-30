@@ -3,6 +3,9 @@
 Each job owns an append-only event log. Worker threads append progress events; SSE and
 WebSocket handlers read the log by sequence number, so a client that reconnects resumes
 where it left off. Finished jobs are kept (bounded) so their reports can still be fetched.
+
+A job may carry an LLM client built from the user's own key. The job closes and drops it as
+soon as the audit ends, and scrubs the key from the job's error before anyone can read it.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from hulansiao.core.models import AuditReport
 from hulansiao.core.ports import CancelToken, ProgressEvent
 from hulansiao.core.router import Target
 from hulansiao.report.labels import BAND_LABELS
+from hulansiao.service.byok import OwnKeyLLM
 
 #: Event types sent to clients; "done", "error" and "cancelled" are terminal.
 TERMINAL_EVENTS: Final = frozenset({"done", "error", "cancelled"})
@@ -64,6 +68,9 @@ class Job:
     error: dict[str, str] | None = None
     cancel: CancelToken = field(default_factory=CancelToken)
     events: list[JobEvent] = field(default_factory=list)
+    #: The LLM client for the adversarial stage when the user brought their own key; None
+    #: means the server's provider (if any). Closed and dropped when the audit ends.
+    llm: OwnKeyLLM | None = field(default=None, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def emit(self, type_: str, data: dict[str, JsonValue]) -> JobEvent:
@@ -161,7 +168,10 @@ class JobManager:
         *,
         display: str,
         upload_dir: Path | None = None,
+        llm: OwnKeyLLM | None = None,
     ) -> Job:
+        """Queue an audit. The job takes over `upload_dir` and `llm` and releases both when
+        the audit ends; when this raises, they are still the caller's to release."""
         with self._lock:
             if self._closed:
                 raise BusyError("the server is shutting down", hint="Retry in a moment.")
@@ -177,6 +187,7 @@ class JobManager:
                 display=display,
                 created_at=time.time(),
                 upload_dir=upload_dir,
+                llm=llm,
             )
             self._jobs[job.id] = job
             self._evict_locked()
@@ -245,7 +256,7 @@ class JobManager:
             except AuditCancelledError as exc:
                 self._finish(job, JobStatus.CANCELLED, "cancelled", {"reason": exc.message})
             except HulansiaoError as exc:
-                job.error = exc.to_dict()
+                job.error = self._scrubbed(job, exc.to_dict())
                 self._finish(job, JobStatus.FAILED, "error", dict(job.error))
             except Exception as exc:  # noqa: BLE001 - a crashed audit must not kill the worker
                 job.error = {
@@ -278,9 +289,19 @@ class JobManager:
         if status is JobStatus.DONE and self._on_done is not None:
             self._on_done(job)
 
+    @staticmethod
+    def _scrubbed(job: Job, error: dict[str, str]) -> dict[str, str]:
+        own = job.llm
+        if own is None:
+            return error
+        return {name: own.scrub(text) for name, text in error.items()}
+
     def _cleanup(self, job: Job) -> None:
         if job.upload_dir is not None:
             shutil.rmtree(job.upload_dir, ignore_errors=True)
+        own, job.llm = job.llm, None
+        if own is not None:
+            own.close()
 
     def _evict_locked(self) -> None:
         while len(self._jobs) > self._max_jobs:
