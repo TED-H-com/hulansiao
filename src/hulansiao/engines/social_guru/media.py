@@ -22,7 +22,7 @@ import base64
 import io
 import json
 import warnings
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt, 
 from hulansiao.core.errors import InputError, LimitExceededError
 from hulansiao.core.limits import Limits
 from hulansiao.core.models import MediaItem
-from hulansiao.core.ports import OcrToken
+from hulansiao.core.ports import CancelToken, OcrToken
 
 ALLOWED_FORMATS: Final = ("PNG", "JPEG", "GIF", "WEBP")
 STILL_PREVIEW_EDGE: Final = 1280
@@ -104,34 +104,68 @@ class DecodedFrame:
 
 
 def animation_frames(
-    image: Image.Image, *, wanted: Sequence[int] | None, max_frames: int
-) -> list[DecodedFrame]:
-    """Frames of an animated image.
+    image: Image.Image,
+    name: str,
+    *,
+    wanted: Sequence[int] | None,
+    limits: Limits,
+    cancel: CancelToken,
+) -> Iterator[DecodedFrame]:
+    """Frames of an animated image, decoded one at a time as the caller iterates.
 
-    With `wanted` (frame indices named by an OCR sidecar) exactly those frames are decoded.
+    With `wanted` (frame indices named by an OCR sidecar) exactly those frames are used.
     Otherwise every frame whose pixels differ from the previously kept one is a new state.
-    Either way the frames are thinned evenly to `max_frames`, keeping the first and the last.
+    Either way the frames are thinned evenly to `limits.video_max_frames`, keeping the first
+    and the last. The scan keeps frame numbers and one decoded frame, so memory stays flat
+    however many frames the file has (a changed frame can cost a GIF as little as 23 bytes).
     """
-    selected: list[DecodedFrame] = []
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            states = _frame_states(image, name, wanted, limits, cancel)
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+        raise LimitExceededError(f"a frame of {name} has too many pixels to decode safely") from exc
+    for index, time_s in evenly(states, limits.video_max_frames):
+        cancel.raise_if_cancelled()
+        image.seek(index)
+        yield DecodedFrame(index, time_s, image.convert("RGB"))
+
+
+def _frame_states(
+    image: Image.Image,
+    name: str,
+    wanted: Sequence[int] | None,
+    limits: Limits,
+    cancel: CancelToken,
+) -> list[tuple[int, float]]:
+    """(index, time_s) of every wanted frame, or of every frame that starts a new state."""
     wanted_set = set(wanted) if wanted is not None else None
+    states: list[tuple[int, float]] = []
     last_kept: Image.Image | None = None
     elapsed_ms = 0
     for index, frame in enumerate(ImageSequence.Iterator(image)):
         if index >= MAX_ANIMATION_FRAMES:
             break
+        cancel.raise_if_cancelled()
+        # A frame drawn outside the logical screen enlarges the canvas open_image checked.
+        if frame.width * frame.height > limits.image_max_pixels:
+            raise LimitExceededError(
+                f"frame {index} of {name} has {frame.width}x{frame.height} pixels; the limit is "
+                f"{limits.image_max_pixels}"
+            )
         duration = frame.info.get("duration")
         step = duration if isinstance(duration, int | float) and duration > 0 else DEFAULT_FRAME_MS
-        rgb = frame.convert("RGB")
-        keep = (
-            index in wanted_set
-            if wanted_set is not None
-            else last_kept is None or ImageChops.difference(last_kept, rgb).getbbox() is not None
-        )
+        if wanted_set is not None:
+            keep = index in wanted_set
+        else:
+            rgb = frame.convert("RGB")
+            keep = last_kept is None or ImageChops.difference(last_kept, rgb).getbbox() is not None
+            if keep:
+                last_kept = rgb
         if keep:
-            selected.append(DecodedFrame(index, round(elapsed_ms / 1000, 3), rgb))
-            last_kept = rgb
+            states.append((index, round(elapsed_ms / 1000, 3)))
         elapsed_ms += int(step)
-    return evenly(selected, max_frames)
+    return states
 
 
 def evenly[T](items: Sequence[T], count: int) -> list[T]:

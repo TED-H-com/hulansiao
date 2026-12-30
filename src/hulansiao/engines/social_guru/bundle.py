@@ -324,7 +324,7 @@ class _Loader:
         frame_tokens = sidecar.frame_tokens() if sidecar is not None else {}
         wanted = sorted(frame_tokens) if frame_tokens else None
         decoded = animation_frames(
-            image, wanted=wanted, max_frames=self.ctx.limits.video_max_frames
+            image, name, wanted=wanted, limits=self.ctx.limits, cancel=self.ctx.cancel
         )
         frames: list[ClipFrame] = []
         for item in decoded:

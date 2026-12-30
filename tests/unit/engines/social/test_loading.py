@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import struct
+import weakref
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -15,6 +17,7 @@ import pytest
 from PIL import Image
 
 from hulansiao.core.errors import (
+    AuditCancelledError,
     HulansiaoError,
     InputError,
     LimitExceededError,
@@ -25,6 +28,7 @@ from hulansiao.core.errors import (
 from hulansiao.core.limits import DEFAULT_LIMITS, Limits
 from hulansiao.core.models import TargetKind
 from hulansiao.core.ports import (
+    CancelToken,
     CapturedPage,
     FetchResult,
     FixedClock,
@@ -166,6 +170,68 @@ def _gif_bytes(values: Sequence[int], size: tuple[int, int] = (40, 30)) -> bytes
         optimize=False,
     )
     return buffer.getvalue()
+
+
+def _dot_gif(size: tuple[int, int], dots: Sequence[tuple[int, int]]) -> bytes:
+    """An animated GIF in which every frame paints one more pixel, at `dots[i]`.
+
+    Each frame is 1x1 and kept on screen (disposal 1), so every frame is a new state while
+    the file grows by 23 bytes per frame. A dot outside the logical screen enlarges the canvas.
+    """
+    out = bytearray(b"GIF89a")
+    out += struct.pack("<HHBBB", *size, 0b10000001, 0, 0)  # four-colour global palette
+    out += bytes([255, 255, 255, 200, 30, 30, 30, 30, 200, 0, 0, 0])
+    out += b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00"  # loop forever
+    for x, y in dots:
+        out += b"\x21\xf9\x04\x04" + struct.pack("<H", 10) + b"\x00\x00"  # keep, 100 ms
+        out += b"\x2c" + struct.pack("<HHHH", x, y, 1, 1) + b"\x00"
+        out += b"\x02\x02\x4c\x01\x00"  # LZW, minimum code size 2: clear, colour 1, end
+    out += b"\x3b"
+    return bytes(out)
+
+
+def _dots(count: int, width: int) -> list[tuple[int, int]]:
+    return [(i % width, i // width) for i in range(count)]
+
+
+@dataclass
+class _Conversions:
+    """Counts Image.convert calls and the most converted images alive at one time."""
+
+    alive: list[weakref.ref[Image.Image]] = field(default_factory=list)
+    calls: int = 0
+    peak: int = 0
+
+
+@pytest.fixture
+def conversions(monkeypatch: pytest.MonkeyPatch) -> _Conversions:
+    seen = _Conversions()
+    convert = Image.Image.convert
+
+    def counted(image: Image.Image, *args: Any, **kwargs: Any) -> Image.Image:
+        result = convert(image, *args, **kwargs)
+        seen.calls += 1
+        seen.alive = [ref for ref in seen.alive if ref() is not None]
+        seen.alive.append(weakref.ref(result))
+        seen.peak = max(seen.peak, len(seen.alive))
+        return result
+
+    monkeypatch.setattr(Image.Image, "convert", counted)
+    return seen
+
+
+@dataclass
+class _StopAtCheck(CancelToken):
+    """A token the user cancels while the audit is at its `at`-th cancellation check."""
+
+    at: int = 1
+    checks: int = 0
+
+    def raise_if_cancelled(self) -> None:
+        self.checks += 1
+        if self.checks >= self.at:
+            self.cancel("user stopped")
+        super().raise_if_cancelled()
 
 
 def _sidecar(
@@ -483,6 +549,57 @@ def test_gif_without_any_ocr_path(tmp_path: Path) -> None:
     path.write_bytes(_gif_bytes([0, 2]))
     with pytest.raises(OptionalDependencyError, match="needs OCR"):
         _load(path, _ctx(tmp_path))
+
+
+@pytest.mark.parametrize("with_sidecar", [False, True], ids=["ocr", "sidecar"])
+def test_gif_frames_in_memory_do_not_grow_with_the_frame_count(
+    tmp_path: Path, conversions: _Conversions, with_sidecar: bool
+) -> None:
+    """A changed GIF frame can take 23 bytes; only a few frames are decoded at one time."""
+    peaks = []
+    for count in (40, 160):
+        path = tmp_path / f"dots-{count}.gif"
+        data = _dot_gif((64, 48), _dots(count, 64))
+        path.write_bytes(data)
+        if with_sidecar:
+            every = {index: [("Agent busy", [1, 1, 30, 8])] for index in range(count)}
+            sidecar = _sidecar(path.name, data, (64, 48), frames=every)
+            (tmp_path / f"{path.name}.ocr.json").write_text(sidecar, encoding="utf-8")
+        conversions.peak = 0
+        ocr = FakeOcr()
+        post = _load(path, _ctx(tmp_path, ocr=ocr))
+        (clip,) = post.clips
+        assert len(clip.frames) == DEFAULT_LIMITS.video_max_frames
+        assert (clip.frames[0].index, clip.frames[-1].index) == (0, count - 1)
+        assert len(ocr.seen) == (0 if with_sidecar else len(clip.frames))
+        peaks.append(conversions.peak)
+    assert peaks[0] == peaks[1] <= 4
+
+
+def test_cancel_is_honoured_while_gif_frames_are_scanned(
+    tmp_path: Path, conversions: _Conversions
+) -> None:
+    path = tmp_path / "dots.gif"
+    path.write_bytes(_dot_gif((64, 48), _dots(400, 64)))
+    ctx = replace(_ctx(tmp_path, ocr=FakeOcr()), cancel=_StopAtCheck(at=3))
+    with pytest.raises(AuditCancelledError, match="user stopped"):
+        _load(path, ctx)
+    assert conversions.calls <= 3
+
+
+def test_gif_frame_that_enlarges_the_canvas_past_the_pixel_limit(tmp_path: Path) -> None:
+    path = tmp_path / "grows.gif"
+    path.write_bytes(_dot_gif((10, 10), [(0, 0), (200, 200)]))
+    limits = Limits(image_max_pixels=10_000)
+    with pytest.raises(LimitExceededError, match=r"frame 1 of grows\.gif has 201x201 pixels"):
+        _load(path, _ctx(tmp_path, ocr=FakeOcr(), limits=limits))
+
+
+def test_gif_frame_far_outside_the_screen_is_a_limit_error(tmp_path: Path) -> None:
+    path = tmp_path / "far.gif"
+    path.write_bytes(_dot_gif((10, 10), [(0, 0), (60_000, 60_000)]))
+    with pytest.raises(LimitExceededError, match=r"far\.gif"):
+        _load(path, _ctx(tmp_path, ocr=FakeOcr()))
 
 
 def _video(tmp_path: Path) -> Path:
