@@ -7,7 +7,11 @@ checking TLS (SNI and certificate) against the host name, so a second DNS answer
 redirect it (DNS rebinding). Redirects are followed by hand, at most `Limits.http_max_redirects`
 hops, each hop vetted again; credential headers are dropped once a hop leaves the original
 origin. Bodies stream under `Limits.http_max_bytes`, with gzip and deflate inflated under the
-same cap. Environment proxies, .netrc files and cookie jars are never used.
+same cap. Every attempt has a deadline `Limits.http_timeout_s` after it starts, which the sockets
+apply themselves (`net.deadline`): each connect, read and write gets only the time left, so a
+server cannot hold a request open by sending its headers slowly, and a cancelled audit stops
+waiting for an answer within a quarter second. Environment proxies, .netrc files and cookie
+jars are never used.
 
 `trusted=True` is for configured service base URLs, including a loopback Local Mock Upstream:
 it skips the destination checks for that origin only, and a redirect to any other origin is
@@ -49,6 +53,7 @@ from hulansiao.core.errors import (
 )
 from hulansiao.core.limits import DEFAULT_LIMITS, Limits
 from hulansiao.core.ports import CancelToken, Clock, FetchResult, SystemClock
+from hulansiao.net.deadline import CANCEL_POLL_S, DeadlineTransport, attempt_deadline
 from hulansiao.net.guard import Destination, DestinationGuard, IPAddress, ip_literal
 
 logger = logging.getLogger(__name__)
@@ -62,7 +67,6 @@ _IDEMPOTENT: Final = frozenset({"GET", "HEAD"})
 #: Answers that say the request was not processed, so even a POST may be sent again.
 _NOT_PROCESSED: Final = frozenset({429, 503})
 _MAX_ADDRESSES: Final = 3
-_CANCEL_POLL_S: Final = 0.25
 _ACCEPT_ENCODING: Final = "gzip, deflate"
 _GZIP_MAGIC: Final = b"\x1f\x8b"
 #: DNS labels after IDNA encoding; underscores occur in real names, so they are accepted.
@@ -457,20 +461,26 @@ class HttpFetcher:
         url: httpx.URL,
         deadline: float,
     ) -> _Received:
-        try:
-            response = transport.handle_request(request)
-        except httpx.TransportError as exc:
-            raise _transport_failure(exc, _host(url), self._limits) from exc
-        try:
-            status = response.status_code
-            if status in _REDIRECTS and "location" in response.headers:
-                return _Received(status, _response_headers(response.headers, decoded=False), b"")
-            body, decoded = self._read_body(response, url, deadline)
-            return _Received(status, _response_headers(response.headers, decoded=decoded), body)
-        except httpx.TransportError as exc:
-            raise _transport_failure(exc, _host(url), self._limits) from exc
-        finally:
-            response.close()
+        """One request; its sockets stop at `deadline` (time.monotonic()) or on a cancel, even
+        while the server is still sending its headers."""
+        with attempt_deadline(deadline, self._cancel):
+            try:
+                response = transport.handle_request(request)
+            except httpx.TransportError as exc:
+                raise _transport_failure(exc, _host(url), self._limits) from exc
+            try:
+                status = response.status_code
+                if status in _REDIRECTS and "location" in response.headers:
+                    headers = _response_headers(response.headers, decoded=False)
+                    return _Received(status, headers, b"")
+                body, decoded = self._read_body(response, url, deadline)
+                return _Received(status, _response_headers(response.headers, decoded=decoded), body)
+            except httpx.TimeoutException as exc:
+                raise _unfinished(_host(url), self._limits) from exc
+            except httpx.TransportError as exc:
+                raise _transport_failure(exc, _host(url), self._limits) from exc
+            finally:
+                response.close()
 
     def _read_body(
         self, response: httpx.Response, url: httpx.URL, deadline: float
@@ -491,10 +501,7 @@ class HttpFetcher:
         for chunk in response.iter_raw():
             self._checkpoint()
             if time.monotonic() > deadline:
-                raise NetworkError(
-                    f"{host} did not finish sending within {self._limits.http_timeout_s:g} s",
-                    hint=_NETWORK_HINT,
-                )
+                raise _unfinished(host, self._limits)
             sink.feed(chunk)
         return sink.finish(), sink.decoded
 
@@ -513,7 +520,7 @@ class HttpFetcher:
         remaining = seconds
         while remaining > 0:
             self._cancel.raise_if_cancelled()
-            step = min(remaining, _CANCEL_POLL_S)
+            step = min(remaining, CANCEL_POLL_S)
             self._sleep(step)
             remaining -= step
         self._cancel.raise_if_cancelled()
@@ -555,15 +562,11 @@ class _Transports:
             return cls(pinned=transport, pooled=transport)
         context = httpx.create_ssl_context(trust_env=False)
         return cls(
-            pinned=httpx.HTTPTransport(
-                verify=context,
-                trust_env=False,
-                limits=httpx.Limits(max_connections=32, max_keepalive_connections=0),
+            pinned=DeadlineTransport(
+                context, httpx.Limits(max_connections=32, max_keepalive_connections=0)
             ),
-            pooled=httpx.HTTPTransport(
-                verify=context,
-                trust_env=False,
-                limits=httpx.Limits(max_connections=32, max_keepalive_connections=8),
+            pooled=DeadlineTransport(
+                context, httpx.Limits(max_connections=32, max_keepalive_connections=8)
             ),
         )
 
@@ -651,6 +654,12 @@ class _BoundedBody:
         if len(self._body) + len(data) > self._cap:
             raise _too_large(self._host, self._cap)
         self._body += data
+
+
+def _unfinished(host: str, limits: Limits) -> NetworkError:
+    return NetworkError(
+        f"{host} did not finish sending within {limits.http_timeout_s:g} s", hint=_NETWORK_HINT
+    )
 
 
 def _too_large(host: str, cap: int) -> LimitExceededError:
