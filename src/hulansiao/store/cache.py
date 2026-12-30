@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Final
 
-from hulansiao.core.errors import ConfigError
+from hulansiao.core.errors import StoreError
 from hulansiao.core.ports import Clock, FetchResult
 from hulansiao.store.database import Database, parse_timestamp, timestamp
 
@@ -83,7 +83,7 @@ class HttpCache:
                 from_cache=True,
             )
         except (TypeError, ValueError) as exc:
-            raise ConfigError(
+            raise StoreError(
                 f"a cached response in {self._db.name} is damaged",
                 hint="Purge the HTTP response cache; the next lookups fetch fresh copies.",
             ) from exc

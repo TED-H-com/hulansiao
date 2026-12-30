@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Final
 
-from hulansiao.core.errors import ConfigError, InputError, LimitExceededError
+from hulansiao.core.errors import ConfigError, InputError, LimitExceededError, StoreError
 from hulansiao.core.models import AuditReport, EngineId, Frozen, ScoreBand, TargetKind
 from hulansiao.core.ports import Clock, SystemClock
 from hulansiao.store.cache import HttpCache
@@ -143,7 +143,7 @@ class AuditStore:
         try:
             return AuditReport.model_validate_json(_inflate(row[0], row[1]))
         except (TypeError, ValueError, zlib.error) as exc:
-            raise ConfigError(
+            raise StoreError(
                 f"stored report {report_id} in {self._db.name} is damaged or was written by "
                 "an incompatible hulansiao version",
                 hint=_DAMAGED_HINT,
@@ -164,7 +164,7 @@ class AuditStore:
         try:
             return [_summary(row) for row in rows]
         except (TypeError, ValueError) as exc:
-            raise ConfigError(
+            raise StoreError(
                 f"the audit history in {self._db.name} is damaged", hint=_DAMAGED_HINT
             ) from exc
 

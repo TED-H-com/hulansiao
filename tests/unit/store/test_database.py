@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from hulansiao.core.errors import ConfigError, HulansiaoError
+from hulansiao.core.errors import BusyError, ConfigError, HulansiaoError, StoreError
 from hulansiao.core.models import AuditReport
 from hulansiao.store.audits import AuditStore
 from hulansiao.store.database import (
@@ -156,9 +156,9 @@ def test_a_held_write_lock_is_waited_for_then_reported(
 ) -> None:
     with AuditStore(store_path, busy_timeout_s=0.05) as store, raw(store_path) as other:
         other.execute("BEGIN IMMEDIATE")
-        with pytest.raises(HulansiaoError, match="locked by another hulansiao process") as info:
+        with pytest.raises(BusyError, match="locked by another hulansiao process") as info:
             store.save_report(report)
-        assert type(info.value) is HulansiaoError
+        assert info.value.http_status == 503
         assert store.list_reports() == []  # WAL readers are not blocked by the writer
         other.execute("ROLLBACK")
         store.save_report(report)
@@ -231,18 +231,18 @@ def _sqlite_error(code: int, name: str) -> sqlite3.OperationalError:
 @pytest.mark.parametrize(
     ("error", "kind", "message"),
     [
-        (_sqlite_error(13, "SQLITE_FULL"), ConfigError, "the disk holding x.db is full"),
+        (_sqlite_error(13, "SQLITE_FULL"), StoreError, "the disk holding x.db is full"),
         (
             _sqlite_error(10 | (3 << 8), "SQLITE_IOERR_WRITE"),
-            ConfigError,
+            StoreError,
             r"reading or writing x.db failed \(SQLITE_IOERR_WRITE\)",
         ),
-        (_sqlite_error(8, "SQLITE_READONLY"), ConfigError, "cannot be opened for writing"),
-        (_sqlite_error(14, "SQLITE_CANTOPEN"), ConfigError, "cannot be opened for writing"),
-        (_sqlite_error(6, "SQLITE_LOCKED"), HulansiaoError, "locked by another"),
-        (_sqlite_error(11, "SQLITE_CORRUPT"), ConfigError, "damaged"),
-        (_sqlite_error(1, "SQLITE_ERROR"), HulansiaoError, r"failed \(SQLITE_ERROR: fictional"),
-        (sqlite3.OperationalError("no code"), HulansiaoError, r"failed \(OperationalError"),
+        (_sqlite_error(8, "SQLITE_READONLY"), StoreError, "cannot be opened for writing"),
+        (_sqlite_error(14, "SQLITE_CANTOPEN"), StoreError, "cannot be opened for writing"),
+        (_sqlite_error(6, "SQLITE_LOCKED"), BusyError, "locked by another"),
+        (_sqlite_error(11, "SQLITE_CORRUPT"), StoreError, "damaged"),
+        (_sqlite_error(1, "SQLITE_ERROR"), StoreError, r"failed \(SQLITE_ERROR: fictional"),
+        (sqlite3.OperationalError("no code"), StoreError, r"failed \(OperationalError"),
     ],
 )
 def test_sqlite_failures_are_translated(
@@ -269,3 +269,9 @@ def test_timestamps_sort_as_text_and_round_trip() -> None:
     assert sorted(stamps) == [stamps[0], stamps[2], stamps[1]]
     assert parse_timestamp(stamps[1]) == moments[1]
     assert parse_timestamp("2026-12-30T10:00:00") == datetime(2026, 12, 30, 10, 0, tzinfo=UTC)
+
+
+def test_store_errors_are_config_errors_with_their_own_code() -> None:
+    error = translate(_sqlite_error(11, "SQLITE_CORRUPT"), "x.db")
+    assert isinstance(error, ConfigError)
+    assert (error.code, error.exit_code, error.http_status) == ("store_error", 3, 500)

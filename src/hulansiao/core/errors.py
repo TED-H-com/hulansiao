@@ -71,6 +71,12 @@ class ConfigError(HulansiaoError):
     http_status = 500
 
 
+class StoreError(ConfigError):
+    """The local audit store (SQLite file) is damaged, unwritable, full or from a newer version."""
+
+    code = "store_error"
+
+
 class NetworkError(HulansiaoError):
     code = "network_error"
     exit_code = 4

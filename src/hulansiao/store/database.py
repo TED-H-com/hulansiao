@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
-from hulansiao.core.errors import ConfigError, HulansiaoError
+from hulansiao.core.errors import BusyError, HulansiaoError, StoreError
 
 _DAMAGED: Final = frozenset({sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB})
 _LOCKED: Final = frozenset({sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED})
@@ -148,7 +148,7 @@ class Database:
                 connection.execute(_VERSION_TABLE)
                 current = _version(connection)
                 if current > latest:
-                    raise ConfigError(
+                    raise StoreError(
                         f"{self.name} was written by a newer hulansiao "
                         f"(schema {current}; this version knows up to {latest})",
                         hint="Upgrade hulansiao, or set HULANSIAO_HOME to another directory.",
@@ -183,7 +183,7 @@ def _prepare_file(path: Path) -> None:
     except FileExistsError:
         return
     except OSError as exc:
-        raise ConfigError(
+        raise StoreError(
             f"cannot create {path.name} in the hulansiao data directory ({exc.strerror})",
             hint=_ACCESS_HINT,
         ) from exc
@@ -196,26 +196,26 @@ def translate(exc: sqlite3.Error, name: str) -> HulansiaoError:
     label = getattr(exc, "sqlite_errorname", None) or type(exc).__name__
     primary = code & 0xFF if isinstance(code, int) else None
     if primary in _DAMAGED:
-        return ConfigError(
+        return StoreError(
             f"{name} is damaged or is not a hulansiao database ({label})",
             hint=f"Move {name} out of the hulansiao data directory to start an empty store, "
             "or set HULANSIAO_HOME to another directory.",
         )
     if primary in _LOCKED:
-        return HulansiaoError(
+        return BusyError(
             f"{name} is locked by another hulansiao process ({label})",
             hint="Wait for the other audit to finish, then try again.",
         )
     if primary in _NO_ACCESS:
-        return ConfigError(f"{name} cannot be opened for writing ({label})", hint=_ACCESS_HINT)
+        return StoreError(f"{name} cannot be opened for writing ({label})", hint=_ACCESS_HINT)
     if primary == sqlite3.SQLITE_FULL:
-        return ConfigError(
+        return StoreError(
             f"the disk holding {name} is full",
             hint="Free disk space, or purge the HTTP response cache.",
         )
     if primary == sqlite3.SQLITE_IOERR:
-        return ConfigError(f"reading or writing {name} failed ({label})", hint=_ACCESS_HINT)
-    return HulansiaoError(f"the audit store {name} failed ({label}: {exc})")
+        return StoreError(f"reading or writing {name} failed ({label})", hint=_ACCESS_HINT)
+    return StoreError(f"the audit store {name} failed ({label}: {exc})")
 
 
 def timestamp(moment: datetime) -> str:
