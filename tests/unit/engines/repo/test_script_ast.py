@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import textwrap
+import time
+from collections.abc import Callable
 
 import pytest
 from tree_sitter import Parser
@@ -322,3 +324,188 @@ def test_constructors_that_only_keep_their_arguments_are_marked() -> None:
 def test_adversarially_deep_nesting_does_not_recurse(code: str) -> None:
     functions, _, _ = _analyze(code)
     assert all(isinstance(f, FunctionInfo) for f in functions.values())
+
+
+def test_nested_definitions_keep_their_facts() -> None:
+    functions, classes, handlers = _analyze(
+        """
+        export function setup(config, unused) {
+          // Intentionally empty: the host replaces these callbacks
+          const onOpen = () => {}, onClose = () => {};
+          function later() {}
+          const Panel = class {
+            render(props) {
+              return (
+                <ul>
+                  <li>
+                    <button onClick={() => {}}>Remove</button>
+                    <a onClick={() => {}} aria-label="Close" />
+                  </li>
+                </ul>
+              );
+            }
+          };
+          return () => config.mode;
+        }
+        """
+    )
+    assert functions["setup"].ignored_params == ("unused",)
+    assert functions["setup.onOpen"].intentional
+    assert functions["setup.onClose"].intentional
+    assert not functions["setup.later"].intentional
+    assert set(classes) == {"setup.Panel"}
+    assert functions["setup.Panel.render"].class_name == "Panel"
+    assert [(h.element, h.label) for h in handlers] == [("button", "Remove"), ("a", "Close")]
+
+
+def test_deeply_nested_definitions_keep_short_qualnames() -> None:
+    # Every qualname repeated the names of all the definitions around it: memory quadratic
+    # in the nesting depth, gigabytes for a hostile file of 2 MB. The names around are cut,
+    # and a method's qualname still starts with its class's.
+    depth = 300
+    functions, classes, _ = _analyze(
+        "".join(f"function level{i}() {{\n" for i in range(depth))
+        + "class Deep {\n  run() { return 1; }\n}\n"
+        + "}\n" * depth
+    )
+    assert len(functions) == depth + 1
+    assert max(len(qualname) for qualname in functions) < 300
+    innermost = next(f for f in functions.values() if f.name == f"level{depth - 1}")
+    assert innermost.qualname.startswith("level0.level1.level2.")
+    assert innermost.qualname.endswith(f".level{depth - 1}")
+    (deep,) = classes.values()
+    assert deep.qualname.endswith(".Deep")
+    assert len(deep.qualname) < 300
+    run = next(f for f in functions.values() if f.name == "run")
+    assert run.qualname == f"{deep.qualname}.run"
+
+
+def _source(code: str, language: str = "javascript") -> Source:
+    data = code.encode()
+    syntax = parse_source(Parser(GRAMMARS[language]), data)
+    assert syntax is not None
+    assert not syntax.root_node.has_error
+    path = "web/App.tsx" if language == "tsx" else "web/app.js"
+    return Source(RepoFile(path, len(data), data), language, syntax)
+
+
+def _analysis_cpu_time(src: Source) -> float:
+    """Least CPU time of three analyses of src."""
+    runs = []
+    for _ in range(3):
+        started = time.process_time()
+        analyze_script(src)
+        runs.append(time.process_time() - started)
+    return min(runs)
+
+
+def _nested(
+    prefix: str, opening: str, core: str, closing: str, suffix: str
+) -> Callable[[int], str]:
+    """A script of `depth` levels: each `opening` (@ is the level's number), then `core`, then
+    a `closing` for each level."""
+
+    def script(depth: int) -> str:
+        levels = "".join(opening.replace("@", str(level)) for level in range(depth))
+        return prefix + levels + core + closing * depth + suffix
+
+    return script
+
+
+@pytest.mark.parametrize(
+    ("language", "script", "depth", "shallow"),
+    [
+        pytest.param(
+            "javascript", _nested("", "function f@(a) {\n", "", "}\n", ""), 400, 20, id="functions"
+        ),
+        pytest.param(
+            "javascript",
+            _nested(
+                "const o = {\n",
+                "f@() { console.log({\n",
+                "",
+                '}); throw new Error("not implemented"); }\n',
+                "};\n",
+            ),
+            400,
+            20,
+            id="stubs-in-logged-objects",
+        ),
+        pytest.param(
+            "javascript",
+            _nested(
+                "", "const f@ = () => new Promise((r) => setTimeout(() => {\n", "", "}, 9));\n", ""
+            ),
+            400,
+            20,
+            id="timers-in-promises",
+        ),
+        pytest.param(
+            "javascript",
+            _nested(
+                "const o = {\n", "async f@() { await sleep({\n", "", "}); return 1; }\n", "};\n"
+            ),
+            400,
+            20,
+            id="sleeps-in-arguments",
+        ),
+        pytest.param(
+            "javascript",
+            _nested("const o = {\n", 'f@() { throw new Error("x" + {\n', "", "}); }\n", "};\n"),
+            400,
+            20,
+            id="objects-in-thrown-messages",
+        ),
+        # tree-sitter finds a parent or a sibling by searching down from the root: asking for
+        # them once per function shows at depths in the thousands.
+        pytest.param(
+            "javascript",
+            _nested("", "function f@(a) {\n  function g@() {}\n", "", "}\n", ""),
+            1000,
+            50,
+            id="empty-functions-at-each-level",
+        ),
+        pytest.param(
+            "javascript",
+            _nested("", "const C@ = class {\n  m@() {\n", "", "}\n};\n", ""),
+            1000,
+            50,
+            id="classes-in-methods",
+        ),
+        pytest.param(
+            "tsx",
+            _nested(
+                "const App = () => (", "<b onClick={() => console.log(\n", "1", ")} />\n", ");\n"
+            ),
+            3000,
+            30,
+            id="handlers-in-handlers",
+        ),
+    ],
+)
+def test_nested_functions_are_analysed_in_linear_time(
+    language: str, script: Callable[[int], str], depth: int, shallow: int
+) -> None:
+    # A function holds every function nested in it. Reading them all again for each function
+    # around them (identifiers, comments, thrown text, timers) or asking tree-sitter for
+    # parents took time quadratic in the nesting depth: minutes for a hostile file of a few
+    # hundred kilobytes, and no cancel is seen while a file is analysed. One deep file now
+    # costs about as much as many shallow files of the same size.
+    deep_time = _analysis_cpu_time(_source(script(depth), language))
+    shallow_time = _analysis_cpu_time(_source(script(shallow) * (depth // shallow), language))
+    # Linear work gives a ratio near 1, quadratic work a ratio near depth / shallow.
+    resolution = time.get_clock_info("process_time").resolution
+    assert deep_time < 8 * shallow_time + 10 * resolution
+
+
+def test_declarators_share_the_comments_above_their_statement() -> None:
+    # The comments right above a statement document each function it declares. Reading the
+    # whole run of comments again for every declarator took time quadratic in its length.
+    def script(count: int) -> str:
+        declarators = ", ".join(f"f{i} = () => {{}}" for i in range(count))
+        return "// callbacks the host replaces\n" * count + f"const {declarators};\n"
+
+    one_statement = _analysis_cpu_time(_source(script(1000)))
+    many_statements = _analysis_cpu_time(_source(script(50) * 20))
+    resolution = time.get_clock_info("process_time").resolution
+    assert one_statement < 8 * many_statements + 10 * resolution

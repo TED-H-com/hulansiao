@@ -1,8 +1,18 @@
-"""JavaScript, TypeScript and JSX facts for the AST detectors."""
+"""JavaScript, TypeScript and JSX facts for the AST detectors.
+
+A node holds every function nested in it, so no check walks or decodes a whole function:
+names, timers and settled promises come from one walk of the file (_Index), comments are read
+only in bodies that hold no other function, and text is read from the start of a node only.
+Parents and siblings come from the walk too (_Place): tree-sitter finds them by searching down
+from the root. Reading each nested function again for every function around it, or searching
+down to each one, took time quadratic in the nesting depth.
+"""
 
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -10,6 +20,7 @@ from tree_sitter import Node
 
 from hulansiao.core.text import truncate
 from hulansiao.engines.repo_forensics.syntax import (
+    INTENTIONAL_NOOP,
     SCRIPT_LITERALS,
     STUB_KINDS,
     TODO_MARKER,
@@ -21,7 +32,6 @@ from hulansiao.engines.repo_forensics.syntax import (
     Literal,
     Source,
     descendants,
-    documented_noop,
     json_literal,
     literal_info,
     marker_in,
@@ -62,6 +72,26 @@ _CONVERSIONS: Final = frozenset(
 )
 #: Expressions that compute or define something rather than pass a value along.
 _COMPUTING: Final = _FUNCTION_VALUES | {"class", "await_expression", "yield_expression"}
+#: Nodes that wrap a definition; a comment right above the outermost one documents it.
+_WRAPPERS: Final = frozenset(
+    {
+        "export_statement",
+        "lexical_declaration",
+        "variable_declaration",
+        "variable_declarator",
+        "expression_statement",
+    }
+)
+_TIMER: Final = b"setTimeout"
+#: How much of a node's text a check reads from its start (callee names: from both ends).
+#: Markers are quoted to 120 characters, which 512 bytes always hold.
+_READ_BYTES: Final = 512
+#: A thrown value says TODO or "not implemented" within this many bytes of its start.
+_MESSAGE_BYTES: Final = 256
+#: How many characters of the names around a definition, and of a class's own name, its
+#: qualname keeps (cut with "…"): a qualname repeated every name around it, which took
+#: memory quadratic in the nesting depth. Methods' qualnames start with their class's whole.
+_QUALNAME_CHARS: Final = 200
 
 
 @dataclass(frozen=True)
@@ -71,38 +101,124 @@ class _Scope:
     exported: bool = False
 
 
+@dataclass(eq=False, slots=True)
+class _Place:
+    """Where the walk met a node: the place of its parent and its position among the
+    parent's named children, which Node.parent and prev_named_sibling find again only by
+    searching down from the root."""
+
+    node: Node
+    #: None at the root, and above a function that a declaration or a property names
+    #: (`const f = () => {}`): no check climbs out of a function.
+    up: _Place | None = None
+    siblings: Sequence[Node] = ()
+    position: int = 0
+    #: Whether comments right above say the code does nothing on purpose; worked out once,
+    #: as the declarators of one statement share them (`const a = () => {}, b = () => {};`).
+    noted: bool | None = None
+
+    def children(self) -> list[_Place]:
+        nodes = self.node.named_children
+        return [_Place(child, self, nodes, at) for at, child in enumerate(nodes)]
+
+    def child(self, name: str) -> _Place | None:
+        """The place of the child in field `name`."""
+        node = self.node.child_by_field_name(name)
+        if node is None:
+            return None
+        nodes = self.node.named_children
+        return _Place(node, self, nodes, nodes.index(node))
+
+
+@dataclass(frozen=True)
+class _Index:
+    """What the checks of each function look up, gathered in one walk of the file.
+
+    The positions are byte offsets in ascending order, so asking whether a body reads a
+    parameter or whether a promise starts a timer is a binary search, not another walk.
+    """
+
+    names: dict[str, list[int]]  # where each identifier is written
+    timers: list[int]  # where "setTimeout" is written
+    settles: list[int]  # setter calls with one literal argument, e.g. resolve({ ok: true })
+    settled: list[Literal]  # the literal argument of each of those calls
+
+    def reads(self, name: str, node: Node) -> bool:
+        """Whether the identifier `name` is written inside node."""
+        return _first(self.names.get(name, []), node.start_byte, node.end_byte) >= 0
+
+    def mentions_timer(self, node: Node) -> bool:
+        """Whether "setTimeout" is written inside node."""
+        return _first(self.timers, node.start_byte, node.end_byte - len(_TIMER) + 1) >= 0
+
+    def first_settled(self, node: Node) -> Literal | None:
+        """The literal of the first setter call inside node that has one literal argument."""
+        at = _first(self.settles, node.start_byte, node.end_byte)
+        return self.settled[at] if at >= 0 else None
+
+
+def _first(positions: list[int], start: int, end: int) -> int:
+    """Index of the first position in [start, end); -1 when there is none."""
+    at = bisect_left(positions, start)
+    return at if at < len(positions) and positions[at] < end else -1
+
+
+def _index(src: Source) -> _Index:
+    names: dict[str, list[int]] = {}
+    settles: list[int] = []
+    settled: list[Literal] = []
+    for node in descendants(src.tree.root_node):  # pre-order: ascending start offsets
+        kind = node.type
+        if kind in ("identifier", "shorthand_property_identifier"):
+            names.setdefault(src.text(node), []).append(node.start_byte)
+        elif kind == "call_expression" and _SETTER.match(_call_name(src, node)):
+            args = _arguments(node)
+            literal = _literal(src, args[0]) if len(args) == 1 else None
+            if literal is not None:
+                settles.append(node.start_byte)
+                settled.append(literal)
+    timers: list[int] = []
+    at = src.data.find(_TIMER)
+    while at >= 0:
+        timers.append(at)
+        at = src.data.find(_TIMER, at + 1)
+    return _Index(names, timers, settles, settled)
+
+
 def analyze_script(src: Source) -> tuple[list[FunctionInfo], list[ClassInfo], list[HandlerInfo]]:
     functions: list[FunctionInfo] = []
     classes: list[ClassInfo] = []
-    attributes: list[Node] = []
-    stack: list[tuple[Node, _Scope]] = [(src.tree.root_node, _Scope())]
+    attributes: list[_Place] = []
+    index = _index(src)
+    stack: list[tuple[_Place, _Scope]] = [(_Place(src.tree.root_node), _Scope())]
     while stack:
-        node, scope = stack.pop()
+        place, scope = stack.pop()
+        node = place.node
         kind = node.type
         if kind == "export_statement":
             inner = _Scope(scope.prefix, scope.cls, exported=True)
-            stack.extend((child, inner) for child in reversed(node.named_children))
+            stack.extend((child, inner) for child in reversed(place.children()))
             continue
         if kind in _CLASSES:
-            cls = _class_info(src, node, scope)
+            cls = _class_info(src, place, scope)
             classes.append(cls)
-            body = node.child_by_field_name("body")
+            body = place.child("body")
             if body is not None:
                 stack.append((body, _Scope(cls.qualname, cls, scope.exported)))
             continue
         function, name = _function_node(src, node)
         if function is not None:
-            info = _function_info(src, function, name, scope, node)
+            info = _function_info(src, function, name, scope, place, index=index)
             functions.append(info)
             if scope.cls is not None and kind == "method_definition":
                 scope.cls.methods.add(name)
-            body = function.child_by_field_name("body")
+            body = (place if function == node else _Place(function)).child("body")
             if body is not None:
-                stack.append((body, _Scope(info.qualname)))
+                stack.append((body, _Scope(truncate(info.qualname, _QUALNAME_CHARS))))
             continue
         if kind == "jsx_attribute":
-            attributes.append(node)
-        stack.extend((child, scope) for child in reversed(node.named_children))
+            attributes.append(place)
+        stack.extend((child, scope) for child in reversed(place.children()))
     return functions, classes, _handlers(src, attributes, functions)
 
 
@@ -124,9 +240,10 @@ def _function_node(src: Source, node: Node) -> tuple[Node | None, str]:
     return None, ""
 
 
-def _class_info(src: Source, node: Node, scope: _Scope) -> ClassInfo:
+def _class_info(src: Source, place: _Place, scope: _Scope) -> ClassInfo:
+    node = place.node
     name_node = node.child_by_field_name("name")
-    parent = node.parent
+    parent = place.up.node if place.up is not None else None
     if name_node is None and parent is not None and parent.type == "variable_declarator":
         name_node = parent.child_by_field_name("name")
     name = src.text(name_node) or "default"
@@ -139,10 +256,11 @@ def _class_info(src: Source, node: Node, scope: _Scope) -> ClassInfo:
                 bases.append(src.text(value))
         elif clause.type in ("identifier", "member_expression", "call_expression"):
             bases.append(src.text(clause))
+    own = truncate(name, _QUALNAME_CHARS)
     return ClassInfo(
         path=src.path,
         name=name,
-        qualname=f"{scope.prefix}.{name}" if scope.prefix else name,
+        qualname=f"{truncate(scope.prefix, _QUALNAME_CHARS)}.{own}" if scope.prefix else own,
         bases=tuple(bases),
         line_start=src.first_line(node),
         line_end=src.last_line(node),
@@ -151,8 +269,9 @@ def _class_info(src: Source, node: Node, scope: _Scope) -> ClassInfo:
 
 
 def _function_info(
-    src: Source, function: Node, name: str, scope: _Scope, anchor: Node
+    src: Source, function: Node, name: str, scope: _Scope, place: _Place, *, index: _Index
 ) -> FunctionInfo:
+    anchor = place.node
     params = _parameters(src, function)
     body = function.child_by_field_name("body")
     info = FunctionInfo(
@@ -169,19 +288,48 @@ def _function_info(
     )
     if body is None or function.has_error:  # error recovery invents bodies; do not judge
         return info
-    used = {
-        src.text(n)
-        for n in descendants(body)
-        if n.type in ("identifier", "shorthand_property_identifier")
-    }
-    info.ignored_params = tuple(p for p in params if not p.startswith("*") and p not in used)
-    _classify(src, function, body, info)
+    info.ignored_params = tuple(
+        p for p in params if not p.startswith("*") and not index.reads(p, body)
+    )
+    _classify(src, function, body, info, index)
     info.handler_kind = handler_kind(src, body)
-    if info.kind in STUB_KINDS:
-        info.intentional = documented_noop(src, anchor)
+    # A body that throws says outright that the work is missing, so whether it is empty on
+    # purpose is not asked. It is also the one stub that may hold other functions (in what
+    # it logs or throws); reading all their comments again for it would be quadratic.
+    if info.kind in STUB_KINDS and info.kind is not BodyKind.NOT_IMPLEMENTED:
+        info.intentional = _documented(src, place)
     elif scope.cls is not None and name == "constructor" and info.kind is BodyKind.REAL:
         info.stores_only = _stores_only(src, body)
     return info
+
+
+def _documented(src: Source, place: _Place) -> bool:
+    """A comment inside the definition, or right above the statement it is in, says it does
+    nothing on purpose: syntax.documented_noop, with the parent and siblings from the walk."""
+    for node in descendants(place.node):
+        if node.type == "comment" and INTENTIONAL_NOOP.search(src.text(node)):
+            return True
+    top = place
+    while top.up is not None and top.up.node.type in _WRAPPERS:
+        top = top.up
+    if top.noted is None:
+        top.noted = _noted_above(src, top)
+    return top.noted
+
+
+def _noted_above(src: Source, place: _Place) -> bool:
+    """Whether the run of comments right above place says it does nothing on purpose."""
+    row = place.node.start_point.row
+    at = place.position
+    while at > 0:
+        at -= 1
+        previous = place.siblings[at]
+        if previous.type != "comment" or previous.end_point.row < row - 1:
+            return False
+        if INTENTIONAL_NOOP.search(src.text(previous)):
+            return True
+        row = previous.start_point.row
+    return False
 
 
 def _parameters(src: Source, function: Node) -> tuple[str, ...]:
@@ -219,10 +367,10 @@ def _bound_names(src: Source, node: Node) -> list[str]:
 # --------------------------------------------------------------------------- bodies
 
 
-def _classify(src: Source, function: Node, body: Node, info: FunctionInfo) -> None:
+def _classify(src: Source, function: Node, body: Node, info: FunctionInfo, index: _Index) -> None:
     if body.type != "statement_block":
         expr = unwrap(body)
-        promised = _promised_literal(src, expr)
+        promised = _promised_literal(src, expr, index)
         literal = _literal(src, expr)
         if promised is not None:
             _mark(src, info, BodyKind.SIMULATED, promised[0], promised[1])
@@ -234,8 +382,10 @@ def _classify(src: Source, function: Node, body: Node, info: FunctionInfo) -> No
             )
         return
     statements = [c for c in body.named_children if c.type not in ("comment", "empty_statement")]
-    marker_line, marker = marker_in(src, function)
+    # Placeholder comments are looked for only in bodies of comments and bare returns, which
+    # hold no other function.
     if not statements:
+        marker_line, marker = marker_in(src, function)
         info.kind = BodyKind.TODO_ONLY if marker_line else BodyKind.EMPTY
         info.marker_line, info.marker = marker_line or src.first_line(body), marker
         return
@@ -248,12 +398,13 @@ def _classify(src: Source, function: Node, body: Node, info: FunctionInfo) -> No
         _mark(src, info, BodyKind.NOT_IMPLEMENTED, last, None)
         return
     if all(_bare_return(s) for s in statements):
+        marker_line, marker = marker_in(src, function)
         if marker_line:
             info.kind, info.marker_line, info.marker = BodyKind.TODO_ONLY, marker_line, marker
         else:
             _mark(src, info, BodyKind.RETURN_ONLY, statements[0], None)
         return
-    scripted = _scripted(src, statements)
+    scripted = _scripted(src, statements, index)
     if scripted is not None:
         _mark(src, info, BodyKind.SIMULATED, scripted[0], scripted[1])
         return
@@ -272,7 +423,22 @@ def _mark(
     info.kind = kind
     info.literal = literal
     info.marker_line = src.first_line(node)
-    info.marker = src.text(node).strip().splitlines()[0] if src.text(node).strip() else ""
+    info.marker = _first_line(src, node)
+
+
+def _head(src: Source, node: Node, size: int) -> str:
+    """The text of node's first `size` bytes."""
+    end = min(node.end_byte, node.start_byte + size)
+    return src.data[node.start_byte : end].decode("utf-8", "replace")
+
+
+def _first_line(src: Source, node: Node) -> str:
+    """The first line of node's text, stripped, read from its first _READ_BYTES bytes."""
+    text = _head(src, node, _READ_BYTES)
+    if node.end_byte - node.start_byte <= _READ_BYTES:
+        text = text.strip()
+    lines = text.lstrip().splitlines()
+    return lines[0] if lines else ""
 
 
 def _stores_only(src: Source, body: Node) -> bool:
@@ -286,7 +452,8 @@ def _stores_only(src: Source, body: Node) -> bool:
         node = unwrap(statement.named_children[0])
         callee = node.child_by_field_name("function") if node.type == "call_expression" else None
         if node.type in ("assignment_expression", "augmented_assignment_expression"):
-            if not src.text(node.child_by_field_name("left")).startswith(("this.", "this[")):
+            left = node.child_by_field_name("left")
+            if left is None or not _head(src, left, 5).startswith(("this.", "this[")):
                 return False
             value = node.child_by_field_name("right")
         elif callee is not None and callee.type == "super":
@@ -304,7 +471,7 @@ def _passes_values(src: Source, node: Node) -> bool:
         if inner.type in _COMPUTING:
             return False
         field = {"call_expression": "function", "new_expression": "constructor"}.get(inner.type)
-        if field is not None and src.text(inner.child_by_field_name(field)) not in _CONVERSIONS:
+        if field is not None and _callee(src, inner.child_by_field_name(field)) not in _CONVERSIONS:
             return False
     return True
 
@@ -314,10 +481,20 @@ def _call_name(src: Source, node: Node) -> str:
     if target.type == "await_expression" and target.named_children:
         target = unwrap(target.named_children[0])
     if target.type == "call_expression":
-        return src.text(target.child_by_field_name("function"))
+        return _callee(src, target.child_by_field_name("function"))
     if target.type == "new_expression":
-        return "new " + src.text(target.child_by_field_name("constructor"))
+        return "new " + _callee(src, target.child_by_field_name("constructor"))
     return ""
+
+
+def _callee(src: Source, node: Node | None) -> str:
+    """A callee's text. A longer one than _READ_BYTES (an inline function, a chain of calls)
+    keeps its two ends, which hold what the checks compare: the first and last names."""
+    if node is None or node.end_byte - node.start_byte <= _READ_BYTES:
+        return src.text(node)
+    half = _READ_BYTES // 2
+    tail = src.data[node.end_byte - half : node.end_byte].decode("utf-8", "replace")
+    return _head(src, node, half) + "…" + tail
 
 
 def _arguments(node: Node) -> list[Node]:
@@ -341,12 +518,12 @@ def _literal(src: Source, node: Node | None) -> Literal | None:
     return None
 
 
-def _is_sleep(src: Source, node: Node) -> bool:
+def _is_sleep(src: Source, node: Node, index: _Index) -> bool:
     name = _call_name(src, node)
     if name.rsplit(".", 1)[-1] in _SLEEP_NAMES:
         return True
     if name == "new Promise":
-        return "setTimeout" in src.text(node)
+        return index.mentions_timer(node)
     if name == "setTimeout":
         callbacks = [a for a in _arguments(node) if unwrap(a).type in _FUNCTION_VALUES]
         return all(_cosmetic_callback(src, unwrap(c)) for c in callbacks)
@@ -396,7 +573,7 @@ def _throws_placeholder(src: Source, node: Node) -> bool:
     name = _call_name(src, thrown)
     if "NotImplemented" in name:
         return True
-    return bool(TODO_MARKER.search(src.text(thrown))) and (
+    return bool(TODO_MARKER.search(_head(src, thrown, _MESSAGE_BYTES))) and (
         thrown.type in ("string", "template_string") or name.endswith("Error")
     )
 
@@ -439,20 +616,17 @@ def _returned_literal(src: Source, statements: list[Node]) -> Literal | None:
     return _returned_value(src, last, names) if last.type == "return_statement" else None
 
 
-def _promised_literal(src: Source, node: Node) -> tuple[Node, Literal] | None:
+def _promised_literal(src: Source, node: Node, index: _Index) -> tuple[Node, Literal] | None:
     """`new Promise(resolve => setTimeout(() => resolve(<literal>), ms))`."""
-    if _call_name(src, node) != "new Promise" or "setTimeout" not in src.text(node):
+    if _call_name(src, node) != "new Promise" or not index.mentions_timer(node):
         return None
-    for call in descendants(node):
-        if call.type == "call_expression" and _SETTER.match(_call_name(src, call)):
-            args = _arguments(call)
-            literal = _literal(src, args[0]) if len(args) == 1 else None
-            if literal is not None:
-                return node, literal
-    return None
+    literal = index.first_settled(node)
+    return (node, literal) if literal is not None else None
 
 
-def _scripted(src: Source, statements: list[Node]) -> tuple[Node, Literal | None] | None:
+def _scripted(
+    src: Source, statements: list[Node], index: _Index
+) -> tuple[Node, Literal | None] | None:
     """Waits plus console output, UI setters and literal values, then a literal or nothing."""
     sleeps: list[Node] = []
     cosmetic = 0
@@ -482,7 +656,7 @@ def _scripted(src: Source, statements: list[Node]) -> tuple[Node, Literal | None
             names.update(declared)
         elif kind == "return_statement":
             value = node.named_children[0] if node.named_children else None
-            promised = _promised_literal(src, unwrap(value)) if value is not None else None
+            promised = _promised_literal(src, unwrap(value), index) if value is not None else None
             if promised is not None:
                 sleeps.append(promised[0])
                 returned = promised[1]
@@ -492,7 +666,7 @@ def _scripted(src: Source, statements: list[Node]) -> tuple[Node, Literal | None
                     return None
         elif kind == "expression_statement" and node.named_children:
             expr = node.named_children[0]
-            if _is_sleep(src, expr):
+            if _is_sleep(src, expr, index):
                 sleeps.append(node)
             elif _cosmetic_call(src, expr):
                 cosmetic += 1
@@ -527,7 +701,10 @@ def handler_kind(src: Source, body: Node | None) -> HandlerKind | None:
         if (
             _PLUMBING.search(name)
             or expr.type in ("null", "undefined", "false", "true", "number")
-            or (expr.type == "unary_expression" and src.text(expr).startswith("void"))
+            or (
+                expr.type == "unary_expression"
+                and src.data.startswith(b"void", expr.start_byte, expr.end_byte)
+            )
         ):
             return HandlerKind.EMPTY
         return None
@@ -552,13 +729,14 @@ def handler_kind(src: Source, body: Node | None) -> HandlerKind | None:
 
 
 def _handlers(
-    src: Source, attributes: list[Node], functions: list[FunctionInfo]
+    src: Source, attributes: list[_Place], functions: list[FunctionInfo]
 ) -> list[HandlerInfo]:
     by_name: dict[str, list[FunctionInfo]] = {}
     for function in functions:
         by_name.setdefault(function.name, []).append(function)
     found: list[HandlerInfo] = []
-    for attribute in attributes:
+    for place in attributes:
+        attribute = place.node
         name = src.text(attribute.named_children[0]) if attribute.named_children else ""
         holder = next((c for c in attribute.named_children if c.type == "jsx_expression"), None)
         if not _HANDLER_ATTRIBUTE.match(name) or holder is None or not holder.named_children:
@@ -579,10 +757,10 @@ def _handlers(
             kind = target.handler_kind
             detail = f"{target.qualname} (lines {target.line_start}-{target.line_end})"
         else:
-            detail = truncate(src.text(value), 160)
+            detail = _quote(src, value, 160)
         if kind is None:
             continue
-        element, label = _element(src, attribute)
+        element, label = _element(src, place)
         found.append(
             HandlerInfo(
                 path=src.path,
@@ -591,13 +769,21 @@ def _handlers(
                 label=label,
                 line_start=src.first_line(attribute),
                 line_end=src.last_line(attribute),
-                quote=truncate(src.text(attribute), 200),
+                quote=_quote(src, attribute, 200),
                 kind=kind,
                 detail=detail,
                 target=target,
             )
         )
     return found
+
+
+def _quote(src: Source, node: Node, limit: int) -> str:
+    """truncate(src.text(node), limit), decoding only the start of a long node: a handler
+    attribute holds every handler nested in the markup it renders."""
+    if node.end_byte - node.start_byte <= 4 * limit:  # a longer node has more characters
+        return truncate(src.text(node), limit)
+    return truncate(_head(src, node, 4 * limit) + "…", limit)
 
 
 def _delegate(body: Node | None) -> Node | None:
@@ -625,10 +811,7 @@ def _resolve(
 ) -> FunctionInfo | None:
     if value.type == "identifier":
         name = src.text(value)
-    elif (
-        value.type == "member_expression"
-        and src.text(value.child_by_field_name("object")) == "this"
-    ):
+    elif value.type == "member_expression" and _is_this(src, value.child_by_field_name("object")):
         name = src.text(value.child_by_field_name("property"))
     else:
         return None
@@ -639,13 +822,19 @@ def _resolve(
     return candidates[0] if candidates else None
 
 
-def _element(src: Source, attribute: Node) -> tuple[str, str]:
-    opening = attribute.parent
-    if opening is None:
+def _is_this(src: Source, node: Node | None) -> bool:
+    """Whether node is `this`, without decoding an object expression of any length."""
+    return node is not None and node.end_byte - node.start_byte == 4 and src.text(node) == "this"
+
+
+def _element(src: Source, attribute: _Place) -> tuple[str, str]:
+    if attribute.up is None:
         return "element", ""
+    opening = attribute.up.node
     name = src.text(opening.child_by_field_name("name")) or "element"
     parts: list[str] = []
-    element = opening.parent if opening.type == "jsx_opening_element" else None
+    above = attribute.up.up if opening.type == "jsx_opening_element" else None
+    element = above.node if above is not None else None
     if element is not None and element.type == "jsx_element":
         for child in element.named_children:
             if child.type == "jsx_text":

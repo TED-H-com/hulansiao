@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import textwrap
+import time
+from collections.abc import Callable
 
 import pytest
 from tree_sitter import Parser
@@ -408,3 +410,84 @@ def test_functions_with_parse_errors_are_not_judged() -> None:
     functions, _ = analyze_python(Source(RepoFile("pkg/bad.py", len(data), data), "python", syntax))
     kinds = {f.name: f.kind for f in functions}
     assert kinds.get("broken", BodyKind.REAL) is BodyKind.REAL
+
+
+def test_parameters_read_by_nested_functions_are_used() -> None:
+    functions, _ = _analyze(
+        """
+        def handler(event, timeout, name):
+            def respond():
+                return event.body
+            return send(respond(), timeout=5, label=config.name)
+        """
+    )
+    assert functions["handler"].ignored_params == ("timeout", "name")
+    assert functions["handler.respond"].kind is BodyKind.REAL
+
+
+def test_deeply_nested_definitions_keep_short_qualnames() -> None:
+    # Every qualname repeated the names of all the definitions around it: memory quadratic
+    # in the nesting depth. The names around are cut, and a method's qualname still starts
+    # with its class's.
+    depth = 300
+    code = "".join(" " * i + f"def level{i}():\n" for i in range(depth))
+    code += " " * depth + "class Deep:\n" + " " * (depth + 1) + "def run(self):\n"
+    functions, classes = _analyze(code + " " * (depth + 2) + "return 1\n")
+    assert len(functions) == depth + 1
+    assert max(len(qualname) for qualname in functions) < 300
+    innermost = next(f for f in functions.values() if f.name == f"level{depth - 1}")
+    assert innermost.qualname.startswith("level0.level1.level2.")
+    assert innermost.qualname.endswith(f".level{depth - 1}")
+    (deep,) = classes.values()
+    assert deep.qualname.endswith(".Deep")
+    assert len(deep.qualname) < 300
+    run = next(f for f in functions.values() if f.name == "run")
+    assert run.qualname == f"{deep.qualname}.run"
+    assert run.class_name == "Deep"
+
+
+def _nested_functions(depth: int) -> str:
+    return "".join(" " * i + f"def f{i}(a):\n" for i in range(depth)) + " " * depth + "pass\n"
+
+
+def _nested_classes(depth: int) -> str:
+    lines = []
+    for i in range(depth):
+        lines.append(" " * (2 * i) + f"class C{i}:\n")
+        lines.append(" " * (2 * i + 1) + f"def m{i}(self, a):\n")
+    return "".join(lines) + " " * (2 * depth) + "pass\n"
+
+
+def _analysis_cpu_time(code: str) -> float:
+    """Least CPU time of three analyses of code (parsed once, outside the timing)."""
+    data = code.encode()
+    syntax = parse_source(Parser(GRAMMARS["python"]), data)
+    assert syntax is not None
+    assert not syntax.root_node.has_error
+    src = Source(RepoFile("pkg/mod.py", len(data), data), "python", syntax)
+    runs = []
+    for _ in range(3):
+        started = time.process_time()
+        analyze_python(src)
+        runs.append(time.process_time() - started)
+    return min(runs)
+
+
+@pytest.mark.parametrize(
+    ("script", "depth", "shallow"),
+    [
+        pytest.param(_nested_functions, 400, 20, id="functions"),
+        pytest.param(_nested_classes, 200, 10, id="classes-and-methods"),
+    ],
+)
+def test_nested_functions_are_analysed_in_linear_time(
+    script: Callable[[int], str], depth: int, shallow: int
+) -> None:
+    # A function holds every function nested in it. Reading them all again for each function
+    # around them (the names its body reads, its comments) took time quadratic in the nesting
+    # depth. One deep file now costs about as much as many shallow files of the same size.
+    deep_time = _analysis_cpu_time(script(depth))
+    shallow_time = _analysis_cpu_time(script(shallow) * (depth // shallow))
+    # Linear work gives a ratio near 1, quadratic work a ratio near depth / shallow.
+    resolution = time.get_clock_info("process_time").resolution
+    assert deep_time < 8 * shallow_time + 10 * resolution

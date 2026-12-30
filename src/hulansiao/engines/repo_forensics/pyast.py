@@ -1,13 +1,21 @@
-"""Python facts for the AST detectors: functions, classes and what each body really does."""
+"""Python facts for the AST detectors: functions, classes and what each body really does.
+
+A function holds every function nested in it, so no check reads a whole function: the
+names a body reads come from one walk of the file, and comments are read only in bodies
+that hold no other function. Reading each nested function again for every function around
+it took time quadratic in the nesting depth.
+"""
 
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from dataclasses import dataclass
 from typing import Final
 
 from tree_sitter import Node
 
+from hulansiao.core.text import truncate
 from hulansiao.engines.repo_forensics.syntax import (
     PYTHON_LITERALS,
     STUB_KINDS,
@@ -48,6 +56,10 @@ _CONTAINERS: Final = frozenset(
     }
 )
 _ABSTRACT_BASES: Final = frozenset({"Protocol", "ABC"})
+#: How many characters of the names around a definition, and of a class's own name, its
+#: qualname keeps (cut with "…"): a qualname repeated every name around it, which took
+#: memory quadratic in the nesting depth. Methods' qualnames start with their class's whole.
+_QUALNAME_CHARS: Final = 200
 _SLEEP_SUFFIX: Final = ".sleep"
 _COSMETIC_NAMES: Final = frozenset(
     {"print", "pprint", "click.echo", "typer.echo", "rich.print", "sys.stdout.write"}
@@ -84,6 +96,7 @@ class _Scope:
 def analyze_python(src: Source) -> tuple[list[FunctionInfo], list[ClassInfo]]:
     functions: list[FunctionInfo] = []
     classes: list[ClassInfo] = []
+    reads = _read_names(src)
     stack: list[tuple[Node, _Scope, tuple[str, ...]]] = [(src.tree.root_node, _Scope(), ())]
     while stack:
         node, scope, decorators = stack.pop()
@@ -105,13 +118,13 @@ def analyze_python(src: Source) -> tuple[list[FunctionInfo], list[ClassInfo]]:
                 stack.append((body, _Scope(cls.qualname, cls), ()))
             continue
         if node.type == "function_definition":
-            function = _function_info(src, node, scope, decorators)
+            function = _function_info(src, node, scope, decorators, reads=reads)
             functions.append(function)
             if scope.cls is not None:
                 scope.cls.methods.add(function.name)
             body = node.child_by_field_name("body")
             if body is not None:
-                stack.append((body, _Scope(function.qualname), ()))
+                stack.append((body, _Scope(truncate(function.qualname, _QUALNAME_CHARS)), ()))
             continue
         if node.type in ("except_clause", "except_group_clause"):
             scope = _Scope(scope.prefix, scope.cls, fallback=True)
@@ -135,10 +148,11 @@ def _class_info(src: Source, node: Node, scope: _Scope) -> ClassInfo:
         text = src.text(base).split("[", 1)[0]
         bases.append(text)
         abstract = abstract or text.rsplit(".", 1)[-1] in _ABSTRACT_BASES
+    own = truncate(name, _QUALNAME_CHARS)
     return ClassInfo(
         path=src.path,
         name=name,
-        qualname=f"{scope.prefix}.{name}" if scope.prefix else name,
+        qualname=f"{truncate(scope.prefix, _QUALNAME_CHARS)}.{own}" if scope.prefix else own,
         bases=tuple(bases),
         line_start=src.first_line(node),
         line_end=src.last_line(node),
@@ -147,7 +161,12 @@ def _class_info(src: Source, node: Node, scope: _Scope) -> ClassInfo:
 
 
 def _function_info(
-    src: Source, node: Node, scope: _Scope, decorators: tuple[str, ...]
+    src: Source,
+    node: Node,
+    scope: _Scope,
+    decorators: tuple[str, ...],
+    *,
+    reads: dict[str, list[int]],
 ) -> FunctionInfo:
     name = src.text(node.child_by_field_name("name"))
     params = _parameters(src, node.child_by_field_name("parameters"))
@@ -171,8 +190,7 @@ def _function_info(
     )
     if body is None or node.has_error:  # error recovery invents bodies; do not judge them
         return info
-    used = _used_names(src, body)
-    info.ignored_params = tuple(p for p in real_params if p not in used)
+    info.ignored_params = tuple(p for p in real_params if not _reads(reads, p, body))
     _classify(src, node, body, info)
     if info.kind in STUB_KINDS:
         first = body.named_children[0] if body.named_children else None
@@ -202,14 +220,15 @@ def _parameters(src: Source, node: Node | None) -> tuple[str, ...]:
     return tuple(names)
 
 
-def _used_names(src: Source, body: Node) -> set[str]:
-    """Identifiers read in the body; attribute names (x.attr) and keyword names excluded."""
-    used: set[str] = set()
-    stack = [body]
+def _read_names(src: Source) -> dict[str, list[int]]:
+    """Where each identifier is read in the file, in ascending byte offsets; attribute names
+    (x.attr) and keyword names (f(name=...)) are not reads."""
+    names: dict[str, list[int]] = {}
+    stack = [src.tree.root_node]
     while stack:
         node = stack.pop()
         if node.type == "identifier":
-            used.add(src.text(node))
+            names.setdefault(src.text(node), []).append(node.start_byte)
         elif node.type == "attribute":
             target = node.child_by_field_name("object")
             if target is not None:
@@ -219,8 +238,15 @@ def _used_names(src: Source, body: Node) -> set[str]:
             if value is not None:
                 stack.append(value)
         else:
-            stack.extend(node.named_children)
-    return used
+            stack.extend(reversed(node.named_children))
+    return names
+
+
+def _reads(names: dict[str, list[int]], name: str, node: Node) -> bool:
+    """Whether the identifier `name` is read inside node."""
+    positions = names.get(name, [])
+    at = bisect_left(positions, node.start_byte)
+    return at < len(positions) and positions[at] < node.end_byte
 
 
 # --------------------------------------------------------------------------- bodies
@@ -229,10 +255,8 @@ def _used_names(src: Source, body: Node) -> set[str]:
 def _classify(src: Source, node: Node, body: Node, info: FunctionInfo) -> None:
     statements = [c for c in body.named_children if c.type != "comment"]
     docstring = statements.pop(0) if statements and _is_docstring(statements[0]) else None
-    marker_line, marker = marker_in(src, node)
-    if not marker_line and docstring is not None and TODO_MARKER.search(src.text(docstring)):
-        marker_line, marker = src.first_line(docstring), src.text(docstring).strip()
     if not statements:
+        marker_line, marker = _marker(src, node, docstring)
         kind = BodyKind.DOCSTRING_ONLY if docstring is not None else BodyKind.EMPTY
         _set(info, BodyKind.TODO_ONLY if marker_line else kind, marker_line, marker, docstring)
         return
@@ -247,6 +271,7 @@ def _classify(src: Source, node: Node, body: Node, info: FunctionInfo) -> None:
     trivial = [_trivial_kind(s) for s in statements]
     first = trivial[0]
     if first is not None and all(k is not None for k in trivial):
+        marker_line, marker = _marker(src, node, docstring)
         if marker_line:
             _set(info, BodyKind.TODO_ONLY, marker_line, marker, None)
         else:
@@ -264,6 +289,15 @@ def _classify(src: Source, node: Node, body: Node, info: FunctionInfo) -> None:
         info.kind = BodyKind.LITERAL_RETURN
         info.literal = literal
         info.marker_line = literal.line_start
+
+
+def _marker(src: Source, node: Node, docstring: Node | None) -> tuple[int, str]:
+    """The comment in a function that marks a placeholder, else a docstring that says TODO.
+    Asked only of bodies that hold no other function (no statements, or only trivial ones)."""
+    marker_line, marker = marker_in(src, node)
+    if not marker_line and docstring is not None and TODO_MARKER.search(src.text(docstring)):
+        return src.first_line(docstring), src.text(docstring).strip()
+    return marker_line, marker
 
 
 def _set(info: FunctionInfo, kind: BodyKind, line: int, text: str, fallback: Node | None) -> None:
