@@ -1,26 +1,38 @@
-"""`hulansiao registry`: the bundled AI tool registry through the real CLI."""
+"""`hulansiao registry`: the bundled AI tool registry through the real CLI.
+
+`list` and `show` run as subprocesses. `verify` runs in-process (typer's CliRunner) so that the
+fetcher open_runtime builds can be pointed at stand-ins for the vendor pages.
+"""
 
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+from rich.console import Console
+from typer.testing import CliRunner, Result
+
+from hulansiao.cli import app as cli
+from hulansiao.core.limits import DEFAULT_LIMITS
 from hulansiao.engines.social_guru.registry import load_registry
 from hulansiao.engines.social_guru.registry_facts import sourced_facts
 from hulansiao_testkit.server import isolated_env
+from hulansiao_testkit.vendor_site import VendorSite, facts_of
 
 
-def _run(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
+def _run(*args: str, cwd: Path, timeout_s: float = 120) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-m", "hulansiao", "registry", *args],
         cwd=cwd,
         env=isolated_env(cwd, {"COLUMNS": "200"}),
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=timeout_s,
         check=False,
     )
 
@@ -90,3 +102,134 @@ def test_show_names_the_closest_ids_for_an_unknown_one(tmp_path: Path) -> None:
     )
     assert "hint: Closest ids: gemini_notebook" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+# ------------------------------------------------------------------------------- verify
+
+
+@pytest.fixture
+def cli_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """No settings from the developer's environment, and a wide table."""
+    for name in list(os.environ):
+        if name.startswith("HULANSIAO_") or name.endswith("_API_KEY"):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".xdg-config"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / ".xdg-data"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "out_console", Console(width=200, highlight=False, soft_wrap=True))
+    return tmp_path
+
+
+def verify(*args: str, env: dict[str, str] | None = None) -> Result:
+    return CliRunner().invoke(cli.app, ["registry", "verify", *args], env=env)
+
+
+@pytest.mark.usefixtures("cli_home")
+def test_verify_prints_every_fact_and_exits_1_when_a_page_is_gone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    facts = facts_of("jules")
+    gone = facts[-1].fact.source_url
+    site = VendorSite.of("jules")
+    del site.pages[gone]
+    site.serve(monkeypatch)
+    result = verify("jules")
+    assert result.exit_code == 1, result.output
+    urls = list(dict.fromkeys(ref.fact.source_url for ref in facts))
+    lost = [ref for ref in facts if ref.fact.source_url == gone]
+    for ref in facts:
+        outcome = "unreachable" if ref in lost else "confirmed"
+        assert any(
+            line.startswith(f"│ jules │ {ref.field} ") and f"│ {outcome} " in line
+            for line in result.stdout.splitlines()
+        ), ref.field
+    assert "HTTP 404 Not Found" in result.stdout
+    paths = ", ".join(f"jules.{ref.field}" for ref in lost)
+    assert f"Source pages to compare by hand:\n  {gone}  ({paths})\n" in result.stdout
+    assert result.stdout.endswith(
+        f"\n{len(facts)} facts on {len(urls)} pages: {len(facts) - len(lost)} confirmed, "
+        f"0 quote_not_found, {len(lost)} unreachable · registry as of 2026-12-30\n"
+    )
+    assert f"· page 1 of {len(urls)}: {urls[0]}" in result.stderr
+    assert site.requested == urls
+
+
+@pytest.mark.usefixtures("cli_home")
+def test_verify_checks_every_tool_by_default_and_exits_0_when_all_quotes_are_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ids = [entry.id for entry in load_registry().entries]
+    site = VendorSite.of(*ids)
+    site.serve(monkeypatch)
+    result = verify("--json", "-q")
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    data = json.loads(result.stdout)
+    facts = facts_of(*ids)
+    assert (data["ok"], data["facts"], data["pages"]) == (True, len(facts), len(site.pages))
+    assert data["totals"] == {"confirmed": len(facts), "quote_not_found": 0, "unreachable": 0}
+    assert [(check["id"], check["field"]) for check in data["checks"]] == [
+        (ref.entry.id, ref.field) for ref in facts
+    ]
+    assert sorted(site.requested) == sorted(site.pages)
+
+
+@pytest.mark.usefixtures("cli_home")
+def test_verify_needs_the_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    site = VendorSite.of("jules")
+    site.serve(monkeypatch)
+    for result in (verify("--offline"), verify("jules", env={"HULANSIAO_OFFLINE": "1"})):
+        assert result.exit_code == 3, result.output
+        assert result.stdout == ""
+        assert (
+            "error (config_error): registry verify fetches the vendors' pages, but offline mode "
+            "makes no network lookups" in result.stderr
+        )
+        assert "`hulansiao registry show ID` prints the quotes" in result.stderr
+    assert site.requested == []
+
+
+@pytest.mark.usefixtures("cli_home")
+def test_verify_names_the_closest_ids_for_an_unknown_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    site = VendorSite.of("jules")
+    site.serve(monkeypatch)
+    result = verify("jules", "notebooklm")
+    assert result.exit_code == 2, result.output
+    assert "no entry with id notebooklm" in result.stderr
+    assert "hint: Closest ids: gemini_notebook" in result.stderr
+    assert site.requested == []
+
+
+@pytest.mark.usefixtures("cli_home")
+def test_verify_takes_its_time_limit_from_the_option_or_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    built = VendorSite.of("jules").serve(monkeypatch)
+    assert verify("jules", "-q", "--timeout", "7").exit_code == 0
+    assert verify("jules", "-q", "--timeout", "0").exit_code == 0
+    assert verify("jules", "-q", env={"HULANSIAO_AUDIT_TIMEOUT": "12"}).exit_code == 0
+    limits = [options["limits"] for options in built]
+    assert [(item.http_timeout_s, item.http_connect_timeout_s) for item in limits] == [
+        (7.0, 7.0),
+        (DEFAULT_LIMITS.http_timeout_s, DEFAULT_LIMITS.http_connect_timeout_s),
+        (12.0, 10.0),
+    ]
+    assert verify("jules", "--timeout", "-1").exit_code == 2
+
+
+@pytest.mark.live
+@pytest.mark.slow
+@pytest.mark.timeout(900)
+def test_the_bundled_registry_still_quotes_its_live_sources(tmp_path: Path) -> None:
+    """The vendors' pages as they are today (`pytest -m live`); a failure names each fact to
+    compare by hand with its source page."""
+    result = _run("verify", "--json", "-q", "--timeout", "600", cwd=tmp_path, timeout_s=700)
+    data = json.loads(result.stdout)
+    unconfirmed = [
+        f"{check['id']}.{check['field']} ({check['source_url']}): {check['detail']}"
+        for check in data["checks"]
+        if check["outcome"] != "confirmed"
+    ]
+    assert unconfirmed == []
+    ids = [entry.id for entry in load_registry().entries]
+    assert (result.returncode, data["facts"]) == (0, len(facts_of(*ids)))

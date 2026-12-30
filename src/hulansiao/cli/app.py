@@ -10,7 +10,7 @@ import sys
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, NoReturn
+from typing import TYPE_CHECKING, Annotated, NoReturn
 
 import typer
 from rich.console import Console
@@ -28,6 +28,9 @@ from hulansiao.report.labels import BAND_LABELS, SEVERITY_LABELS
 from hulansiao.service.compose import open_runtime, open_store
 from hulansiao.service.config import Settings, choose_llm, default_env_file, load_settings
 from hulansiao.store.audits import MAX_LIST_LIMIT, AuditStore
+
+if TYPE_CHECKING:
+    from hulansiao.engines.social_guru.registry_verify import RegistryVerification
 
 #: Findings listed in the terminal summary; the report files hold all of them.
 SUMMARY_ROWS = 10
@@ -631,6 +634,100 @@ def registry_show(
     out_console.print(
         f"\n{count} quoted fact{'' if count == 1 else 's'} · registry as of "
         f"{registry.as_of.isoformat()}"
+    )
+
+
+@registry_app.command("verify")
+def registry_verify(
+    entry_ids: Annotated[
+        list[str] | None,
+        typer.Argument(
+            metavar="ID",
+            help="Registry ids to check (default: every tool).",
+            show_default=False,
+        ),
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Print JSON instead of a table.")] = False,
+    quiet: Annotated[bool, typer.Option("--quiet", "-q", help="Print no progress lines.")] = False,
+    timeout: Annotated[
+        float | None,
+        typer.Option(
+            "--timeout",
+            min=0,
+            help="Stop after this many seconds and report the pages not fetched by then as "
+            "unreachable; 0 for no limit (default: HULANSIAO_AUDIT_TIMEOUT or 600).",
+        ),
+    ] = None,
+    offline: Annotated[
+        bool,
+        typer.Option(
+            "--offline",
+            help="Same as HULANSIAO_OFFLINE=1. This command needs the network, so it then "
+            "stops with exit code 3.",
+        ),
+    ] = False,
+    env_file: EnvFileOption = None,
+) -> None:
+    """Fetch the source pages and check that each quoted fact's quote is still on its page.
+
+    Each fact ends confirmed, quote_not_found (the page may render its text with JavaScript,
+    or may have changed since the quote was checked) or unreachable (an HTTP error status or
+    a network failure). Exit code 0 when every quote was found, 1 otherwise.
+    """
+    from hulansiao.service.registry import verify_sources
+
+    progress = None if quiet else ConsoleProgress(err_console)
+    try:
+        settings = settings_from(env_file)
+        if timeout is not None:
+            settings = replace(settings, audit_timeout_s=timeout or None)
+        if offline:
+            settings = replace(settings, offline=True)
+        result = verify_sources(settings, entry_ids or (), progress=progress)
+    except HulansiaoError as exc:
+        fail(exc)
+    if as_json:
+        typer.echo(json.dumps(result.as_dict(), ensure_ascii=False, indent=2))
+    else:
+        print_verification(result)
+    raise typer.Exit(0 if result.ok else 1)
+
+
+def print_verification(result: RegistryVerification) -> None:
+    """One row per fact, the source pages to compare by hand, and the totals."""
+    from hulansiao.engines.social_guru.registry_verify import Outcome
+
+    colours = {
+        Outcome.CONFIRMED: "green",
+        Outcome.QUOTE_NOT_FOUND: "yellow",
+        Outcome.UNREACHABLE: "red",
+    }
+    table = Table(show_header=True, header_style="bold")
+    table.add_column("Tool", no_wrap=True)
+    table.add_column("Fact", no_wrap=True)
+    table.add_column("Result", no_wrap=True)
+    table.add_column("Detail", overflow="fold")
+    by_hand: dict[str, list[str]] = {}
+    for check in result.checks:
+        colour = colours[check.outcome]
+        table.add_row(
+            check.ref.entry.id,
+            escape(check.ref.field),
+            f"[{colour}]{check.outcome.value}[/{colour}]",
+            escape(check.detail),
+        )
+        if check.outcome is not Outcome.CONFIRMED:
+            by_hand.setdefault(check.ref.fact.source_url, []).append(check.path)
+    out_console.print(table)
+    if by_hand:
+        out_console.print("\nSource pages to compare by hand:")
+        for url, paths in by_hand.items():
+            out_console.print(f"  {escape(url)}  ({escape(', '.join(paths))})")
+    totals = ", ".join(f"{count} {outcome.value}" for outcome, count in result.totals().items())
+    facts, pages = len(result.checks), result.pages
+    out_console.print(
+        f"\n{facts} fact{'' if facts == 1 else 's'} on {pages} page{'' if pages == 1 else 's'}: "
+        f"{totals} · registry as of {result.registry_as_of.isoformat()}"
     )
 
 

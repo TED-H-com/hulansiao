@@ -115,7 +115,15 @@ trigger a floor.
 - `hulansiao registry show ID` prints every quoted fact of one tool: what it states, the
   verbatim quote, the source URL, the date the source was published and the date the quote
   was last checked (`as_of`). An unknown id exits with code `2` and names the closest ids.
-- Both take `--json`.
+- `hulansiao registry verify [ID ...]` fetches the source pages (of every tool, or of the
+  ids given) and looks for each quote in the text a reader sees, ignoring typography such as
+  curly quotes, dash variants and spacing. Each fact ends `confirmed`, `quote_not_found` (the
+  page may render its text with JavaScript, or may have changed since `as_of`) or
+  `unreachable` (an HTTP error status or a network failure). Exit code `0` when every quote
+  was found, `1` otherwise; it needs the network, so `--offline` or `HULANSIAO_OFFLINE` stops
+  it with exit code `3`. `--timeout SECONDS` (default 600, the audit limit; `0` for none)
+  reports the pages not fetched by then as unreachable; `-q` hides the progress lines.
+- All three take `--json`.
 
 ## Report findings responsibly
 
