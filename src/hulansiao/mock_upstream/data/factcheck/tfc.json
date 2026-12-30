@@ -1,0 +1,49 @@
+{
+  "notice": "Fictional fact-check reports for the Local Mock Upstream. Not TFC data.",
+  "reports": [
+    {
+      "id": 990101,
+      "slug": "wugang-home-storage-subsidy",
+      "date": "2026-12-22T11:00:00",
+      "date_gmt": "2026-12-22T03:00:00",
+      "title": "網傳霧港市政府明年起補助每戶購買家用儲能設備5萬元？",
+      "excerpt": "網路流傳\"霧港市政府明年起補助每戶購買家用儲能設備5萬元\"的訊息。經查，霧港市政府並未公布此項補助，市府已發布新聞稿澄清。",
+      "content": "查核記者向霧港市政府經濟發展局求證，市府表示目前沒有任何家用儲能設備的購置補助計畫，網傳訊息為錯誤。",
+      "classification": "incorrect",
+      "tags": ["energy", "local-policy"]
+    },
+    {
+      "id": 990102,
+      "slug": "home-storage-balcony-explosion",
+      "date": "2026-11-04T16:30:00",
+      "date_gmt": "2026-11-04T08:30:00",
+      "title": "家用儲能設備夏天放在陽台一定會爆炸？",
+      "excerpt": "網傳家用儲能設備放在陽台一定會爆炸。專家指出，合格產品具溫度保護，但仍應避免陽光直射，網傳說法部分錯誤。",
+      "content": "消防單位表示，儲能設備應依說明書安裝並保持通風，網傳「一定會爆炸」的說法並不正確，但高溫環境確實會影響電池壽命。",
+      "classification": "partially-incorrect",
+      "tags": ["energy", "safety"]
+    },
+    {
+      "id": 990103,
+      "slug": "wugang-ring-line-schedule",
+      "date": "2026-12-07T10:00:00",
+      "date_gmt": "2026-12-07T02:00:00",
+      "title": "霧港捷運環狀線第二階段明年第二季通車？",
+      "excerpt": "交通局公告的通車時程確為明年第二季，網傳訊息正確。",
+      "content": "查核記者比對交通局公告與工程進度報告，通車時程與網傳內容相符。",
+      "classification": "correct",
+      "tags": ["transport"]
+    },
+    {
+      "id": 990104,
+      "slug": "wugang-third-container-pier",
+      "date": "2026-09-15T09:00:00",
+      "date_gmt": "2026-09-15T01:00:00",
+      "title": "霧港港區將興建第三座貨櫃碼頭？",
+      "excerpt": "港務單位表示第三座貨櫃碼頭仍在可行性評估階段，尚未定案，本報告說明目前的規劃進度。",
+      "content": "港務單位指出，可行性評估預計明年完成，興建與否仍待審議。",
+      "classification": "fact-clarification",
+      "tags": ["port"]
+    }
+  ]
+}

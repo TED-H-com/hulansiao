@@ -1,0 +1,88 @@
+{
+  "notice": "Fictional messages and replies for the Local Mock Upstream. Not Cofacts data.",
+  "articles": [
+    {
+      "id": "mk7e2qz0a1b3c",
+      "text": "霧港市政府宣布明年起補助每戶購買家用儲能設備5萬元！名額有限，趕快轉傳給親友！",
+      "createdAt": "2026-12-20T09:12:00.000Z",
+      "articleReplies": [
+        {
+          "replyId": "rp9x1c4d7e2f",
+          "replyType": "RUMOR",
+          "status": "NORMAL",
+          "text": "霧港市政府未公布此項補助，市府已澄清並無每戶5萬元的家用儲能補助計畫。",
+          "reference": "https://wugang-city.example/news/2026-12-21-storage-subsidy-clarification",
+          "createdAt": "2026-12-21T02:40:00.000Z"
+        },
+        {
+          "replyId": "rp9x1c4d7e30",
+          "replyType": "NOT_RUMOR",
+          "status": "DELETED",
+          "text": "（已刪除的回應）",
+          "reference": "",
+          "createdAt": "2026-12-20T11:05:00.000Z"
+        }
+      ]
+    },
+    {
+      "id": "mk7e2qz0a1b3d",
+      "text": "家用儲能設備夏天放在陽台一定會爆炸，千萬不要裝！",
+      "createdAt": "2026-11-02T03:20:00.000Z",
+      "articleReplies": [
+        {
+          "replyId": "rp9x1c4d7e31",
+          "replyType": "RUMOR",
+          "status": "NORMAL",
+          "text": "合格安裝的家用儲能設備有溫度保護，並不會因為放在陽台就爆炸。",
+          "reference": "https://wugang-fire-dept.example/safety/home-storage",
+          "createdAt": "2026-11-03T08:00:00.000Z"
+        }
+      ]
+    },
+    {
+      "id": "mk7e2qz0a1b3e",
+      "text": "霧港捷運環狀線第二階段將於明年第二季通車，交通局已公布時程。",
+      "createdAt": "2026-12-05T07:45:00.000Z",
+      "articleReplies": [
+        {
+          "replyId": "rp9x1c4d7e32",
+          "replyType": "NOT_RUMOR",
+          "status": "NORMAL",
+          "text": "交通局公告的通車時程確為明年第二季，訊息內容與公告相符。",
+          "reference": "https://wugang-city.example/transport/ring-line-schedule",
+          "createdAt": "2026-12-06T01:10:00.000Z"
+        }
+      ]
+    },
+    {
+      "id": "mk7e2qz0a1b3f",
+      "text": "霧港的房價已經高到年輕人永遠買不起了，政府根本不在乎。",
+      "createdAt": "2026-10-18T13:00:00.000Z",
+      "articleReplies": [
+        {
+          "replyId": "rp9x1c4d7e33",
+          "replyType": "OPINIONATED",
+          "status": "NORMAL",
+          "text": "此訊息為個人意見，並未提出可查證的具體事實。",
+          "reference": "",
+          "createdAt": "2026-10-19T04:30:00.000Z"
+        }
+      ]
+    },
+    {
+      "id": "mk7e2qz0a1b3g",
+      "text": "早安！祝大家週末愉快，出門記得帶傘。",
+      "createdAt": "2026-12-26T23:00:00.000Z",
+      "articleReplies": [
+        {
+          "replyId": "rp9x1c4d7e34",
+          "replyType": "NOT_ARTICLE",
+          "status": "NORMAL",
+          "text": "此為問候訊息，不在查證範圍。",
+          "reference": "",
+          "createdAt": "2026-12-27T01:00:00.000Z"
+        }
+      ]
+    }
+  ]
+}
