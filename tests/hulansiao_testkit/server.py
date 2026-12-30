@@ -48,33 +48,65 @@ def isolated_env(workdir: Path, extra: Mapping[str, str] | None = None) -> dict[
     return env
 
 
+#: How often a server is started on a new port when another process took the free one first.
+PORT_ATTEMPTS = 3
+
+
 @contextlib.contextmanager
 def running_server(
     workdir: Path, *args: str, env: Mapping[str, str] | None = None, timeout_s: float = 60.0
 ) -> Iterator[RunningServer]:
-    """Start the server, wait for /api/health, and stop it (SIGTERM, then SIGKILL) on exit."""
-    port = free_port()
-    log_path = workdir / f"serve-{port}.log"
-    base_url = f"http://127.0.0.1:{port}"
-    with log_path.open("wb") as log:
-        process = subprocess.Popen(
-            [sys.executable, "-m", "hulansiao", "serve", "--port", str(port), *args],
-            cwd=workdir,
-            env=isolated_env(workdir, env),
-            stdout=log,
-            stderr=subprocess.STDOUT,
-        )
+    """Start the server, wait for /api/health, and stop it (SIGTERM, then SIGKILL) on exit.
+
+    free_port() closes its socket before the server binds, so on a busy machine another process
+    can take the port in between; the server is then started again on a new port.
+    """
+    server = _start(workdir, args, env, timeout_s)
+    try:
+        yield server
+    finally:
+        _stop(server.process)
+
+
+def _start(
+    workdir: Path, args: tuple[str, ...], env: Mapping[str, str] | None, timeout_s: float
+) -> RunningServer:
+    attempt = 1
+    while True:
+        port = free_port()
+        log_path = workdir / f"serve-{port}.log"
+        base_url = f"http://127.0.0.1:{port}"
+        with log_path.open("wb") as log:
+            process = subprocess.Popen(
+                [sys.executable, "-m", "hulansiao", "serve", "--port", str(port), *args],
+                cwd=workdir,
+                env=isolated_env(workdir, env),
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
         try:
             _wait_healthy(process, base_url, log_path, timeout_s)
-            yield RunningServer(base_url, port, process, log_path)
-        finally:
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(20)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
+        except RuntimeError:
+            _stop(process)
+            taken = "address already in use" in log_path.read_text("utf-8", errors="replace")
+            if taken and attempt < PORT_ATTEMPTS:
+                attempt += 1
+                continue
+            raise
+        except BaseException:
+            _stop(process)
+            raise
+        return RunningServer(base_url, port, process, log_path)
+
+
+def _stop(process: subprocess.Popen[bytes]) -> None:
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(20)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
 
 
 def _wait_healthy(
