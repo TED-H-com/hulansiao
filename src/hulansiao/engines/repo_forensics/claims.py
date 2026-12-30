@@ -25,7 +25,8 @@ only when nearly all source files were parsed.
 When every headline claim checked is unbacked, and the headline rests on at least two hollow
 or dead definitions (or on one and a headline capability missing from the code), the report is
 labelled VAPORWARE and gets one summary finding. A README that calls the project a prototype
-or a work in progress gets neither the label nor FABRICATED verdicts.
+or a work in progress gets neither the label nor FABRICATED verdicts. Status badges whose value
+is fixed in the image URL are README claims too (see badges.py).
 """
 
 from __future__ import annotations
@@ -51,6 +52,7 @@ from hulansiao.core.models import (
 )
 from hulansiao.core.text import split_sentences, truncate
 from hulansiao.engines.base import make_finding
+from hulansiao.engines.repo_forensics.badges import badge_findings
 from hulansiao.engines.repo_forensics.codeindex import CodeIndex, FileFacts
 from hulansiao.engines.repo_forensics.layout import is_auxiliary, is_code, is_test_path
 from hulansiao.engines.repo_forensics.markdown import (
@@ -935,6 +937,7 @@ def claim_findings(
     if readme is None:
         return out
     doc = parse_markdown(readme.lines, rst=readme.suffix == ".rst")
+    out.findings.extend(badge_findings(snap, readme, doc.badges))
     claims = _claims(doc, readme.lines)
     if not claims:
         return out
