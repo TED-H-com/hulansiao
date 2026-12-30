@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from hulansiao.core.errors import (
     AuditCancelledError,
@@ -508,6 +508,40 @@ def test_unreadable_image(tmp_path: Path) -> None:
     path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"not really a picture")
     with pytest.raises(InputError, match="not a readable PNG"):
         _load(path, _ctx(tmp_path))
+
+
+def _striped(size: tuple[int, int], shift: int = 0) -> Image.Image:
+    """A picture that compresses poorly, so cutting its file cuts into the pixel data."""
+    image = Image.new("RGB", size, "white")
+    draw = ImageDraw.Draw(image)
+    for x in range(0, size[0], 5):
+        colour = ((x * 7 + shift) % 256, 60, 200 - x % 150)
+        draw.line((x, 0, size[0] - x + shift, size[1]), fill=colour)
+    return image
+
+
+@pytest.mark.parametrize(("fmt", "suffix"), [("PNG", "png"), ("JPEG", "jpg")])
+def test_picture_cut_short_is_an_input_error(tmp_path: Path, fmt: str, suffix: str) -> None:
+    buffer = io.BytesIO()
+    _striped((240, 160)).save(buffer, format=fmt)
+    data = buffer.getvalue()
+    path = tmp_path / f"cut.{suffix}"
+    path.write_bytes(data[: len(data) // 2])
+    with pytest.raises(InputError, match=rf"cut\.{suffix} is damaged"):
+        _load(path, _ctx(tmp_path, ocr=FakeOcr()))
+
+
+def test_gif_cut_short_in_a_later_frame_is_an_input_error(tmp_path: Path) -> None:
+    frames = [_striped((120, 80), shift).convert("P") for shift in range(0, 60, 10)]
+    buffer = io.BytesIO()
+    frames[0].save(
+        buffer, format="GIF", save_all=True, append_images=frames[1:], duration=200, loop=0
+    )
+    data = buffer.getvalue()
+    path = tmp_path / "cut.gif"
+    path.write_bytes(data[: len(data) * 3 // 4])
+    with pytest.raises(InputError, match=r"cut\.gif is damaged"):
+        _load(path, _ctx(tmp_path, ocr=FakeOcr()))
 
 
 def test_pixel_limit(tmp_path: Path) -> None:

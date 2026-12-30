@@ -21,6 +21,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import struct
 import warnings
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
@@ -40,10 +41,15 @@ FRAME_PREVIEW_EDGE: Final = 720
 MAX_ANIMATION_FRAMES: Final = 10_000
 DEFAULT_FRAME_MS: Final = 100
 _SIGNATURE_SIZE: Final = (32, 32)
+# What Pillow raises while decoding damaged pixel data: "image file is truncated" and
+# "broken data stream" (OSError), bad chunks (SyntaxError), short reads (EOFError,
+# struct.error) and out-of-range values (ValueError, IndexError).
+DECODE_ERRORS: Final = (OSError, ValueError, EOFError, IndexError, SyntaxError, struct.error)
 
 
 def open_image(data: bytes, name: str, limits: Limits) -> Image.Image:
-    """Open an image lazily; refuse unknown formats and pixel counts above the limit."""
+    """Open an image and decode its (first) frame; refuse unknown formats, damaged pixel
+    data and pixel counts above the limit, which is checked before anything is decoded."""
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -61,7 +67,18 @@ def open_image(data: bytes, name: str, limits: Limits) -> Image.Image:
             f"{name} has {image.width}x{image.height} pixels; the limit is "
             f"{limits.image_max_pixels}"
         )
+    try:
+        image.load()
+    except DECODE_ERRORS as exc:
+        raise _damaged(name) from exc
     return image
+
+
+def _damaged(name: str) -> InputError:
+    return InputError(
+        f"{name} is damaged: its image data is cut short or cannot be decoded",
+        hint="Export the picture again as PNG, JPEG or GIF.",
+    )
 
 
 def is_animated(image: Image.Image) -> bool:
@@ -125,10 +142,16 @@ def animation_frames(
             states = _frame_states(image, name, wanted, limits, cancel)
     except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
         raise LimitExceededError(f"a frame of {name} has too many pixels to decode safely") from exc
+    except DECODE_ERRORS as exc:
+        raise _damaged(name) from exc
     for index, time_s in evenly(states, limits.video_max_frames):
         cancel.raise_if_cancelled()
-        image.seek(index)
-        yield DecodedFrame(index, time_s, image.convert("RGB"))
+        try:
+            image.seek(index)
+            frame = image.convert("RGB")
+        except DECODE_ERRORS as exc:
+            raise _damaged(name) from exc
+        yield DecodedFrame(index, time_s, frame)
 
 
 def _frame_states(
