@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from typing import Annotated, NoReturn
@@ -221,6 +222,42 @@ def mcp(env_file: EnvFileOption = None) -> None:
     except HulansiaoError as exc:
         fail(exc)
     create_server(AuditService(options=engine_options(settings))).run(transport="stdio")
+
+
+@app.command()
+def doctor(
+    as_json: Annotated[bool, typer.Option("--json", help="Print the checks as JSON.")] = False,
+    env_file: EnvFileOption = None,
+) -> None:
+    """Check this installation: Python, settings, data home, LLM keys, fonts and extras."""
+    from hulansiao.service.doctor import run_checks
+
+    settings: Settings | None = None
+    error: HulansiaoError | None = None
+    try:
+        settings = settings_from(env_file)
+    except HulansiaoError as exc:
+        error = exc
+    checks = run_checks(settings, env_file=env_file or default_env_file(), settings_error=error)
+    failed = any(check.status == "fail" for check in checks)
+    if as_json:
+        typer.echo(
+            json.dumps({"ok": not failed, "checks": [c.as_dict() for c in checks]}, indent=2)
+        )
+        raise typer.Exit(1 if failed else 0)
+    colours = {"ok": "green", "warn": "yellow", "fail": "red"}
+    table = Table(show_header=True, header_style="bold")
+    table.add_column("Check")
+    table.add_column("Status")
+    table.add_column("Detail", overflow="fold")
+    for check in checks:
+        status = f"[{colours[check.status]}]{check.status}[/{colours[check.status]}]"
+        table.add_row(check.name, status, escape(check.detail))
+    out_console.print(table)
+    for check in checks:
+        if check.hint and check.status != "ok":
+            out_console.print(f"[bold]{check.name}[/bold]: {escape(check.hint)}")
+    raise typer.Exit(1 if failed else 0)
 
 
 def main() -> None:

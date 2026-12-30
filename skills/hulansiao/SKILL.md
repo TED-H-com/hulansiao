@@ -27,6 +27,8 @@ With hulansiao installed, the command is `hulansiao check <target> -f json,md -o
   human-readable version. `hulan-report.html` is self-contained; `hulan-card.png` is a share card.
 - Exit codes: `0` audited (whatever the score), `2` bad input, `3` configuration error,
   `4` network error, `5` timeout, `6` missing optional dependency, `130` cancelled.
+- `hulansiao doctor` checks the installation (settings, which keys are set, fonts, extras)
+  and exits 1 when something needed is broken; `--json` gives the same as JSON.
 - API keys and settings come from environment variables or `~/.config/hulansiao/.env`
   (see `.env.example`); `--env-file PATH` picks another file. Never put keys on the command line.
 

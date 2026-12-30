@@ -1,0 +1,193 @@
+"""Environment checks behind `hulansiao doctor`: what works on this machine and how to fix the rest.
+
+Checks only look: nothing is created, downloaded or sent anywhere, and API keys are reported
+as set or not set, never shown.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import sys
+from collections.abc import Callable, Mapping
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Final, Literal
+
+from hulansiao import __version__
+from hulansiao.core.errors import HulansiaoError
+from hulansiao.report.card import find_font
+from hulansiao.service.config import PROVIDER_ENDPOINTS, Settings
+
+Status = Literal["ok", "warn", "fail"]
+MIN_PYTHON: Final = (3, 12)
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    status: Status
+    detail: str
+    hint: str | None = None
+
+    def as_dict(self) -> dict[str, str | None]:
+        return asdict(self)
+
+
+def _python() -> Check:
+    version = ".".join(str(part) for part in sys.version_info[:3])
+    if sys.version_info[:2] >= MIN_PYTHON:
+        return Check("python", "ok", f"Python {version} ({sys.executable})")
+    return Check(
+        "python", "fail", f"Python {version}", hint="hulansiao needs Python 3.12 or later."
+    )
+
+
+def _settings(env_file: Path, error: HulansiaoError | None) -> Check:
+    source = f"{env_file}" if env_file.is_file() else f"environment only ({env_file} not found)"
+    if error is not None:
+        return Check("settings", "fail", f"{error.message} [{source}]", hint=error.hint)
+    return Check("settings", "ok", f"loaded from {source}")
+
+
+def _writable_dir(path: Path) -> tuple[bool, Path]:
+    """Whether `path` exists as a writable directory or could be created; the dir checked."""
+    probe = path
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    return probe.is_dir() and os.access(probe, os.W_OK | os.X_OK), probe
+
+
+def _data_home(settings: Settings) -> Check:
+    ok, probe = _writable_dir(settings.home)
+    state = "exists" if settings.home.is_dir() else "created on first use"
+    if ok:
+        return Check("data home", "ok", f"{settings.home} ({state})")
+    return Check(
+        "data home",
+        "fail",
+        f"{settings.home}: {probe} is not writable",
+        hint="Point HULANSIAO_HOME at a writable directory.",
+    )
+
+
+def _font(env: Mapping[str, str]) -> Check:
+    spec = find_font(env)
+    if spec is not None:
+        index = f" (face {spec.index})" if spec.index else ""
+        return Check("share card font", "ok", f"{spec.path}{index}")
+    return Check(
+        "share card font",
+        "warn",
+        "no font with CJK glyphs found; Chinese text on hulan-card.png would be dropped",
+        hint="Install Noto Sans CJK (Debian/Ubuntu: fonts-noto-cjk) or set HULANSIAO_FONT.",
+    )
+
+
+def _llm(settings: Settings) -> Check:
+    if settings.llm_provider is None:
+        return Check("LLM second stage", "ok", "off: deterministic checks only (HULANSIAO_LLM)")
+    provider = settings.provider()
+    if provider is None:
+        return Check("LLM second stage", "fail", f"unknown provider {settings.llm_provider}")
+    where = f"{provider.name}, model {provider.model}, {provider.base_url}"
+    if provider.configured:
+        key = "no key needed" if provider.api_key is None else "API key set"
+        return Check("LLM second stage", "ok", f"{where} ({key})")
+    variable = PROVIDER_ENDPOINTS[provider.name][0] or f"{provider.name.upper()}_API_KEY"
+    return Check(
+        "LLM second stage",
+        "fail",
+        f"{where}: {variable} is not set",
+        hint=f"Set {variable} in the environment or the .env file, or set HULANSIAO_LLM=none.",
+    )
+
+
+def _lookups(settings: Settings) -> Check:
+    if settings.mock_upstream:
+        return Check(
+            "lookups",
+            "warn",
+            f"every external call goes to the mock upstream at {settings.mock_upstream}",
+            hint="Unset HULANSIAO_MOCK_UPSTREAM for real lookups.",
+        )
+    if settings.offline:
+        return Check("lookups", "ok", "offline: scholarly, fact-check and page lookups are skipped")
+    sources = ["scholarly APIs", "page fetches"]
+    sources.append("Cofacts" if settings.cofacts_app_id else "Cofacts off (no COFACTS_APP_ID)")
+    return Check("lookups", "ok", "online: " + ", ".join(sources))
+
+
+def _mbfc(settings: Settings) -> Check:
+    if settings.mbfc_csv is None:
+        return Check("source ratings", "ok", "none loaded (HULANSIAO_MBFC_CSV not set)")
+    if settings.mbfc_csv.is_file():
+        return Check("source ratings", "ok", f"user-supplied CSV {settings.mbfc_csv}")
+    return Check(
+        "source ratings",
+        "fail",
+        f"HULANSIAO_MBFC_CSV points at {settings.mbfc_csv}, which does not exist",
+        hint="Fix the path or unset HULANSIAO_MBFC_CSV.",
+    )
+
+
+def _extra(name: str, modules: tuple[str, ...], purpose: str) -> Check:
+    missing = [module for module in modules if importlib.util.find_spec(module) is None]
+    if not missing:
+        return Check(f"{name} extra", "ok", f"installed ({purpose})")
+    return Check(
+        f"{name} extra",
+        "warn",
+        f"not installed: {', '.join(missing)} ({purpose} unavailable)",
+        hint=f"Install with the extra: uv tool install 'hulansiao[{name}]'.",
+    )
+
+
+def playwright_browsers_dir(env: Mapping[str, str]) -> Path:
+    """Where Playwright keeps downloaded browsers (PLAYWRIGHT_BROWSERS_PATH or the OS cache)."""
+    configured = env.get("PLAYWRIGHT_BROWSERS_PATH", "").strip()
+    if configured and configured != "0":
+        return Path(configured).expanduser()
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches" / "ms-playwright"
+    if sys.platform == "win32":
+        return Path(env.get("LOCALAPPDATA", str(Path.home()))) / "ms-playwright"
+    return Path(env.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "ms-playwright"
+
+
+def _browser(env: Mapping[str, str]) -> Check:
+    check = _extra("browser", ("playwright",), "screenshots of pages and logged-in profiles")
+    if check.status != "ok":
+        return check
+    browsers = playwright_browsers_dir(env)
+    if any(browsers.glob("chromium*")):
+        return Check("browser extra", "ok", f"Playwright with Chromium in {browsers}")
+    return Check(
+        "browser extra",
+        "warn",
+        f"Playwright is installed but no Chromium was found in {browsers}",
+        hint="Run: playwright install chromium",
+    )
+
+
+def run_checks(
+    settings: Settings | None,
+    *,
+    env_file: Path,
+    settings_error: HulansiaoError | None = None,
+    env: Mapping[str, str] | None = None,
+) -> list[Check]:
+    """All checks in display order. `settings` is None when loading them failed."""
+    source = os.environ if env is None else env
+    checks = [
+        Check("hulansiao", "ok", f"version {__version__}"),
+        _python(),
+        _settings(env_file, settings_error),
+    ]
+    if settings is not None:
+        per_settings: tuple[Callable[[Settings], Check], ...] = (_data_home, _llm, _lookups, _mbfc)
+        checks.extend(check(settings) for check in per_settings)
+    checks.append(_font(source))
+    checks.append(_extra("ocr", ("rapidocr", "onnxruntime"), "text in screenshots and video"))
+    checks.append(_browser(source))
+    return checks
