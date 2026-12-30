@@ -44,8 +44,8 @@ from hulansiao.core.router import Target, route
 from hulansiao.report.card import Layout, render_card
 from hulansiao.report.html import render_html
 from hulansiao.report.markdown import render_markdown
-from hulansiao.service.audit import AuditService
-from hulansiao.service.config import LLM_PROVIDERS, Settings, engine_options
+from hulansiao.service.compose import build_service
+from hulansiao.service.config import LLM_PROVIDERS, Settings
 from hulansiao.web.jobs import (
     TERMINAL_EVENTS,
     Job,
@@ -206,7 +206,7 @@ async def save_upload(upload: UploadFile, limit: int) -> tuple[Path, Path]:
 
 def default_runner(settings: Settings, limits: Limits) -> Runner:
     """Run each job through one shared, stateless AuditService built from the settings."""
-    service = AuditService(limits=limits, options=engine_options(settings))
+    service = build_service(settings, limits=limits)
 
     def run(job: Job) -> AuditReport:
         return service.audit_target(job.target, progress=JobProgress(job), cancel=job.cancel)

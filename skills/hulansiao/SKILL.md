@@ -23,6 +23,7 @@ With hulansiao installed, the command is `hulansiao check <target> -f json,md -o
   post (quote it).
 - `-f/--format` takes any of `html,json,md,png` (default: all four). `-o/--out` is the output
   directory (default `hulansiao-out`). `--card portrait` renders a portrait share card.
+  `--timeout SECONDS` stops a long audit (default 600; `0` for no limit).
 - Read `hulansiao-out/hulan-report.json` for the full result and `hulan-report.md` for a
   human-readable version. `hulan-report.html` is self-contained; `hulan-card.png` is a share card.
 - Exit codes: `0` audited (whatever the score), `2` bad input, `3` configuration error,

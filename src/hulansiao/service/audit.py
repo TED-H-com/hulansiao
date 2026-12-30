@@ -7,6 +7,7 @@ OCR, clone, page capture) are injected here and reach engines only through core.
 from __future__ import annotations
 
 import tempfile
+import threading
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -14,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from hulansiao.core.assemble import assemble_report
-from hulansiao.core.errors import UnsupportedTargetError
+from hulansiao.core.errors import AuditCancelledError, AuditTimeoutError, UnsupportedTargetError
 from hulansiao.core.limits import DEFAULT_LIMITS, Limits
 from hulansiao.core.models import ENGINE_FOR_KIND, AuditReport, EngineId, StageRecord, StageStatus
 from hulansiao.core.ports import (
@@ -31,7 +32,7 @@ from hulansiao.core.ports import (
     SystemClock,
 )
 from hulansiao.core.router import Target, route
-from hulansiao.engines.base import Engine, EngineContext
+from hulansiao.engines.base import Engine, EngineContext, EngineResult
 
 
 def engine_for(engine_id: EngineId) -> Engine:
@@ -55,12 +56,39 @@ class Adapters:
     capturer: PageCapturer | None = None
 
 
+class _Deadline:
+    """Cancels the audit's token when the time limit passes; engines stop at their next check."""
+
+    def __init__(self, token: CancelToken, seconds: float | None) -> None:
+        self.seconds = seconds
+        self.expired = False
+        self._token = token
+        self._timer: threading.Timer | None = None
+        if seconds is not None:
+            self._timer = threading.Timer(seconds, self._expire)
+            self._timer.daemon = True
+            self._timer.name = "hulansiao-deadline"
+            self._timer.start()
+
+    def _expire(self) -> None:
+        if self._token.cancelled:  # cancelled by the user first: keep that reason
+            return
+        self.expired = True
+        self._token.cancel(f"time limit of {self.seconds:g} s reached")
+
+    def stop(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+
+
 @dataclass(frozen=True)
 class AuditService:
     clock: Clock = field(default_factory=SystemClock)
     limits: Limits = DEFAULT_LIMITS
     options: Mapping[str, str] = field(default_factory=dict)
     adapters: Adapters = field(default_factory=Adapters)
+    #: Wall-clock limit for one audit in seconds; None means no limit.
+    timeout_s: float | None = None
 
     def audit(
         self,
@@ -93,25 +121,22 @@ class AuditService:
         records = list(stages or [])
         engine_id = ENGINE_FOR_KIND[target.kind]
         engine = engine_for(engine_id)
-        with tempfile.TemporaryDirectory(prefix="hulansiao-") as workdir:
-            ctx = EngineContext(
-                workdir=Path(workdir),
-                clock=self.clock,
-                limits=self.limits,
-                progress=progress or NullProgress(),
-                cancel=cancel or CancelToken(),
-                fetcher=self.adapters.fetcher,
-                llm=self.adapters.llm,
-                ocr=self.adapters.ocr,
-                frames=self.adapters.frames,
-                cloner=self.adapters.cloner,
-                capturer=self.adapters.capturer,
-                options=self.options,
+        token = cancel or CancelToken()
+        deadline = _Deadline(token, self.timeout_s)
+        try:
+            result, records = self._analyze(
+                engine, engine_id, target, token=token, progress=progress, records=records
             )
-            tick = time.perf_counter()
-            result = engine.analyze(target, ctx)
-            records.append(_stage(engine_id.value, f"{len(result.findings)} findings", tick))
-            records.extend(result.stages)
+        except AuditCancelledError as exc:
+            if deadline.expired:
+                raise AuditTimeoutError(
+                    f"the audit was stopped after {self.timeout_s:g} s",
+                    hint="Raise the limit with --timeout or HULANSIAO_AUDIT_TIMEOUT "
+                    "(0 for none), or audit a smaller target.",
+                ) from exc
+            raise
+        finally:
+            deadline.stop()
         return assemble_report(
             target=target,
             engine=engine_id,
@@ -126,6 +151,40 @@ class AuditService:
             sha256=result.target_sha256,
             size=result.target_size,
         )
+
+    def _analyze(
+        self,
+        engine: Engine,
+        engine_id: EngineId,
+        target: Target,
+        *,
+        token: CancelToken,
+        progress: ProgressSink | None,
+        records: list[StageRecord],
+    ) -> tuple[EngineResult, list[StageRecord]]:
+        with tempfile.TemporaryDirectory(prefix="hulansiao-") as workdir:
+            ctx = EngineContext(
+                workdir=Path(workdir),
+                clock=self.clock,
+                limits=self.limits,
+                progress=progress or NullProgress(),
+                cancel=token,
+                fetcher=self.adapters.fetcher,
+                llm=self.adapters.llm,
+                ocr=self.adapters.ocr,
+                frames=self.adapters.frames,
+                cloner=self.adapters.cloner,
+                capturer=self.adapters.capturer,
+                options=self.options,
+            )
+            tick = time.perf_counter()
+            result = engine.analyze(target, ctx)
+        records = [
+            *records,
+            _stage(engine_id.value, f"{len(result.findings)} findings", tick),
+            *result.stages,
+        ]
+        return result, records
 
 
 def _stage(

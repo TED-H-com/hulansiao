@@ -145,3 +145,17 @@ def test_default_env_file_is_per_user_not_cwd(tmp_path: Path) -> None:
 
     assert default_env_file({"XDG_CONFIG_HOME": str(tmp_path)}) == tmp_path / "hulansiao" / ".env"
     assert default_env_file({}).parts[-3:] == (".config", "hulansiao", ".env")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("", 600.0), ("30", 30.0), ("2.5", 2.5), ("0", None), ("none", None), ("OFF", None)],
+)
+def test_audit_timeout_values(value: str, expected: float | None) -> None:
+    assert load_settings({"HULANSIAO_AUDIT_TIMEOUT": value}).audit_timeout_s == expected
+
+
+@pytest.mark.parametrize("value", ["soon", "-5", "inf", "nan"])
+def test_audit_timeout_rejects_nonsense(value: str) -> None:
+    with pytest.raises(ConfigError, match="HULANSIAO_AUDIT_TIMEOUT must be a number of seconds"):
+        load_settings({"HULANSIAO_AUDIT_TIMEOUT": value})

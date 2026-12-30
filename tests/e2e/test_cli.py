@@ -157,3 +157,14 @@ def test_summary_lists_findings_with_their_evidence_locations(tmp_path: Path) ->
     row = next(line for line in result.stdout.splitlines() if "Printed page numbers" in line)
     assert "slide 15" in row
     assert "slide 16" in row
+
+
+def test_timeout_option(tmp_path: Path) -> None:
+    (tmp_path / "deck.pptx").write_bytes(build_deck(numbered(20, skip=range(16, 20))))
+    stopped = _run("check", "deck.pptx", "-q", "--timeout", "0.001", cwd=tmp_path)
+    assert stopped.returncode == 5
+    assert "error (timeout): the audit was stopped after 0.001 s" in stopped.stderr
+    unlimited = _run("check", "deck.pptx", "-q", "--timeout", "0", "-f", "json", cwd=tmp_path)
+    assert unlimited.returncode == 0, unlimited.stderr
+    negative = _run("check", "deck.pptx", "--timeout", "-1", cwd=tmp_path)
+    assert negative.returncode == 2

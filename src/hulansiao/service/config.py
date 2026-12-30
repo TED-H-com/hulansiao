@@ -47,6 +47,9 @@ SERVICE_URLS: Final[dict[str, str]] = {
     "mygopen": "https://www.mygopen.com",
 }
 
+#: Seconds one audit may run before it is stopped (HULANSIAO_AUDIT_TIMEOUT; 0 or none = no limit).
+DEFAULT_AUDIT_TIMEOUT_S: Final = 600.0
+
 _TRUE: Final = frozenset({"1", "true", "yes", "on"})
 _FALSE: Final = frozenset({"0", "false", "no", "off", ""})
 
@@ -74,6 +77,7 @@ class Settings:
     cofacts_app_id: str | None = None
     mbfc_csv: Path | None = None
     contact_email: str | None = field(default=None, repr=False)
+    audit_timeout_s: float | None = DEFAULT_AUDIT_TIMEOUT_S
     user_agent: str = f"hulansiao/{__version__} (+https://github.com/TED-H-com/hulansiao)"
 
     @property
@@ -100,6 +104,21 @@ def _flag(env: Mapping[str, str], name: str) -> bool:
 def _optional(env: Mapping[str, str], name: str) -> str | None:
     value = env.get(name, "").strip()
     return value or None
+
+
+def _timeout(env: Mapping[str, str], name: str) -> float | None:
+    value = env.get(name, "").strip().lower()
+    if not value:
+        return DEFAULT_AUDIT_TIMEOUT_S
+    if value in {"0", "none", "off"}:
+        return None
+    try:
+        seconds = float(value)
+    except ValueError:
+        seconds = -1.0
+    if not 0 < seconds < float("inf"):
+        raise ConfigError(f"{name} must be a number of seconds, 0 or none, not {value!r}")
+    return seconds
 
 
 def default_env_file(env: Mapping[str, str] | None = None) -> Path:
@@ -216,4 +235,5 @@ def load_settings(env: Mapping[str, str] | None = None, *, dotenv: Path | None =
         cofacts_app_id=_optional(merged, "COFACTS_APP_ID"),
         mbfc_csv=Path(mbfc).expanduser() if mbfc else None,
         contact_email=_optional(merged, "HULANSIAO_CONTACT_EMAIL"),
+        audit_timeout_s=_timeout(merged, "HULANSIAO_AUDIT_TIMEOUT"),
     )

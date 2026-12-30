@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, NoReturn
 
@@ -20,8 +21,8 @@ from hulansiao.report import files as report_files
 from hulansiao.report.anchors import short_citation
 from hulansiao.report.card import Layout
 from hulansiao.report.labels import BAND_LABELS, SEVERITY_LABELS
-from hulansiao.service.audit import AuditService
-from hulansiao.service.config import Settings, default_env_file, engine_options, load_settings
+from hulansiao.service.compose import build_service
+from hulansiao.service.config import Settings, default_env_file, load_settings
 
 #: Findings listed in the terminal summary; the report files hold all of them.
 SUMMARY_ROWS = 10
@@ -146,6 +147,15 @@ def check(
         str,
         typer.Option("--card", help="Share card layout: landscape (1200x630) or portrait."),
     ] = "landscape",
+    timeout: Annotated[
+        float | None,
+        typer.Option(
+            "--timeout",
+            min=0,
+            help="Stop the audit after this many seconds; 0 for no limit "
+            "(default: HULANSIAO_AUDIT_TIMEOUT or 600).",
+        ),
+    ] = None,
     env_file: EnvFileOption = None,
 ) -> None:
     """Audit one target and write hulan-report.{html,json,md} and hulan-card.png."""
@@ -154,7 +164,9 @@ def check(
     progress = None if quiet else ConsoleProgress(err_console)
     try:
         settings = settings_from(env_file)
-        service = AuditService(options=engine_options(settings))
+        if timeout is not None:
+            settings = replace(settings, audit_timeout_s=timeout or None)
+        service = build_service(settings)
         report = service.audit(target, base_dir=Path.cwd(), progress=progress)
     except HulansiaoError as exc:
         fail(exc)
@@ -221,7 +233,7 @@ def mcp(env_file: EnvFileOption = None) -> None:
         settings = settings_from(env_file)
     except HulansiaoError as exc:
         fail(exc)
-    create_server(AuditService(options=engine_options(settings))).run(transport="stdio")
+    create_server(build_service(settings)).run(transport="stdio")
 
 
 @app.command()
