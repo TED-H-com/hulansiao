@@ -445,6 +445,65 @@ def test_levels_and_flows_that_disagree_are_still_reported(tmp_path: Path) -> No
     ]
 
 
+@pytest.mark.parametrize(
+    ("text", "qualifiers"),
+    [
+        ("2025 年營收增加 800 萬元", {"net change in"}),
+        ("2025 年營收成長了 800 萬元", {"net change in"}),
+        ("2025 年營收減少 300 萬元", {"net change in"}),
+        ("2025 revenue increased by NT$ 8M", {"net change in"}),
+        ("2025 revenue: NT$ 38M, an increase of NT$ 8M", {"net change in"}),
+        # The level reached.
+        ("2025 年營收成長至 3,800 萬元", set()),
+        ("2025 年營收增加到 3,800 萬元", set()),
+        ("2025 年營收年增 27% 達 3,800 萬元", set()),
+        ("2025 revenue grew to NT$ 38M", set()),
+        ("2025 revenue increased 27% to NT$ 38M", set()),
+    ],
+)
+def test_how_much_a_level_moved_is_not_the_level_it_reached(
+    text: str, qualifiers: set[str]
+) -> None:
+    _, table = _read(SlideSpec("2025 results", body=text))
+    last = [f for f in table.facts if f.metric is Metric.REVENUE][-1]
+    assert (last.aspect, last.qualifiers) == (Aspect.LEVEL, frozenset(qualifiers))
+
+
+@pytest.mark.parametrize(
+    "specs",
+    [
+        pytest.param([COMPANY_ZH, SlideSpec("成長", body="2025 年營收增加 800 萬元")], id="zh"),
+        pytest.param(
+            [COMPANY_EN, SlideSpec("Growth", body="2025 revenue increased by NT$ 8M")], id="en"
+        ),
+        pytest.param(
+            [COMPANY_ZH, SlideSpec("成長", body="2025 年營收減少 300 萬元")], id="decrease"
+        ),
+        pytest.param(
+            [
+                SlideSpec("損益", body="2025 年淨虧損 1,200 萬元"),
+                SlideSpec("改善", body="2025 年虧損減少 500 萬元"),
+            ],
+            id="loss",
+        ),
+        pytest.param(
+            [SlideSpec("會員", body=MEMBERS_GROWTH + "2025 年會員增加 2 萬人")], id="members"
+        ),
+    ],
+)
+def test_how_much_a_level_moved_is_not_compared_with_the_level(
+    specs: list[SlideSpec], tmp_path: Path
+) -> None:
+    assert not _engine_findings(tmp_path, *specs)
+
+
+def test_the_level_reached_after_a_change_is_still_compared(tmp_path: Path) -> None:
+    reached = SlideSpec("成長", body="2025 年營收增加 800 萬元至 3,000 萬元")
+    assert _engine_findings(tmp_path, COMPANY_ZH, reached) == [
+        "pptx.cross_slide: Slides 1 and 2 give different revenue for 2025: 3,800萬 vs 3,000萬"
+    ]
+
+
 def test_short_samples_and_annualized_figures() -> None:
     _, table = _read(SlideSpec("快閃店", body="8 天快閃活動營收 96 萬元，年化 4,380 萬元"))
     sample = _one(table, Metric.REVENUE, value=Decimal(960_000))

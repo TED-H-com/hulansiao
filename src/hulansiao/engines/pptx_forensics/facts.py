@@ -336,9 +336,19 @@ _POWERS: Final = {
     "billions": 9,
 }
 _CADENCE_WORDS: Final = {Cue.MONTHLY: "monthly", Cue.DAILY: "daily"}
+#: The qualifier of a figure for how much a level moved: 淨增 2 萬人, 營收增加 800 萬元.
+_NET_CHANGE: Final = "net change in"
 #: Qualifiers of figures for what a period brought in (新增會員, "new members") and for what
 #: it added net of what it lost (淨增, "net adds"): flows, not the level reached.
-_FLOW_WORDS: Final = {Cue.ADDED: "new", Cue.NET_ADDED: "net change in"}
+_FLOW_WORDS: Final = {Cue.ADDED: "new", Cue.NET_ADDED: _NET_CHANGE}
+#: What may stand between a word of change and the amount it changed by: 增加 2 萬人, 成長了
+#: 800 萬元, "increased by 20,000", "an increase of NT$ 8M". 至, 到, 達 and "to" lead to the
+#: level reached instead.
+_CHANGED_BY: Final = re.compile(
+    r"\s*:?\s*(?:了\s*)?(?:(?:by|of)\s+)?"
+    r"(?:(?:about|around|roughly|nearly|almost|approximately)\s+|[約近逾]\s*)?",
+    re.IGNORECASE,
+)
 
 
 def _power(word: str | None) -> int:
@@ -1162,6 +1172,21 @@ def _flows(cues: set[Cue]) -> frozenset[str]:
     return frozenset(word for cue, word in _FLOW_WORDS.items() if cue in cues)
 
 
+def _changed_by(analysis: _Analysis, quantity: Quantity) -> bool:
+    """A word of change governs the figure: 會員增加 2 萬人, "revenue increased by NT$ 8M".
+
+    Such a figure is how much the level moved, not the level reached (增加至 7 萬人, "grew to
+    NT$ 38M"), so it is not compared with the levels.
+    """
+    return any(
+        hit.label in {Cue.UP.value, Cue.DOWN.value}
+        and 0 <= quantity.start - hit.end <= _REACH
+        and _CHANGED_BY.fullmatch(normalize_width(analysis.text[hit.end : quantity.start]))
+        is not None
+        for hit in analysis.cues
+    )
+
+
 def _qualifiers(
     analysis: _Analysis,
     metric_hit: TermHit | None,
@@ -1576,6 +1601,8 @@ class _Extractor:
         qualifiers = _qualifiers(
             analysis, segment_hit, quantity, cues, annualized=annualized, entity=entity
         )
+        if reading.aspect is Aspect.LEVEL and _changed_by(analysis, quantity):
+            qualifiers |= {_NET_CHANGE}
         self.add(
             Fact(
                 metric=metric,
