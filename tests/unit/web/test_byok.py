@@ -22,7 +22,7 @@ from hulansiao.mock_upstream.server import create_app as create_mock_upstream
 from hulansiao.service.adapters import MOCK_UPSTREAM_KEY, usable_provider
 from hulansiao.service.config import load_settings
 from hulansiao.web.app import WebConfig, create_app
-from hulansiao_testkit.decks import SlideSpec, build_deck
+from hulansiao_testkit.decks import claims_deck
 from hulansiao_testkit.upstream import asgi_handler
 
 BASE = "http://127.0.0.1:8790"
@@ -31,21 +31,12 @@ KEY = "byok-web-key-fictional-8152"
 MODEL = "fictional-model-9"
 OWN = {"X-Hulansiao-LLM": "openai", "X-Hulansiao-LLM-Key": KEY, "X-Hulansiao-LLM-Model": MODEL}
 MOCK_HOST = "mock.test"
-SLIDES = (
-    SlideSpec("Lumen Pastry Robotics", body="Robotic lamination for small bakeries", printed="1"),
-    SlideSpec(
-        "Traction",
-        body="Monthly orders grew 400% in 2026\nWe are the fastest-growing bakery robot maker",
-        printed="2",
-    ),
-    SlideSpec("Team", body="Founded in 2025 by two pastry engineers", printed="5"),
-)
 PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
 
 @pytest.fixture(scope="module")
 def deck() -> bytes:
-    return build_deck(SLIDES, title="Lumen Pastry Robotics seed deck")
+    return claims_deck()
 
 
 @pytest.fixture

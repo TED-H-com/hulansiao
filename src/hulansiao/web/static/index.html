@@ -39,6 +39,37 @@
     </div>
   </form>
 </dialog>
+<dialog id="drawer" class="drawer" aria-labelledby="drawer-heading drawer-title">
+  <div class="drawer-head">
+    <h2 id="drawer-heading" data-i18n="interrogate">Interrogate this flaw</h2>
+    <button type="button" id="drawer-close" class="ghost small" data-i18n="close">Close</button>
+  </div>
+  <div id="drawer-finding" class="drawer-finding">
+    <div id="drawer-pills"></div>
+    <h3 id="drawer-title"></h3>
+    <h4 data-i18n="claim">Claim</h4>
+    <blockquote id="drawer-claim"></blockquote>
+    <h4 data-i18n="evidence">Evidence</h4>
+    <ul id="drawer-evidence" class="evidence"></ul>
+  </div>
+  <form id="drawer-form" autocomplete="off" novalidate>
+    <label for="drawer-question" data-i18n="question">Your question</label>
+    <textarea id="drawer-question" rows="3" maxlength="2000" aria-describedby="drawer-question-hint"></textarea>
+    <p id="drawer-question-hint" class="muted fine hint"></p>
+    <div class="modal-actions">
+      <button type="submit" id="drawer-ask" class="primary" data-i18n="ask">Ask</button>
+      <button type="button" id="drawer-stop" class="ghost" data-i18n="stop" disabled>Stop</button>
+      <span class="spacer"></span>
+      <button type="button" id="drawer-key" class="ghost" aria-haspopup="dialog" aria-controls="key-dialog" data-i18n="key_button">LLM key</button>
+    </div>
+  </form>
+  <section class="answer" aria-labelledby="drawer-answer-label">
+    <h4 id="drawer-answer-label" data-i18n="answer_label">LLM answer · probabilistic, needs human review</h4>
+    <p id="drawer-status" class="muted fine" role="status"></p>
+    <div id="drawer-answer" class="answer-text" aria-busy="false"></div>
+    <p id="drawer-error" class="error" role="alert" hidden></p>
+  </section>
+</dialog>
 <main>
   <section class="hero">
     <h1 data-i18n="headline">Drop anything. Get evidence, not vibes.</h1>

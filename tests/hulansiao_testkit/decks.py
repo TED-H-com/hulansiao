@@ -384,3 +384,20 @@ def numbered(count: int, *, skip: Sequence[int] = (), first_page: int = 1) -> li
             specs.append(SlideSpec(title=f"Topic {page}", body=f"Point {page}", printed=str(page)))
         page += 1
     return specs
+
+
+def claims_deck(title: str = "Lumen Pastry Robotics seed deck") -> bytes:
+    """A short fictional seed deck with figures an LLM review picks up, and printed page numbers
+    that jump from 2 to 5, so the deterministic engine has a finding as well."""
+    slides = (
+        SlideSpec(
+            "Lumen Pastry Robotics", body="Robotic lamination for small bakeries", printed="1"
+        ),
+        SlideSpec(
+            "Traction",
+            body="Monthly orders grew 400% in 2026\nWe are the fastest-growing bakery robot maker",
+            printed="2",
+        ),
+        SlideSpec("Team", body="Founded in 2025 by two pastry engineers", printed="5"),
+    )
+    return build_deck(slides, title=title)

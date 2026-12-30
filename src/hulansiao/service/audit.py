@@ -50,7 +50,7 @@ from hulansiao.core.ports import (
 )
 from hulansiao.core.router import Target, route
 from hulansiao.engines import adversarial
-from hulansiao.engines.base import Engine, EngineContext, EngineResult, dedupe
+from hulansiao.engines.base import AuditMaterial, Engine, EngineContext, EngineResult, dedupe
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +122,16 @@ class _Deadline:
 
 
 @dataclass(frozen=True)
+class AuditOutcome:
+    """A finished audit: its report, and the material its engine prepared for an LLM (None
+    when the engine prepares none). Questions about the report's findings are answered from
+    this material, so it is kept only as long as the caller keeps the outcome."""
+
+    report: AuditReport
+    material: AuditMaterial | None = None
+
+
+@dataclass(frozen=True)
 class AuditService:
     clock: Clock = field(default_factory=SystemClock)
     limits: Limits = DEFAULT_LIMITS
@@ -164,6 +174,20 @@ class AuditService:
         cancel: CancelToken | None = None,
         stages: list[StageRecord] | None = None,
     ) -> AuditReport:
+        return self.audit_outcome(
+            target, started_at=started_at, progress=progress, cancel=cancel, stages=stages
+        ).report
+
+    def audit_outcome(
+        self,
+        target: Target,
+        *,
+        started_at: datetime | None = None,
+        progress: ProgressSink | None = None,
+        cancel: CancelToken | None = None,
+        stages: list[StageRecord] | None = None,
+    ) -> AuditOutcome:
+        """As audit_target, and keep the material the engine prepared for the LLM stage."""
         started_at = started_at or self.clock.now()
         records = list(stages or [])
         engine_id = ENGINE_FOR_KIND[target.kind]
@@ -204,7 +228,7 @@ class AuditService:
             sha256=result.target_sha256,
             size=result.target_size,
         )
-        return self._archive(report)
+        return AuditOutcome(self._archive(report), result.material)
 
     def _archive(self, report: AuditReport) -> AuditReport:
         """Save to the history. A failure becomes a notice on the report, not a failed audit."""

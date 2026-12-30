@@ -1,0 +1,47 @@
+"""Questions about one finding of a finished audit, answered by an LLM from the material the
+audit's engine prepared (engines.adversarial.interrogate).
+
+The material is held only by the AuditOutcome the caller keeps; a report read back from the
+history has none, so its findings cannot be asked about without auditing the target again.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Final
+
+from hulansiao.core.errors import InputError, NotFoundError, NotReadyError
+from hulansiao.core.ports import LLMClient
+from hulansiao.engines import adversarial
+from hulansiao.service.audit import AuditOutcome
+
+MAX_QUESTION_CHARS: Final = adversarial.MAX_QUESTION_CHARS
+RUN_AGAIN: Final = "Run the audit again to ask about its findings."
+
+
+class NoLLMError(InputError):
+    """No LLM can answer: the server has no provider and the request brought no key."""
+
+    code = "no_llm"
+    http_status = 409
+
+
+def ask(outcome: AuditOutcome, finding_id: str, question: str, llm: LLMClient) -> Iterator[str]:
+    """The answer's text as the LLM streams it; nothing is sent before the first piece is
+    asked for. The answer is probabilistic and needs human review.
+
+    Raises NotFoundError for a finding the report does not have, NotReadyError when the engine
+    kept no material, and InputError for an empty or over-long question.
+    """
+    finding = next((f for f in outcome.report.findings if f.id == finding_id), None)
+    if finding is None:
+        raise NotFoundError(
+            "this report has no finding with that id",
+            hint="Open the report again and ask from one of its finding cards.",
+        )
+    if outcome.material is None:
+        raise NotReadyError(
+            f"the {outcome.report.engine.value} engine keeps no material to answer questions from",
+            hint="Read the finding's evidence anchors instead.",
+        )
+    return adversarial.interrogate(finding, question, outcome.material, llm)

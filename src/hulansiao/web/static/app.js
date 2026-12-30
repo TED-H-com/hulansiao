@@ -46,6 +46,18 @@ const I18N = {
     forget: "Forget key",
     close: "Close",
     save: "Save",
+    interrogate: "Interrogate this flaw",
+    question: "Your question",
+    question_hint: (n) => `Up to ${n} characters. The question goes to the LLM together with this finding and the audited material it points at.`,
+    ask: "Ask",
+    stop: "Stop",
+    answer_label: "LLM answer · probabilistic, needs human review",
+    answering: "The LLM is answering…",
+    answered: (provider, model) => `Answered by ${provider} ${model}. Check it against the evidence before relying on it.`,
+    stopped: "Stopped. The answer above is incomplete.",
+    question_empty: "Type a question about this finding first.",
+    no_llm: "No LLM is set up. Add your own key with the LLM key button, or start hulansiao serve with HULANSIAO_LLM set.",
+    cut_off: "The answer was cut off: the connection to the local server closed.",
   },
   zh: {
     headline: "丟進來就好。給你證據，不給感覺。",
@@ -91,6 +103,18 @@ const I18N = {
     forget: "忘記金鑰",
     close: "關閉",
     save: "儲存",
+    interrogate: "追問這個漏洞",
+    question: "你的問題",
+    question_hint: (n) => `最多 ${n} 個字元。問題會連同這個發現及其指向的查核內容一起送給 LLM。`,
+    ask: "提問",
+    stop: "停止",
+    answer_label: "LLM 回答・機率性推論，需人工複核",
+    answering: "LLM 正在回答…",
+    answered: (provider, model) => `由 ${provider} ${model} 回答。採信前請對照證據。`,
+    stopped: "已停止。上面的回答不完整。",
+    question_empty: "請先輸入關於這個發現的問題。",
+    no_llm: "尚未設定 LLM。請用「LLM 金鑰」按鈕加入你的金鑰，或在啟動 hulansiao serve 時設定 HULANSIAO_LLM。",
+    cut_off: "回答中斷：與本機伺服器的連線已關閉。",
   },
 };
 
@@ -108,7 +132,9 @@ function initialLanguage() {
   return (navigator.language || "en").toLowerCase().startsWith("zh") ? "zh" : "en";
 }
 
-const state = { lang: initialLanguage(), file: null, job: null, source: null, shown: null, config: null };
+const state = {
+  lang: initialLanguage(), file: null, job: null, source: null, shown: null, config: null, drawer: null,
+};
 
 const $ = (id) => document.getElementById(id);
 const t = (key) => I18N[state.lang][key];
@@ -299,7 +325,8 @@ function wireKeyDialog() {
   $("key-dialog").addEventListener("close", () => {
     $("key-secret").value = "";
     keyError("");
-    $("key-button").focus();
+    // Opened from the drawer, the dialog hands focus back to the drawer's own key button.
+    ($("drawer").open ? $("drawer-key") : $("key-button")).focus();
   });
   window.addEventListener("storage", (event) => {
     if (event.key === null || event.key.startsWith(BYOK)) renderChip();
@@ -327,17 +354,25 @@ function setFile(file) {
   $("file-name").textContent = file ? `${file.name} · ${(file.size / 1024).toFixed(0)} KB` : "";
 }
 
+function errorText(error) {
+  return error.hint ? `${error.message} (${error.hint})` : error.message;
+}
+
+function isJson(response) {
+  return (response.headers.get("content-type") || "").includes("application/json");
+}
+
+async function responseError(response) {
+  const body = isJson(response) ? await response.json().catch(() => null) : null;
+  return new Error(errorText((body && body.error) || { message: `HTTP ${response.status}`, hint: "" }));
+}
+
 async function api(path, options = {}) {
   const headers = new Headers(options.headers || {});
   if (options.method && options.method !== "GET") headers.set("X-Hulansiao", "1");
   const response = await fetch(path, { ...options, headers, credentials: "same-origin" });
-  const isJson = (response.headers.get("content-type") || "").includes("application/json");
-  const body = isJson ? await response.json() : null;
-  if (!response.ok) {
-    const error = (body && body.error) || { message: `HTTP ${response.status}`, hint: "" };
-    throw new Error(error.hint ? `${error.message} (${error.hint})` : error.message);
-  }
-  return body;
+  if (!response.ok) throw await responseError(response);
+  return isJson(response) ? response.json() : null;
 }
 
 async function submit(event) {
@@ -399,7 +434,7 @@ function startProgress(job) {
     source.close();
     const data = JSON.parse(e.data);
     add(`${t("failed")}: ${data.message}`);
-    showError(data.hint ? `${data.message} (${data.hint})` : data.message);
+    showError(errorText(data));
     finish();
   });
   source.addEventListener("cancelled", () => {
@@ -417,7 +452,7 @@ function finish() {
 async function openReport(job) {
   try {
     const view = await api(job.links.view);
-    renderReport(view, job);
+    renderReport(view, job.links);
     $("result").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (error) {
     showError(error.message);
@@ -456,20 +491,8 @@ function figure(image) {
   return wrap;
 }
 
-function card(finding) {
-  const lang = state.lang === "zh" ? 1 : 0;
-  const node = el("article", { class: "card", id: `finding-${finding.id}` });
-  node.style.setProperty("--sev", finding.severity_color);
-  node.append(
-    pill(finding.severity_label[lang], finding.severity_color), " ",
-    pill(finding.verdict_label[lang], "#334155"),
-    el("h3", { text: finding.title }),
-    el("p", { class: "facts", text: `${finding.detector} · ${finding.basis} · confidence ${finding.confidence.toFixed(2)} · ${finding.impact}${finding.tags.length ? " · " + finding.tags.join(", ") : ""}` }),
-  );
-  const claim = el("div", {}, el("h4", { text: t("claim") }), el("blockquote", { text: finding.claim }));
-  for (const where of finding.claim_where) claim.append(el("span", { class: "where", text: where }));
-  const list = el("ul", { class: "evidence" });
-  for (const item of finding.evidence) {
+function evidenceItems(finding) {
+  return finding.evidence.map((item) => {
     const li = el("li");
     if (item.quote) li.append(el("q", { text: item.quote }));
     if (item.url) {
@@ -478,17 +501,43 @@ function card(finding) {
       li.append(el("span", { class: "where", text: item.where }));
     }
     if (item.image) li.append(figure(item.image));
-    list.append(li);
-  }
+    return li;
+  });
+}
+
+function findingPills(finding) {
+  const lang = state.lang === "zh" ? 1 : 0;
+  return [pill(finding.severity_label[lang], finding.severity_color), " ", pill(finding.verdict_label[lang], "#334155")];
+}
+
+function card(finding, links) {
+  const node = el("article", { class: "card", id: `finding-${finding.id}` });
+  node.style.setProperty("--sev", finding.severity_color);
+  node.append(
+    ...findingPills(finding),
+    el("h3", { text: finding.title }),
+    el("p", { class: "facts", text: `${finding.detector} · ${finding.basis} · confidence ${finding.confidence.toFixed(2)} · ${finding.impact}${finding.tags.length ? " · " + finding.tags.join(", ") : ""}` }),
+  );
+  const claim = el("div", {}, el("h4", { text: t("claim") }), el("blockquote", { text: finding.claim }));
+  for (const where of finding.claim_where) claim.append(el("span", { class: "where", text: where }));
+  const list = el("ul", { class: "evidence" }, ...evidenceItems(finding));
   node.append(el("div", { class: "split" }, claim, el("div", {}, el("h4", { text: t("evidence") }), list)));
   node.append(el("p", { text: finding.explanation }));
+  if (links.interrogate) {
+    const ask = el("button", {
+      type: "button", class: "ghost interrogate", "aria-haspopup": "dialog", "aria-controls": "drawer",
+      text: t("interrogate"),
+    });
+    ask.addEventListener("click", () => openDrawer(finding, links.interrogate, ask));
+    node.append(el("div", { class: "card-actions" }, ask));
+  }
   const details = el("details", {}, el("summary", { text: `${t("raw_trace")} · ${finding.id}` }), el("pre", { text: JSON.stringify(finding.trace, null, 2) }));
   node.append(details);
   return node;
 }
 
-function renderReport(view, job) {
-  state.shown = { view, job };
+function renderReport(view, links) {
+  state.shown = { view, links };
   const lang = state.lang === "zh" ? 1 : 0;
   $("gauge").replaceChildren(gauge(view.score, view.band_color));
   $("gauge").setAttribute("aria-label", `Hulan Score ${Math.round(view.score)} / 100`);
@@ -505,15 +554,165 @@ function renderReport(view, job) {
     }),
   );
   $("result-floors").textContent = view.floors.map((f) => t("floor")(f.rule, Math.round(f.floor))).join(" · ");
-  $("dl-html").href = job.links.html;
-  $("dl-json").href = job.links.json;
-  $("dl-md").href = job.links.md;
-  $("dl-png").href = job.links.png;
-  $("dl-png-portrait").href = `${job.links.png}?layout=portrait`;
+  $("dl-html").href = links.html;
+  $("dl-json").href = links.json;
+  $("dl-md").href = links.md;
+  $("dl-png").href = links.png;
+  $("dl-png-portrait").href = `${links.png}?layout=portrait`;
   $("notices").replaceChildren(...view.notices.map((n) => el("p", { class: "notice", text: n })));
-  const cards = view.findings.map(card);
+  const cards = view.findings.map((finding) => card(finding, links));
   $("cards").replaceChildren(...(cards.length ? cards : [el("p", { class: "notice", text: t("no_findings") })]));
   $("result").hidden = false;
+}
+
+// ------------------------------------------------------------ interrogate a finding
+// The answer comes from POST {links.interrogate} as Server-Sent Events read through fetch
+// (EventSource cannot POST), and is written into the page with textContent only.
+
+function drawerError(message) {
+  $("drawer-error").textContent = message;
+  $("drawer-error").hidden = !message;
+}
+
+function setAsking(on) {
+  const focused = document.activeElement;
+  $("drawer-ask").disabled = on;
+  $("drawer-stop").disabled = !on;
+  $("drawer-answer").setAttribute("aria-busy", on ? "true" : "false");
+  if (on && focused === $("drawer-ask")) $("drawer-stop").focus();
+  if (!on && focused === $("drawer-stop")) $("drawer-question").focus();
+}
+
+function openDrawer(finding, link, opener) {
+  const max = (state.config && state.config.max_question_chars) || 2000;
+  state.drawer = { finding, link, opener, controller: null };
+  $("drawer-pills").replaceChildren(...findingPills(finding));
+  $("drawer-title").textContent = finding.title;
+  $("drawer-claim").textContent = finding.claim;
+  $("drawer-evidence").replaceChildren(...evidenceItems(finding));
+  $("drawer-question").maxLength = max;
+  $("drawer-question").value = "";
+  $("drawer-question-hint").textContent = t("question_hint")(max);
+  $("drawer-answer").textContent = "";
+  $("drawer-status").textContent = "";
+  drawerError("");
+  setAsking(false);
+  $("drawer").showModal();
+  $("drawer-finding").scrollTop = 0;
+  $("drawer-question").focus();
+}
+
+function closedDrawer() {
+  const asking = state.drawer;
+  state.drawer = null;
+  if (asking && asking.controller) asking.controller.abort();
+  setAsking(false);
+  const back = asking && asking.opener;
+  if (back && back.isConnected) back.focus();
+}
+
+function stopAnswer() {
+  if (state.drawer && state.drawer.controller) state.drawer.controller.abort();
+}
+
+// Reads `event:`/`data:` blocks until `onEvent` says the answer is over (true) or the stream
+// ends; returns whether the answer was over.
+async function readEvents(body, onEvent) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return false;
+    buffer += decoder.decode(value, { stream: true });
+    for (let end = buffer.indexOf("\n\n"); end >= 0; end = buffer.indexOf("\n\n")) {
+      const block = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      let kind = "message";
+      const data = [];
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) kind = line.slice(6).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5));
+      }
+      if (data.length && onEvent(kind, JSON.parse(data.join("\n")))) {
+        reader.cancel().catch(() => undefined); // the answer is over; drop whatever follows
+        return true;
+      }
+    }
+  }
+}
+
+function answerEvent(kind, data) {
+  if (kind === "token") {
+    const box = $("drawer-answer");
+    const following = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
+    box.textContent += data.text;
+    if (following) box.scrollTop = box.scrollHeight;
+    return false;
+  }
+  if (kind === "done") {
+    $("drawer-status").textContent = t("answered")(data.provider, data.model);
+    return true;
+  }
+  if (kind === "error") {
+    $("drawer-status").textContent = "";
+    drawerError(errorText(data));
+    return true;
+  }
+  return false;
+}
+
+async function askQuestion(event) {
+  event.preventDefault();
+  const asking = state.drawer;
+  if (!asking || asking.controller) return;
+  const question = $("drawer-question").value.trim();
+  $("drawer-answer").textContent = "";
+  $("drawer-status").textContent = "";
+  drawerError("");
+  if (!question) {
+    drawerError(t("question_empty"));
+    return;
+  }
+  if (state.config && !readByok() && !state.config.server_llm) {
+    drawerError(t("no_llm"));
+    return;
+  }
+  const controller = new AbortController();
+  asking.controller = controller;
+  setAsking(true);
+  $("drawer-status").textContent = t("answering");
+  // Events for a drawer that was closed (or reopened on another finding) end the reading.
+  const onEvent = (kind, data) => state.drawer !== asking || answerEvent(kind, data);
+  try {
+    const response = await fetch(asking.link, {
+      method: "POST",
+      headers: { ...byokHeaders(), "Content-Type": "application/json", "X-Hulansiao": "1" },
+      body: JSON.stringify({ finding_id: asking.finding.id, question }),
+      credentials: "same-origin",
+      signal: controller.signal,
+    });
+    if (!response.ok) throw await responseError(response);
+    if (!(await readEvents(response.body, onEvent))) throw new Error(t("cut_off"));
+  } catch (error) {
+    if (state.drawer === asking) {
+      const stopped = controller.signal.aborted;
+      $("drawer-status").textContent = stopped ? t("stopped") : "";
+      // fetch and its reader reject with a TypeError when the connection fails.
+      if (!stopped) drawerError(error instanceof TypeError ? t("lost") : error.message);
+    }
+  } finally {
+    asking.controller = null;
+    if (state.drawer === asking) setAsking(false);
+  }
+}
+
+function wireDrawer() {
+  $("drawer-form").addEventListener("submit", askQuestion);
+  $("drawer-stop").addEventListener("click", stopAnswer);
+  $("drawer-close").addEventListener("click", () => $("drawer").close());
+  $("drawer-key").addEventListener("click", openKeyDialog);
+  $("drawer").addEventListener("close", closedDrawer);
 }
 
 async function refreshHistory() {
@@ -574,6 +773,7 @@ function init() {
   applyLanguage();
   wireDropZone();
   wireKeyDialog();
+  wireDrawer();
   loadConfig();
   $("drop-form").addEventListener("submit", submit);
   $("cancel").addEventListener("click", async () => {
@@ -587,7 +787,7 @@ function init() {
       // storage disabled: the choice lasts for this page only
     }
     applyLanguage();
-    if (state.shown) renderReport(state.shown.view, state.shown.job);
+    if (state.shown) renderReport(state.shown.view, state.shown.links);
     refreshHistory();
   });
   refreshHistory();

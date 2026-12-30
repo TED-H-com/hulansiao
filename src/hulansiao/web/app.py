@@ -6,9 +6,10 @@ custom header forces a CORS preflight that this server never approves) and decla
 Content-Length within the upload limit. Uploaded files are written to a private temporary
 directory; text input never names a server-side path.
 
-Bring your own key: a request that starts an audit may name an LLM provider, an API key and
-a model in the X-Hulansiao-LLM, X-Hulansiao-LLM-Key and X-Hulansiao-LLM-Model headers. The key
-is used for that one audit's adversarial stage only and is never logged, stored or echoed.
+Bring your own key: a request that starts an audit or asks about a finding may name an LLM
+provider, an API key and a model in the X-Hulansiao-LLM, X-Hulansiao-LLM-Key and
+X-Hulansiao-LLM-Model headers. The key is used for that one request (the audit's adversarial
+stage, or the answer) and is never logged, stored or echoed.
 """
 
 from __future__ import annotations
@@ -46,14 +47,18 @@ from hulansiao.core.errors import (
 )
 from hulansiao.core.limits import DEFAULT_LIMITS, Limits
 from hulansiao.core.models import AuditReport
+from hulansiao.core.ports import LLMClient
 from hulansiao.core.router import Target, route
 from hulansiao.report.card import Layout, render_card
 from hulansiao.report.html import render_html
 from hulansiao.report.markdown import render_markdown
+from hulansiao.service.audit import AuditOutcome
 from hulansiao.service.byok import OwnKeyLLM, own_key_llm
 from hulansiao.service.compose import Runtime, open_runtime
 from hulansiao.service.config import LLM_PROVIDERS, PROVIDER_ENDPOINTS, Settings
+from hulansiao.service.interrogation import MAX_QUESTION_CHARS, RUN_AGAIN, NoLLMError, ask
 from hulansiao.store.audits import AuditStore
+from hulansiao.web.answers import Answer, AnswerResponse, AnswerSlots
 from hulansiao.web.jobs import (
     TERMINAL_EVENTS,
     Job,
@@ -94,6 +99,8 @@ KEEPALIVE_S: Final = 15.0
 LLM_HEADER: Final = "x-hulansiao-llm"
 LLM_KEY_HEADER: Final = "x-hulansiao-llm-key"
 LLM_MODEL_HEADER: Final = "x-hulansiao-llm-model"
+#: A question about a finding is a small JSON object; anything larger is refused unread.
+MAX_QUESTION_BODY: Final = 64 * 1024
 
 
 @dataclass(frozen=True)
@@ -225,13 +232,13 @@ class ServiceRunner:
     def __init__(self) -> None:
         self.runtime: Runtime | None = None
 
-    def __call__(self, job: Job) -> AuditReport:
+    def __call__(self, job: Job) -> AuditOutcome:
         runtime = self.runtime
         if runtime is None:
             raise BusyError("the audit service is not running", hint="Restart hulansiao serve.")
         own = job.llm
         service = runtime.service if own is None else runtime.service.with_llm(own)
-        return service.audit_target(job.target, progress=JobProgress(job), cancel=job.cancel)
+        return service.audit_outcome(job.target, progress=JobProgress(job), cancel=job.cancel)
 
 
 def own_llm(settings: Settings, headers: Headers) -> OwnKeyLLM | None:
@@ -251,6 +258,30 @@ def own_llm(settings: Settings, headers: Headers) -> OwnKeyLLM | None:
             )
         return None
     return own_key_llm(settings, provider, key=key, model=model)
+
+
+async def question_of(request: Request) -> tuple[str, str]:
+    """(finding_id, question) from a JSON body; the body is never quoted back."""
+    too_large = LimitExceededError(f"a question is limited to {MAX_QUESTION_BODY // 1024} KB")
+    if _int_or(request.headers.get("content-length"), 0) > MAX_QUESTION_BODY:
+        raise too_large
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_QUESTION_BODY:
+            raise too_large
+    try:
+        data = json.loads(body)
+    except ValueError:
+        data = None
+    fields = data if isinstance(data, dict) else {}
+    finding_id, question = fields.get("finding_id"), fields.get("question")
+    if not isinstance(finding_id, str) or not isinstance(question, str):
+        raise InputError(
+            "a question needs a JSON body with finding_id and question strings",
+            hint='Send {"finding_id": "...", "question": "..."} as application/json.',
+        )
+    return finding_id, question
 
 
 def _layout(value: str) -> Layout:
@@ -286,6 +317,7 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
     service_runner = ServiceRunner()
     owns_runtime = runner is None
     jobs = JobManager(runner or service_runner, max_workers=config.max_workers)
+    answer_slots = AnswerSlots()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -356,6 +388,7 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
             "md": f"{base}/report.md",
             "png": f"{base}/card.png",
             "view": f"{base}/view",
+            "interrogate": f"{base}/interrogate",
         }
 
     @app.get("/api/health")
@@ -390,6 +423,7 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
                 if name in settings.providers
             ],
             "max_upload_mb": config.limits.max_input_bytes // (1024 * 1024),
+            "max_question_chars": MAX_QUESTION_CHARS,
         }
 
     async def submit_audit(
@@ -512,6 +546,55 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
             reader_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await reader_task
+
+    # ------------------------------------------------------- questions about a finding
+
+    def answerable(audit_id: str) -> AuditOutcome:
+        """The outcome of a finished audit of this session, by job id or report id."""
+        job = jobs.get(audit_id) or jobs.find_report(audit_id)
+        if job is None:
+            raise NotReadyError(
+                "the audited material behind this report is not on the server any more",
+                hint="Reports from the audit history, and audits from before the server "
+                f"restarted, keep no material to answer from. {RUN_AGAIN}",
+            )
+        if not job.finished:
+            raise NotReadyError(
+                f"audit {job.id} is still {job.status.value}",
+                hint="Wait for the done event, then ask.",
+            )
+        if job.outcome is None:
+            raise NotReadyError(f"audit {job.id} is {job.status.value}, not done", hint=RUN_AGAIN)
+        return job.outcome
+
+    def answering_llm(own: OwnKeyLLM | None) -> LLMClient:
+        if own is not None:
+            return own
+        runtime = service_runner.runtime
+        if runtime is None or runtime.llm is None:
+            raise NoLLMError(
+                "no LLM is available to answer questions",
+                hint="Add your own key with the LLM key button, or start hulansiao serve with "
+                "HULANSIAO_LLM set.",
+            )
+        return runtime.llm
+
+    @app.post("/api/audits/{audit_id}/interrogate")
+    async def interrogate(audit_id: str, request: Request) -> AnswerResponse:
+        """Stream an LLM's answer to a question about one finding (job id or report id)."""
+        finding_id, question = await question_of(request)
+        outcome = answerable(audit_id)
+        own = await asyncio.to_thread(own_llm, config.settings, request.headers)
+        try:
+            llm = answering_llm(own)
+            pieces = ask(outcome, finding_id, question, llm)
+            release = answer_slots.take()
+        except BaseException:
+            if own is not None:
+                own.close()
+            raise
+        answer = Answer(pieces, provider=llm.provider, model=llm.model, own=own, release=release)
+        return AnswerResponse(answer, lambda: jobs.closed)
 
     @app.get("/api/audits/{job_id}/report.{fmt}")
     def audit_report(job_id: str, fmt: str) -> Response:

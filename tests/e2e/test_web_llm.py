@@ -1,6 +1,7 @@
 """Headless Chromium drives `hulansiao serve` behind the Local Mock Upstream: the user brings
-their own LLM key in the key dialog and audits a deck with it, at desktop (1440 px) and phone
-(390 px) widths, with no horizontal overflow and no console errors.
+their own LLM key in the key dialog, audits a deck with it and interrogates a finding in the
+drawer (a streamed answer, then a slow one stopped), at desktop (1440 px) and phone (390 px)
+widths, with no horizontal overflow and no console errors.
 
 The key must stay in the browser's localStorage and the request headers: it never shows in
 the page, a URL, the server log or the server's data files.
@@ -8,6 +9,7 @@ the page, a URL, the server log or the server's data files.
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections.abc import Iterator
@@ -20,21 +22,19 @@ from playwright.sync_api import Browser, ConsoleMessage, Page, Request, expect, 
 
 from hulansiao.mock_upstream.server import bind, bound_url
 from hulansiao.mock_upstream.server import create_app as create_mock_upstream
-from hulansiao_testkit.decks import SlideSpec, build_deck
+from hulansiao_testkit.decks import claims_deck
 from hulansiao_testkit.server import RunningServer, running_server
 
 pytestmark = [pytest.mark.browser, pytest.mark.sockets]
 WIDTHS = [(1440, 900), (390, 844)]
 KEY = "byok-browser-key-fictional-3141"
-SLIDES = (
-    SlideSpec("Lumen Pastry Robotics", body="Robotic lamination for small bakeries", printed="1"),
-    SlideSpec(
-        "Traction",
-        body="Monthly orders grew 400% in 2026\nWe are the fastest-growing bakery robot maker",
-        printed="2",
-    ),
-    SlideSpec("Team", body="Founded in 2025 by two pastry engineers", printed="5"),
-)
+QUESTION = "Which figures in this deck need a source?"
+#: Counts the changes to the answer box, to tell a streamed answer from one written at once.
+COUNT_CHANGES = """() => {
+  window.answerChanges = 0;
+  new MutationObserver((records) => { window.answerChanges += records.length; })
+    .observe(document.getElementById("drawer-answer"), { childList: true, characterData: true });
+}"""
 
 
 @dataclass
@@ -90,7 +90,7 @@ def browser() -> Iterator[Browser]:
 
 def deck_file(directory: Path, width: int) -> Path:
     path = directory / f"lumen-deck-{width}.pptx"
-    path.write_bytes(build_deck(SLIDES, title="Lumen Pastry Robotics seed deck"))
+    path.write_bytes(claims_deck())
     return path
 
 
@@ -136,6 +136,57 @@ def stored_key(page: Page) -> object:
     return page.evaluate("localStorage.getItem('hulansiao.byok.key')")
 
 
+def interrogate_first_finding(page: Page, width: int) -> None:
+    """Open the drawer on the first finding and ask; the answer streams in, then is done."""
+    first = page.locator("#cards .card").first
+    title = first.locator("h3").inner_text()
+    first.locator(".interrogate").click()
+    expect(page.locator("#drawer")).to_be_visible()
+    expect(page.locator("#drawer-question")).to_be_focused()
+    expect(page.locator("#drawer-title")).to_have_text(title)
+    expect(page.locator("#drawer-evidence li").first).to_be_visible()
+    expect(page.locator("#drawer-answer-label")).to_have_text(
+        "LLM answer · probabilistic, needs human review"
+    )
+    assert_no_horizontal_overflow(page, width)
+    page.evaluate(COUNT_CHANGES)
+    page.fill("#drawer-question", QUESTION)
+    page.click("#drawer-ask")
+    status = page.locator("#drawer-status")
+    expect(status).to_have_text(re.compile(r"^Answered by openai gpt-6-luna\."), timeout=30_000)
+    answer = page.locator("#drawer-answer")
+    expect(answer).to_contain_text("These statements need a source")
+    expect(answer).to_contain_text('"Monthly orders grew 400% in 2026"')
+    assert page.evaluate("window.answerChanges") > 1, "the answer arrived in one piece"
+    expect(page.locator("#drawer-ask")).to_be_enabled()
+    expect(page.locator("#drawer-stop")).to_be_disabled()
+    assert_no_horizontal_overflow(page, width)
+
+
+def stop_a_slow_answer(page: Page, width: int) -> None:
+    """From inside the drawer, switch the saved key to the mock-slow model, ask, then Stop."""
+    page.click("#drawer-key")
+    expect(page.locator("#key-dialog")).to_be_visible()
+    assert_no_horizontal_overflow(page, width)
+    page.fill("#key-model", "mock-slow")
+    page.click("#key-save")
+    expect(page.locator("#key-dialog")).to_be_hidden()
+    expect(page.locator("#drawer")).to_be_visible()
+    expect(page.locator("#drawer-key")).to_be_focused()
+    expect(page.locator("#llm-chip")).to_have_text("Your key: openai · mock-slow")
+    page.click("#drawer-ask")
+    status = page.locator("#drawer-status")
+    expect(status).to_have_text("The LLM is answering…")
+    expect(page.locator("#drawer-answer")).to_have_text("")
+    expect(page.locator("#drawer-ask")).to_be_disabled()
+    page.click("#drawer-stop")
+    expect(status).to_have_text("Stopped. The answer above is incomplete.")
+    expect(page.locator("#drawer-ask")).to_be_enabled()
+    expect(page.locator("#drawer-stop")).to_be_disabled()
+    expect(page.locator("#drawer-question")).to_be_focused()
+    expect(page.locator("#drawer-error")).to_be_hidden()
+
+
 @pytest.mark.parametrize(("width", "height"), WIDTHS)
 def test_own_key_from_the_dialog_drives_the_audit(
     server: RunningServer, browser: Browser, tmp_path: Path, width: int, height: int
@@ -161,10 +212,22 @@ def test_own_key_from_the_dialog_drives_the_audit(
     expect(page.locator("#notices")).to_contain_text("LLM review (openai gpt-6-luna")
     assert_no_horizontal_overflow(page, width)
 
+    interrogate_first_finding(page, width)
+    stop_a_slow_answer(page, width)
+    page.keyboard.press("Escape")
+    expect(page.locator("#drawer")).to_be_hidden()
+    expect(page.locator("#cards .card .interrogate").first).to_be_focused()
+
     page.click("#key-button")
     page.click("#key-forget")
     expect(chip).to_have_text("LLM off")
     assert stored_key(page) is None
+    page.locator("#cards .card .interrogate").first.click()
+    page.fill("#drawer-question", QUESTION)
+    page.click("#drawer-ask")
+    expect(page.locator("#drawer-error")).to_have_text(re.compile(r"^No LLM is set up\."))
+    page.click("#drawer-close")
+    expect(page.locator("#drawer")).to_be_hidden()
 
     assert not seen.problems, seen.problems
     assert not any(KEY in url for url in seen.urls)

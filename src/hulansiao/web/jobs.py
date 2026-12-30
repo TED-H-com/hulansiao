@@ -2,7 +2,9 @@
 
 Each job owns an append-only event log. Worker threads append progress events; SSE and
 WebSocket handlers read the log by sequence number, so a client that reconnects resumes
-where it left off. Finished jobs are kept (bounded) so their reports can still be fetched.
+where it left off. Finished jobs are kept (bounded) so their reports can still be fetched,
+together with the material the engine prepared, which questions about findings are answered
+from; both go when the job is dropped from the list.
 
 A job may carry an LLM client built from the user's own key. The job closes and drops it as
 soon as the audit ends, and scrubs the key from the job's error before anyone can read it.
@@ -29,6 +31,7 @@ from hulansiao.core.models import AuditReport
 from hulansiao.core.ports import CancelToken, ProgressEvent
 from hulansiao.core.router import Target
 from hulansiao.report.labels import BAND_LABELS
+from hulansiao.service.audit import AuditOutcome
 from hulansiao.service.byok import OwnKeyLLM
 
 #: Event types sent to clients; "done", "error" and "cancelled" are terminal.
@@ -64,7 +67,7 @@ class Job:
     created_at: float
     upload_dir: Path | None = None
     status: JobStatus = JobStatus.QUEUED
-    report: AuditReport | None = None
+    outcome: AuditOutcome | None = field(default=None, repr=False)
     error: dict[str, str] | None = None
     cancel: CancelToken = field(default_factory=CancelToken)
     events: list[JobEvent] = field(default_factory=list)
@@ -87,6 +90,10 @@ class Job:
     @property
     def finished(self) -> bool:
         return self.status in FINISHED
+
+    @property
+    def report(self) -> AuditReport | None:
+        return self.outcome.report if self.outcome is not None else None
 
     def begin(self) -> bool:
         """QUEUED -> RUNNING; False when the job was settled (cancelled) before it started."""
@@ -137,7 +144,9 @@ class JobProgress:
         )
 
 
-Runner = Callable[[Job], AuditReport]
+#: Runs one job's audit. A plain report is an outcome without material: its findings
+#: cannot be asked about.
+Runner = Callable[[Job], AuditOutcome | AuditReport]
 
 
 class JobManager:
@@ -204,6 +213,14 @@ class JobManager:
         with self._lock:
             return list(reversed(self._jobs.values()))
 
+    def find_report(self, report_id: str) -> Job | None:
+        """The newest kept job that produced the report with this id."""
+        with self._lock:
+            for job in reversed(self._jobs.values()):
+                if job.report is not None and job.report.id == report_id:
+                    return job
+        return None
+
     def cancel(self, job_id: str, reason: str = "cancelled by user") -> bool:
         job = self.get(job_id)
         if job is None or job.finished:
@@ -252,7 +269,7 @@ class JobManager:
                 return
             job.emit("started", {"display": job.display})
             try:
-                report = self._runner(job)
+                result = self._runner(job)
             except AuditCancelledError as exc:
                 self._finish(job, JobStatus.CANCELLED, "cancelled", {"reason": exc.message})
             except HulansiaoError as exc:
@@ -266,7 +283,9 @@ class JobManager:
                 }
                 self._finish(job, JobStatus.FAILED, "error", dict(job.error))
             else:
-                job.report = report
+                outcome = result if isinstance(result, AuditOutcome) else AuditOutcome(result)
+                report = outcome.report
+                job.outcome = outcome
                 self._finish(
                     job,
                     JobStatus.DONE,

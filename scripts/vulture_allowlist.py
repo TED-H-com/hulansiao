@@ -24,6 +24,3 @@ ports.RepoCloner.clone
 ports.PageCapturer.capture
 text.clean_whitespace
 text.find_all
-from hulansiao.engines import adversarial  # noqa: E402
-
-adversarial.interrogate
