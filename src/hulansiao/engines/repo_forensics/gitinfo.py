@@ -4,8 +4,9 @@ Only plumbing that never touches the index or the working tree runs (rev-parse, 
 log without patches, ls-tree, for-each-ref), so clean/smudge filters, textconv and fsmonitor
 hooks have no trigger; every configurable program is disabled again on the command line,
 which overrides the repository's own config. The environment is rebuilt from scratch with a
-temporary HOME, no system or global config, no pager, no prompts, no replace refs and no
-lazy fetch. The .git entry must be a directory inside the audited root, or a linked-worktree
+temporary HOME, no system or global config, no pager, no prompts, no replace refs, no lazy
+fetch and no transport (GIT_ALLOW_PROTOCOL, which the repository's config cannot widen, unlike
+protocol.allow). The .git entry must be a directory inside the audited root, or a linked-worktree
 gitfile whose back-pointer names this root; a symlink or a gitfile that points anywhere else
 is not followed, so an audited folder cannot make the audit read another repository. The
 same holds inside the git directory: git is told the one common directory to read objects and
@@ -348,6 +349,10 @@ def _env(home: str, common_dir: Path) -> dict[str, str]:
         "SSH_ASKPASS": "/bin/false",
         "GIT_PAGER": "cat",
         "PAGER": "cat",
+        # No transport at all: unlike `-c protocol.allow=never`, this also overrides any
+        # protocol.<name>.allow in the repository's config, so a promisor remote cannot run
+        # even on a git that does not know GIT_NO_LAZY_FETCH (releases before May 2024).
+        "GIT_ALLOW_PROTOCOL": "none",
         "GIT_NO_LAZY_FETCH": "1",
         "GIT_NO_REPLACE_OBJECTS": "1",
         "GIT_OPTIONAL_LOCKS": "0",

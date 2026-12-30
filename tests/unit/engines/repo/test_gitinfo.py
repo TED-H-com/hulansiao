@@ -377,6 +377,51 @@ def test_lazy_fetch_through_repo_ssh_command_never_runs(tmp_path: Path) -> None:
     assert info.note == "git could not read the repository history"
 
 
+def _git_ignoring_no_lazy_fetch(tmp_path: Path) -> Path:
+    """git as a release that does not know GIT_NO_LAZY_FETCH (before May 2024) runs it."""
+    real = shutil.which("git")
+    assert real is not None
+    wrapper = tmp_path / "older-git"
+    wrapper.write_text(
+        f"#!/bin/sh\nunset GIT_NO_LAZY_FETCH\nexec '{real}' \"$@\"\n", encoding="utf-8"
+    )
+    wrapper.chmod(0o755)
+    return wrapper
+
+
+@pytest.mark.parametrize("transport", ["ext", "file"])
+def test_lazy_fetch_through_a_protocol_the_repository_allows_never_runs(
+    tmp_path: Path, transport: str
+) -> None:
+    """The repository's own protocol.<name>.allow wins over `-c protocol.allow=never`, so on a
+    git without GIT_NO_LAZY_FETCH a missing object would run its promisor remote's command."""
+    root = tmp_path / "repo"
+    make_repo(root, {"a.txt": "x\n"})
+    other = tmp_path / "other"
+    make_repo(other, {"b.txt": "y\n"})
+    script, marker = _payload(tmp_path)
+    remote = {
+        "ext": [("remote.origin.url", f"ext::{script}"), ("protocol.ext.allow", "always")],
+        "file": [
+            ("remote.origin.url", str(other)),
+            ("remote.origin.uploadpack", str(script)),
+            ("protocol.file.allow", "always"),
+        ],
+    }[transport]
+    for key, value in (
+        ("core.repositoryformatversion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        *remote,
+    ):
+        git(root, "config", key, value)
+    tree = git(root, "rev-parse", "HEAD^{tree}")
+    (root / ".git" / "objects" / tree[:2] / tree[2:]).unlink()
+    info = read_git_info(root, git=str(_git_ignoring_no_lazy_fetch(tmp_path)))
+    assert not marker.exists()
+    assert not info.available
+
+
 @pytest.mark.parametrize(
     ("stderr", "expected"),
     [
