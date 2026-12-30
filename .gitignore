@@ -33,6 +33,8 @@ codegraph.json
 hulansiao-out/
 playwright-report/
 test-results/
+# Project site built by scripts/build_site.py
+_site/
 
 # Editors / OS
 .idea/
