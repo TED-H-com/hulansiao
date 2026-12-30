@@ -152,7 +152,7 @@ def _linked_git_dir(root: Path, gitfile: Path) -> Path:
     pointer = Path(text.removeprefix("gitdir:").strip())
     try:
         git_dir = (pointer if pointer.is_absolute() else root / pointer).resolve(strict=True)
-    except (OSError, RuntimeError) as exc:
+    except (OSError, RuntimeError, ValueError) as exc:  # ValueError: a NUL byte
         raise GitMetadataError("the .git file points to a missing directory") from exc
     if git_dir.is_relative_to(root):
         return git_dir

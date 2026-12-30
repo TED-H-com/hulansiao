@@ -586,3 +586,17 @@ def test_history_is_read_where_pipes_cannot_be_selected(
     assert info.available, info.note
     assert info.head == second
     assert info.commit_count == 2
+
+
+@pytest.mark.parametrize("pointer", [b"gitdir: a\x00b\n", b"gitdir: /\x00\n"])
+def test_a_gitfile_naming_a_path_with_a_nul_byte_is_a_broken_pointer(
+    tmp_path: Path, pointer: bytes
+) -> None:
+    # Path.resolve raises ValueError for a NUL byte, which ended the whole repository audit.
+    (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / ".git").write_bytes(pointer)
+    with pytest.raises(GitMetadataError, match="points to a missing directory"):
+        locate_git_dir(tmp_path)
+    info = read_git_info(tmp_path)
+    assert not info.available
+    assert info.note == "the .git file points to a missing directory"
