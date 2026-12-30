@@ -196,6 +196,31 @@ def encrypted_pdf(pages: Sequence[Sequence[Block]], *, password: str) -> bytes:
     return buffer.getvalue()
 
 
+def form_pdf(text: str, draws: int) -> bytes:
+    """One page that draws the same form XObject `draws` times; the form shows `text`.
+
+    pypdf extracts a form's text anew on every draw, so a page that repeats a form many
+    times costs one extraction per draw.
+    """
+    form = b"BT /F1 10 Tf 72 700 Td " + _escape(text) + b" Tj ET\n"
+    objects: list[bytes] = [
+        b"<< /Type /Catalog /Pages 3 0 R >>",
+        b"<< /Producer (hulansiao testkit) >>",
+        b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>",
+        f"<< /Type /Page /Parent 3 0 R /MediaBox [0 0 {PAGE_WIDTH} {PAGE_HEIGHT}] "
+        "/Resources << /Font << /F1 5 0 R >> /XObject << /X1 6 0 R >> >> "
+        "/Contents 7 0 R >>".encode(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        _stream(
+            form,
+            f" /Type /XObject /Subtype /Form /BBox [0 0 {PAGE_WIDTH} {PAGE_HEIGHT}]"
+            " /Resources << /Font << /F1 5 0 R >> >>",
+        ),
+        _stream(b"/X1 Do\n" * draws),
+    ]
+    return _assemble(objects)
+
+
 # --------------------------------------------------------------------------- fixture 4
 
 FIXTURE_TITLE: Final = "SparseGate: Gated Recurrence for Low-Resource Machine Translation"

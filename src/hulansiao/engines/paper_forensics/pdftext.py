@@ -3,7 +3,9 @@
 pypdf parses the file: it decodes every stream with output limits (pypdf.Configuration), so a
 crafted PDF cannot expand a few kilobytes into gigabytes, and it returns text in content-stream
 order, which is the reading order for LaTeX and word-processor output (two-column papers
-included). The extracted text is rebuilt into one string per document:
+included). Form XObject draws per page are capped and the audit's cancel token is checked
+before every content-stream operator, so a page that repeats a costly form cannot hold the
+audit past its time limit. The extracted text is rebuilt into one string per document:
 
 * `text` keeps the line structure; headings and page breaks are separated by blank lines,
   running headers and footers repeated on most pages are dropped, and words hyphenated at a
@@ -24,17 +26,22 @@ from enum import StrEnum
 from io import BytesIO
 from typing import Final
 
-from pypdf import PasswordType, PdfReader
+from pypdf import PageObject, PasswordType, PdfReader, apply_configuration
 from pypdf.errors import DependencyError, PyPdfError
 
 from hulansiao.core.errors import InputError, UnsupportedTargetError
 from hulansiao.core.ids import sha256_hex
 from hulansiao.core.models import TextSpanAnchor
+from hulansiao.core.ports import CancelToken
 from hulansiao.engines.base import EngineContext
 
 #: Pages read at most; the rest of a longer document is listed in a notice.
 MAX_PAGES: Final = 400
 MAX_PAGE_CHARS: Final = 200_000
+#: Form XObject draws read per page (pypdf's default is 5,000). pypdf parses a form's content
+#: stream anew on every draw, so one page that draws a large form thousands of times would
+#: take hours; later draws on the page are skipped.
+MAX_FORM_DRAWS: Final = 100
 MAX_QUOTE_CHARS: Final = 600
 #: A page with fewer visible characters than this has no usable text layer.
 MIN_PAGE_CHARS: Final = 20
@@ -238,7 +245,7 @@ def read_pdf(data: bytes, name: str, ctx: EngineContext) -> PaperText:
         else:
             ctx.cancel.raise_if_cancelled()
         try:
-            raw = reader.pages[index].extract_text()
+            raw = _page_text(reader.pages[index], ctx.cancel)
         except PDF_ERRORS:
             unreadable.append(index + 1)
             raw = ""
@@ -290,6 +297,30 @@ def read_pdf(data: bytes, name: str, ctx: EngineContext) -> PaperText:
         size=size,
         notices=tuple(notices),
     )
+
+
+class _PageCancelledError(BaseException):
+    """Ends pypdf's text extraction of a page from inside its operator visitor.
+
+    A BaseException, for the reason asyncio.CancelledError is one: pypdf reads every form
+    XObject inside `except Exception`, logs what it caught as an undecodable form and reads on.
+    """
+
+
+def _page_text(page: PageObject, cancel: CancelToken) -> str:
+    """Text of one page, with the cancel token checked before every content-stream operator."""
+
+    def checkpoint(*_: object) -> None:
+        if cancel.cancelled:
+            raise _PageCancelledError
+
+    with apply_configuration(xform_maximum_invocations_per_extraction=MAX_FORM_DRAWS):
+        try:
+            text = page.extract_text(visitor_operand_before=checkpoint)
+        except _PageCancelledError:
+            text = ""  # the token is cancelled, so the check below raises
+    cancel.raise_if_cancelled()
+    return text
 
 
 def _unreadable(

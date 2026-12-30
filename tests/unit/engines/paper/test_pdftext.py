@@ -8,6 +8,7 @@ import pytest
 
 from hulansiao.core.errors import AuditCancelledError, InputError, UnsupportedTargetError
 from hulansiao.core.limits import DEFAULT_LIMITS
+from hulansiao.core.ports import CancelToken
 from hulansiao.engines.base import EngineContext
 from hulansiao.engines.paper_forensics import pdftext
 from hulansiao.engines.paper_forensics.pdftext import PaperText, TextStatus, is_heading, read_pdf
@@ -16,9 +17,35 @@ from hulansiao_testkit.pdfs import (
     LAUNDERING_SENTENCE,
     Heading,
     encrypted_pdf,
+    form_pdf,
     image_only_pdf,
     text_pdf,
 )
+
+MENU = "Fictional Bakery price list"
+
+
+class CancelOnCheck(CancelToken):
+    """Cancels itself on its n-th check, like a time limit that runs out in the middle of a page."""
+
+    def __init__(self, on_check: int) -> None:
+        super().__init__()
+        self.on_check = on_check
+        self.checks = 0
+
+    def _check(self) -> None:
+        self.checks += 1
+        if self.checks == self.on_check:
+            self.cancel("time limit reached")
+
+    @property
+    def cancelled(self) -> bool:
+        self._check()
+        return super().cancelled
+
+    def raise_if_cancelled(self) -> None:
+        self._check()
+        super().raise_if_cancelled()
 
 
 def test_fixture_text_keeps_pages_and_headings(fixture_paper: PaperText) -> None:
@@ -154,6 +181,22 @@ def test_cancellation_stops_reading(offline_ctx: EngineContext) -> None:
     offline_ctx.cancel.cancel()
     with pytest.raises(AuditCancelledError):
         read_pdf(text_pdf([["Some text on the page."]]), "p.pdf", offline_ctx)
+
+
+def test_a_cancel_during_a_page_stops_that_page(offline_ctx: EngineContext) -> None:
+    # The page draws a five-operator form 100 times: 600 content-stream operators in all.
+    token = CancelOnCheck(on_check=10)
+    data = form_pdf(MENU, draws=100)
+    with pytest.raises(AuditCancelledError, match="time limit reached"):
+        read_pdf(data, "menu.pdf", replace(offline_ctx, cancel=token))
+    assert token.checks < 50
+
+
+def test_form_draws_per_page_are_capped(offline_ctx: EngineContext) -> None:
+    # Without a time limit, the cap is what bounds the work spent on one page.
+    paper = read_pdf(form_pdf(MENU, draws=3 * pdftext.MAX_FORM_DRAWS), "menu.pdf", offline_ctx)
+    assert paper.status is TextStatus.OK
+    assert paper.text.count(MENU) == pdftext.MAX_FORM_DRAWS
 
 
 @pytest.mark.parametrize(
