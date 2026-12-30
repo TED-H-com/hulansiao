@@ -22,6 +22,7 @@ from hulansiao.core.models import AuditReport
 from hulansiao.core.ports import FixedClock, ProgressEvent
 from hulansiao.service.audit import AuditService
 from hulansiao.service.config import load_settings
+from hulansiao.web import app as web_app
 from hulansiao.web.app import (
     REPORT_CSP,
     UI_CSP,
@@ -424,6 +425,22 @@ def test_rejected_uploads_leave_nothing_behind(
         assert response.status_code == status, response.text
         assert response.json()["error"]["code"] == code
         assert upload_dirs(uploads) == []
+
+
+def test_upload_is_removed_when_routing_fails_unexpectedly(
+    deck_bytes: bytes, uploads: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken_route(raw: str, **_: object) -> object:
+        raise RecursionError("maximum recursion depth exceeded while decoding a JSON array")
+
+    monkeypatch.setattr(web_app, "route", broken_route)
+    with client_for() as client, pytest.raises(RecursionError):
+        client.post(
+            "/api/audits",
+            files={"file": ("deck.pptx", deck_bytes, "application/octet-stream")},
+            headers=CSRF,
+        )
+    assert upload_dirs(uploads) == []
 
 
 @pytest.mark.parametrize("text", ["/etc/passwd", "~/.ssh/id_ed25519", "./notes.txt", "deck.pptx"])

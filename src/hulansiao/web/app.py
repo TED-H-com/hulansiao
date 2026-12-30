@@ -435,7 +435,9 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
             try:
                 routed: Target = route(str(saved))
                 return jobs.submit(routed, display=saved.name, upload_dir=upload_dir, llm=own)
-            except HulansiaoError:
+            except BaseException:
+                # Until a job owns the upload, any failure (not only a clean HulansiaoError)
+                # must not leave the uploaded file on disk.
                 shutil.rmtree(upload_dir, ignore_errors=True)
                 raise
         if target and target.strip():
