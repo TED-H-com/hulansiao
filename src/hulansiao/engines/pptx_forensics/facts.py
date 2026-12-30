@@ -336,6 +336,9 @@ _POWERS: Final = {
     "billions": 9,
 }
 _CADENCE_WORDS: Final = {Cue.MONTHLY: "monthly", Cue.DAILY: "daily"}
+#: Qualifiers of figures for what a period brought in (新增會員, "new members") and for what
+#: it added net of what it lost (淨增, "net adds"): flows, not the level reached.
+_FLOW_WORDS: Final = {Cue.ADDED: "new", Cue.NET_ADDED: "net change in"}
 
 
 def _power(word: str | None) -> int:
@@ -1150,6 +1153,15 @@ def _segments_of(
     return [s for s in others if 0 <= metric_hit.start - s.end <= 1 or s in bridged]
 
 
+def _flows(cues: set[Cue]) -> frozenset[str]:
+    """Qualifiers of a figure for what a period added (新增會員 2 萬人, "net adds").
+
+    Such a figure is a flow, so it is neither read as the level reached nor compared with a
+    flow of the other kind: what a period brought in differs from what it added net of losses.
+    """
+    return frozenset(word for cue, word in _FLOW_WORDS.items() if cue in cues)
+
+
 def _qualifiers(
     analysis: _Analysis,
     metric_hit: TermHit | None,
@@ -1159,7 +1171,7 @@ def _qualifiers(
     annualized: bool,
     entity: str | None,
 ) -> frozenset[str]:
-    """What narrows a figure: segment, cadence, new or per-unit scope, annualization.
+    """What narrows a figure: segment, cadence, flow, new or per-unit scope, annualization.
 
     A figure presented as one part of a larger one (其中, "of which", "contributed") that names
     neither a store nor a segment is marked partial, so it is not compared with the whole.
@@ -1170,6 +1182,7 @@ def _qualifiers(
     if Cue.PART in cues and entity is None and not segments:
         out.add("partial")
     out.update(word for cue, word in _CADENCE_WORDS.items() if cue in cues)
+    out.update(_flows(cues))
     if Cue.NEW_UNIT in cues:
         out.add("new-unit")
     if Cue.PER_UNIT in cues:
@@ -1725,6 +1738,7 @@ class _Extractor:
                     ),
                     block=chart.chart_part,
                     entity=entity,
+                    qualifiers=_flows(cues),
                     cues=frozenset(cues),
                     scale_word=reading.word,
                     series=label,

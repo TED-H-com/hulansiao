@@ -260,6 +260,8 @@ class Cue(StrEnum):
     DAILY = "daily"
     PER_UNIT = "per_unit"
     NEW_UNIT = "new_unit"
+    ADDED = "added"
+    NET_ADDED = "net_added"
     ANNUALIZE = "annualize"
     CLOSING = "closing"
     ACTIVE = "active"
@@ -500,6 +502,43 @@ CUE_TERMS: Final[dict[Cue, tuple[str, ...]]] = {
         "new units",
         "store opening",
         "store openings",
+    ),
+    # A figure for what a period brought in, not the level it reached: 新增會員 2 萬人, "new
+    # members", "added".
+    Cue.ADDED: (
+        "新增",
+        "新加入",
+        "新註冊",
+        "新會員",
+        "新用戶",
+        "新客戶",
+        "新顧客",
+        "新客",
+        "拉新",
+        "new members",
+        "new member",
+        "new users",
+        "new user",
+        "new customers",
+        "new customer",
+        "new subscribers",
+        "new subscriber",
+        "new sign-ups",
+        "new signups",
+        "sign-ups",
+        "signups",
+        "added",
+    ),
+    # What a period added net of what it lost, another flow: 會員淨增 2 萬人, "net adds".
+    Cue.NET_ADDED: (
+        "淨新增",
+        "淨增加",
+        "淨增",
+        "net additions",
+        "net addition",
+        "net adds",
+        "net add",
+        "net new",
     ),
     Cue.ANNUALIZE: (
         "年化",

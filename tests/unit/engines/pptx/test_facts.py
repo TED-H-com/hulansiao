@@ -352,6 +352,99 @@ def test_a_company_figure_on_another_slide_is_still_compared(tmp_path: Path) -> 
     assert [f for f in findings if f.startswith("pptx.cross_slide: ")], findings
 
 
+@pytest.mark.parametrize(
+    ("text", "qualifiers"),
+    [
+        ("2025 年新增會員 2 萬人", {"new"}),
+        ("2025 年會員新增 2 萬人", {"new"}),
+        ("2025 年新註冊會員 2 萬人", {"new"}),
+        ("2025 年新加入會員 2 萬人", {"new"}),
+        ("We added 20,000 members in 2025", {"new"}),
+        ("2025 new subscribers: 20,000", {"new"}),
+        ("2025 年會員淨增 2 萬人", {"net change in"}),
+        ("2025 net adds: 20,000 members", {"net change in"}),
+        # The level reached.
+        ("2025 年會員數 7 萬人", set()),
+        ("Members reached 70,000 in 2025", set()),
+    ],
+)
+def test_a_figure_for_what_a_year_added_is_not_the_level_it_reached(
+    text: str, qualifiers: set[str]
+) -> None:
+    _, table = _read(SlideSpec("會員經營", body=text))
+    assert _one(table, Metric.MEMBERS).qualifiers == frozenset(qualifiers)
+
+
+NEW_MEMBERS_TABLE = SlideSpec("會員", table=(("年度", "新增會員"), ("2025", "2 萬人")))
+NEW_MEMBERS_CHART = SlideSpec(
+    "會員成長", chart_spec=ChartSpec("新增會員（人）", ("2024", "2025"), (15000, 20000))
+)
+
+
+def test_a_table_column_or_chart_series_of_new_members_is_a_flow() -> None:
+    _, table = _read(NEW_MEMBERS_TABLE, NEW_MEMBERS_CHART)
+    members = [f for f in table.facts if f.metric is Metric.MEMBERS]
+    assert {Channel.TABLE, Channel.CHART} <= {f.channel for f in members}
+    assert all(f.qualifiers == frozenset({"new"}) for f in members), members
+
+
+MEMBERS_GROWTH = "2025 年會員數成長 40%\n2024 年會員數 5 萬人\n"
+MEMBERS_LEVEL = SlideSpec("會員", body="2025 年會員數 7 萬人")
+
+
+@pytest.mark.parametrize(
+    "specs",
+    [
+        pytest.param([SlideSpec("會員", body=MEMBERS_GROWTH + "2025 年新增會員 2 萬人")], id="new"),
+        pytest.param(
+            [
+                SlideSpec("會員", body="2024 年會員數 5 萬人\n2025 年會員數成長 40%"),
+                SlideSpec("2025 成果", body="2025 年新增會員 2 萬人"),
+            ],
+            id="new-on-another-slide",
+        ),
+        pytest.param([SlideSpec("會員", body=MEMBERS_GROWTH + "2025 年會員淨增 2 萬人")], id="net"),
+        pytest.param(
+            [
+                SlideSpec(
+                    "Membership",
+                    body="Members grew 40% in 2025\n2024 members: 50,000\n"
+                    "We added 20,000 members in 2025",
+                )
+            ],
+            id="added-en",
+        ),
+        pytest.param(
+            [
+                SlideSpec("會員", body="2025 年新增會員 3.2 萬人"),
+                SlideSpec("2025 成果", body="2025 年會員淨增 2.5 萬人"),
+            ],
+            id="new-and-net",
+        ),
+        pytest.param([MEMBERS_LEVEL, NEW_MEMBERS_TABLE], id="table"),
+        pytest.param([MEMBERS_LEVEL, NEW_MEMBERS_CHART], id="chart"),
+        pytest.param([SlideSpec("會員", body=MEMBERS_GROWTH + "2025 年會員數 7 萬人")], id="level"),
+    ],
+)
+def test_members_added_in_a_year_are_not_read_as_the_members_level(
+    specs: list[SlideSpec], tmp_path: Path
+) -> None:
+    assert not _engine_findings(tmp_path, *specs)
+
+
+def test_levels_and_flows_that_disagree_are_still_reported(tmp_path: Path) -> None:
+    levels = SlideSpec("會員", body=MEMBERS_GROWTH + "2025 年新增會員 2 萬人\n2025 年會員數 9 萬人")
+    growth = "Slide 1 states members change of 40% for 2025; the stated levels give 80%"
+    assert _engine_findings(tmp_path, levels) == [f"pptx.cross_slide: {growth}"]
+    flows = [
+        SlideSpec("會員", body="2025 年新增會員 3.2 萬人"),
+        SlideSpec("2025 成果", body="2025 年新增會員 2.5 萬人"),
+    ]
+    assert _engine_findings(tmp_path, *flows) == [
+        "pptx.cross_slide: Slides 1 and 2 give different new members for 2025: 3.2萬 vs 2.5萬"
+    ]
+
+
 def test_short_samples_and_annualized_figures() -> None:
     _, table = _read(SlideSpec("快閃店", body="8 天快閃活動營收 96 萬元，年化 4,380 萬元"))
     sample = _one(table, Metric.REVENUE, value=Decimal(960_000))
