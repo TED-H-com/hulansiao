@@ -27,3 +27,6 @@ text.find_all
 from hulansiao.engines import adversarial  # noqa: E402
 
 adversarial.interrogate
+from hulansiao.mock_upstream import scholarly  # noqa: E402
+
+scholarly.routes  # mounted by the Local Mock Upstream server

@@ -1,0 +1,102 @@
+{
+  "about": "Works served by the Local Mock Upstream scholarly routes (Crossref, OpenAlex, Semantic Scholar Graph and arXiv subsets). Records marked fictional describe invented works by invented people and labs; their DOIs use the prefix 10.99999 and exist only here. The one real record keeps the metadata arXiv publishes under CC0 1.0. Each service only answers for the works listed in indexed_in, so a DataCite arXiv DOI is unknown to the Crossref route, as it is in the real Crossref API.",
+  "works": [
+    {
+      "key": "vaswani2017attention",
+      "fictional": false,
+      "provenance": "arXiv API https://export.arxiv.org/api/query?id_list=1706.03762, retrieved 2026-12-30; arXiv metadata is released under CC0 1.0. The OpenAlex id and Semantic Scholar paperId were read from https://api.openalex.org/works/doi:10.48550/arXiv.1706.03762 and https://api.semanticscholar.org/graph/v1/paper/ARXIV:1706.03762 on the same day.",
+      "title": "Attention Is All You Need",
+      "authors": [
+        {"given": "Ashish", "family": "Vaswani"},
+        {"given": "Noam", "family": "Shazeer"},
+        {"given": "Niki", "family": "Parmar"},
+        {"given": "Jakob", "family": "Uszkoreit"},
+        {"given": "Llion", "family": "Jones"},
+        {"given": "Aidan N.", "family": "Gomez"},
+        {"given": "Lukasz", "family": "Kaiser"},
+        {"given": "Illia", "family": "Polosukhin"}
+      ],
+      "published": "2017-06-12",
+      "type": "posted-content",
+      "venue": null,
+      "publisher": null,
+      "abstract": "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks in an encoder-decoder configuration. The best performing models also connect the encoder and decoder through an attention mechanism. We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensing with recurrence and convolutions entirely. Experiments on two machine translation tasks show these models to be superior in quality while being more parallelizable and requiring significantly less time to train. Our model achieves 28.4 BLEU on the WMT 2014 English-to-German translation task, improving over the existing best results, including ensembles by over 2 BLEU. On the WMT 2014 English-to-French translation task, our model establishes a new single-model state-of-the-art BLEU score of 41.8 after training for 3.5 days on eight GPUs, a small fraction of the training costs of the best models from the literature. We show that the Transformer generalizes well to other tasks by applying it successfully to English constituency parsing both with large and limited training data.",
+      "doi": "10.48550/arXiv.1706.03762",
+      "arxiv": {
+        "id": "1706.03762",
+        "version": 7,
+        "published": "2017-06-12T17:57:34Z",
+        "updated": "2023-08-02T00:41:18Z",
+        "primary_category": "cs.CL",
+        "categories": ["cs.CL", "cs.LG"],
+        "comment": "15 pages, 5 figures"
+      },
+      "openalex_id": "W2626778328",
+      "s2_paper_id": "204e3073870fae3d05bcbc2f6a8e263d9b72e776",
+      "indexed_in": ["arxiv", "openalex", "semantic_scholar"],
+      "update_to": []
+    },
+    {
+      "key": "marrowfield2021gated",
+      "fictional": true,
+      "provenance": "Fictional work written for the hulansiao paper citation fixture.",
+      "title": "Gated Recurrent Units Remain Competitive on Small Translation Corpora",
+      "authors": [
+        {"given": "Ilse", "family": "Marrowfield"},
+        {"given": "Tobias", "family": "Quennell"}
+      ],
+      "published": "2021-09-14",
+      "type": "proceedings-article",
+      "venue": "Proceedings of the Fictional Workshop on Low-Resource Translation",
+      "publisher": "Fictional Proceedings Press",
+      "abstract": "We compare gated recurrent units with attention-based encoder-decoder models on six small translation corpora. When fewer than 100,000 sentence pairs are available, gated recurrent units remain competitive with attention-based models and train faster on a single GPU. Results are averaged over five random seeds and reported with standard deviations.",
+      "doi": "10.99999/flrt.2021.0014",
+      "arxiv": null,
+      "openalex_id": "W0000000101",
+      "s2_paper_id": "f1c7a0e0c0d4f2b1a9e8d7c6b5a4f3e2d1c0b9a8",
+      "indexed_in": ["crossref", "openalex", "semantic_scholar"],
+      "update_to": []
+    },
+    {
+      "key": "holmgaard2018deterministic",
+      "fictional": true,
+      "provenance": "Fictional work (later retracted) written for hulansiao unit tests.",
+      "title": "Deterministic Gains from Synthetic Data Augmentation in Tiny Corpora",
+      "authors": [
+        {"given": "Petra", "family": "Holmgaard"},
+        {"given": "Jonas", "family": "Wrexley"}
+      ],
+      "published": "2018-05-02",
+      "type": "journal-article",
+      "venue": "Journal of Neural Sequence Modeling",
+      "publisher": "Fictional Academic Publishing",
+      "abstract": "We report that synthetic data augmentation improves translation quality on every one of twelve tiny corpora, with gains between 3 and 7 BLEU.",
+      "doi": "10.99999/jnsm.2018.0107",
+      "arxiv": null,
+      "openalex_id": "W0000000102",
+      "s2_paper_id": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+      "indexed_in": ["crossref", "openalex", "semantic_scholar"],
+      "update_to": []
+    },
+    {
+      "key": "jnsm2020retraction",
+      "fictional": true,
+      "provenance": "Fictional retraction notice written for hulansiao unit tests.",
+      "title": "Retraction Notice: Deterministic Gains from Synthetic Data Augmentation in Tiny Corpora",
+      "authors": [],
+      "published": "2020-03-02",
+      "type": "journal-article",
+      "venue": "Journal of Neural Sequence Modeling",
+      "publisher": "Fictional Academic Publishing",
+      "abstract": "This article has been retracted at the request of the editors because the reported experiments could not be reproduced from the released code.",
+      "doi": "10.99999/jnsm.2020.0201",
+      "arxiv": null,
+      "openalex_id": "W0000000103",
+      "s2_paper_id": null,
+      "indexed_in": ["crossref", "openalex"],
+      "update_to": [
+        {"doi": "10.99999/jnsm.2018.0107", "type": "retraction", "label": "Retraction", "date": "2020-03-02"}
+      ]
+    }
+  ]
+}
