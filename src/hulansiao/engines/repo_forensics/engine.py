@@ -64,7 +64,7 @@ class RepoEngine:
 
         ctx.step("repo.git", "reading git metadata", 0.15)
         tick = time.perf_counter()
-        git = read_git_info(tree.root)
+        git = read_git_info(tree.root, cancel=ctx.cancel)
         status = StageStatus.RAN if git.available else StageStatus.SKIPPED
         detail = counted(git.commit_count, "commit") if git.available else git.note
         records.append(_record("repo.git", detail, tick, status))

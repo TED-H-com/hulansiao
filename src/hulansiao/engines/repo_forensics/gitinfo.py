@@ -14,15 +14,24 @@ refs from (GIT_COMMON_DIR), so a commondir file cannot name another one, and a g
 that borrows objects through objects/info/alternates, or holds a symbolic link (or a folder
 that cannot be listed) at HEAD, packed-refs or anywhere under objects/, refs/ or reftable/, is
 not read at all.
+
+Each git command runs in a process group of its own and is watched while it runs: the audit's
+cancel token (which the audit's time limit cancels too), GIT_TIMEOUT_S and the output limit are
+checked at least every POLL_S seconds, and when one of them, or anything else, ends the wait,
+the whole group is killed, so nothing git started outlives it.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
+import selectors
+import signal
 import stat
 import subprocess
 import tempfile
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -30,12 +39,16 @@ from pathlib import Path
 from typing import Final
 
 from hulansiao.core.models import valid_unicode
+from hulansiao.core.ports import CancelToken
 from hulansiao.engines.repo_forensics.tree import read_regular
 
 GIT_TIMEOUT_S: Final = 30.0
+#: How often a running git command checks the cancel token and its time and output limits.
+POLL_S: Final = 0.1
 MAX_COMMITS: Final = 200
 GITFILE_MAX_BYTES: Final = 4096
 LS_TREE_MAX_BYTES: Final = 64 * 1024 * 1024
+_READ_CHUNK: Final = 64 * 1024
 HARDENING: Final = (
     "core.fsmonitor=false",
     "core.hooksPath=/dev/null",
@@ -149,7 +162,7 @@ def _linked_git_dir(root: Path, gitfile: Path) -> Path:
     )
 
 
-def _common_dir(root: Path, git_dir: Path) -> Path:
+def _common_dir(root: Path, git_dir: Path, cancel: CancelToken) -> Path:
     """The directory git reads objects and refs from for git_dir, or GitMetadataError.
 
     That is git_dir itself, or for a linked worktree (<common>/worktrees/<name>) the <common>
@@ -178,7 +191,8 @@ def _common_dir(root: Path, git_dir: Path) -> Path:
             "the .git directory borrows objects from another repository, so git history was "
             "not inspected"
         )
-    if any(_holds_link(folder / name) for folder in {git_dir, common} for name in _LINK_FREE):
+    folders = {git_dir, common}
+    if any(_holds_link(folder / name, cancel) for folder in folders for name in _LINK_FREE):
         raise GitMetadataError(
             "the .git directory holds symbolic links or folders that cannot be listed, so git "
             "history was not inspected"
@@ -186,7 +200,7 @@ def _common_dir(root: Path, git_dir: Path) -> Path:
     return common
 
 
-def _holds_link(top: Path) -> bool:
+def _holds_link(top: Path, cancel: CancelToken) -> bool:
     """Whether top, or anything in the directory tree under it, is a symbolic link. A folder
     that cannot be listed counts as one, since git may still open files in it by name."""
     if os.path.islink(top):
@@ -196,6 +210,7 @@ def _holds_link(top: Path) -> bool:
         try:
             with os.scandir(pending.pop()) as entries:
                 for entry in entries:
+                    cancel.raise_if_cancelled()
                     if entry.is_symlink():
                         return True
                     if entry.is_dir(follow_symlinks=False):
@@ -205,16 +220,28 @@ def _holds_link(top: Path) -> bool:
     return False
 
 
-def read_git_info(root: Path, *, git: str = "git", timeout: float = GIT_TIMEOUT_S) -> GitInfo:
-    """Collect HEAD, history depth, tags and blob ids; never raises for git problems."""
+def read_git_info(
+    root: Path,
+    *,
+    git: str = "git",
+    timeout: float = GIT_TIMEOUT_S,
+    cancel: CancelToken | None = None,
+) -> GitInfo:
+    """Collect HEAD, history depth, tags and blob ids; never raises for git problems.
+
+    Each git command may run for `timeout` seconds. Once `cancel` is cancelled (the audit's
+    token, which its time limit cancels too) the command in flight is killed and the token's
+    AuditCancelledError raised.
+    """
+    token = cancel if cancel is not None else CancelToken()
     root = Path(os.path.realpath(root))
     try:
         git_dir = locate_git_dir(root)
-        common_dir = _common_dir(root, git_dir)
+        common_dir = _common_dir(root, git_dir, token)
     except GitMetadataError as exc:
         return GitInfo(available=False, note=str(exc))
     with tempfile.TemporaryDirectory(prefix="hulansiao-git-") as home:
-        runner = _Runner(git, git_dir, common_dir, home, timeout)
+        runner = _Runner(git, git_dir, common_dir, home, timeout, token)
         try:
             return _collect(runner)
         except GitMetadataError as exc:
@@ -288,40 +315,80 @@ class _Runner:
     common_dir: Path
     home: str
     timeout: float
+    cancel: CancelToken
 
     def run(self, *args: str, allow_fail: bool = False) -> bytes:
+        self.cancel.raise_if_cancelled()
         argv = [self.git, "--no-pager", "--no-replace-objects", f"--git-dir={self.git_dir}"]
         for option in HARDENING:
             argv += ["-c", option]
         try:
-            done = subprocess.run(
+            proc = subprocess.Popen(
                 [*argv, *args],
                 env=_env(self.home, self.common_dir),
                 cwd=self.home,
                 stdin=subprocess.DEVNULL,
-                capture_output=True,
-                timeout=self.timeout,
-                check=False,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,  # a group of its own, killed as a whole below
             )
         except FileNotFoundError as exc:
             raise GitMetadataError(
                 "git is not installed, so git history was not inspected"
             ) from exc
-        except subprocess.TimeoutExpired as exc:
-            raise GitMetadataError(f"git did not answer within {self.timeout:g} s") from exc
         except OSError as exc:
             raise GitMetadataError(f"git could not be started ({exc.strerror})") from exc
-        if done.returncode != 0:
+        with proc:
+            try:
+                stdout, stderr = self._output(proc)
+            except BaseException:  # the cancel, a limit, KeyboardInterrupt or anything else
+                _kill_group(proc.pid)
+                raise
+        if proc.returncode != 0:
             if allow_fail:
                 return b""
-            raise GitMetadataError(_failure(done.stderr))
-        if len(done.stdout) > LS_TREE_MAX_BYTES:
-            raise GitMetadataError("git output exceeded the size limit")
-        return done.stdout
+            raise GitMetadataError(_failure(stderr))
+        return stdout
+
+    def _output(self, proc: subprocess.Popen[bytes]) -> tuple[bytes, bytes]:
+        """stdout and stderr of proc, read until both close and proc exits, with the cancel
+        token, the timeout and the output limit checked at least every POLL_S seconds."""
+        deadline = time.monotonic() + self.timeout
+        fds = [pipe.fileno() for pipe in (proc.stdout, proc.stderr) if pipe is not None]
+        received: dict[int, list[bytes]] = {fd: [] for fd in fds}  # stdout's, then stderr's
+        size = 0
+        with selectors.DefaultSelector() as selector:
+            for fd in fds:
+                selector.register(fd, selectors.EVENT_READ)
+            while selector.get_map() or proc.poll() is None:
+                self.cancel.raise_if_cancelled()
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise GitMetadataError(f"git did not answer within {self.timeout:g} s")
+                if not selector.get_map():  # both pipes closed; git is still exiting
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        proc.wait(min(POLL_S, left))
+                    continue
+                for key, _events in selector.select(min(POLL_S, left)):
+                    data = os.read(key.fd, _READ_CHUNK)
+                    if not data:
+                        selector.unregister(key.fd)
+                    received[key.fd].append(data)
+                    size += len(data)
+                if size > LS_TREE_MAX_BYTES:
+                    raise GitMetadataError("git output exceeded the size limit")
+        out, err = (b"".join(received[fd]) for fd in fds)
+        return out, err
 
     def lines(self, *args: str, allow_fail: bool = False) -> list[str]:
         text = self.run(*args, allow_fail=allow_fail).decode("utf-8", "replace")
         return [line for line in text.splitlines() if line]
+
+
+def _kill_group(pid: int) -> None:
+    """SIGKILL the process group git leads (it was started in a session of its own)."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(pid, signal.SIGKILL)
 
 
 def _failure(stderr: bytes) -> str:

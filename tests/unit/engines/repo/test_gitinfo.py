@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
+import signal
 import stat
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
+from hulansiao.core.errors import AuditCancelledError
+from hulansiao.core.ports import CancelToken
 from hulansiao.engines.repo_forensics.gitinfo import (
+    GIT_TIMEOUT_S,
+    LS_TREE_MAX_BYTES,
     GitInfo,
     GitMetadataError,
     _failure,
@@ -420,6 +428,122 @@ def test_lazy_fetch_through_a_protocol_the_repository_allows_never_runs(
     info = read_git_info(root, git=str(_git_ignoring_no_lazy_fetch(tmp_path)))
     assert not marker.exists()
     assert not info.available
+
+
+def _hanging_git(tmp_path: Path) -> tuple[Path, Path]:
+    """A git that starts a helper, names both processes in a file and then never answers."""
+    pids = tmp_path / "pids"
+    script = tmp_path / "hanging-git"
+    lines = [
+        "#!/bin/sh",
+        "sleep 60 &",
+        f"echo \"$$ $!\" > '{pids}.new' && mv '{pids}.new' '{pids}'",
+        "wait",
+    ]
+    script.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    script.chmod(0o755)
+    return script, pids
+
+
+def _listed(pids: Path) -> list[int]:
+    return [int(word) for word in pids.read_text(encoding="utf-8").split()] if pids.exists() else []
+
+
+def _alive(pid: int) -> bool:
+    """Whether pid still runs; a zombie has ended and only waits for its parent to reap it."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    try:
+        stat_line = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return True
+    return stat_line.rsplit(")", 1)[1].split()[0] != "Z"
+
+
+def _all_ended(pids: list[int]) -> bool:
+    until = time.monotonic() + 10
+    while any(_alive(pid) for pid in pids):
+        if time.monotonic() > until:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def _kill_listed(pids: Path) -> None:
+    for pid in _listed(pids):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, signal.SIGKILL)
+
+
+def test_a_git_that_does_not_answer_in_time_is_stopped_with_what_it_started(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    make_repo(root, {"a.txt": "x\n"})
+    hanging, pids = _hanging_git(tmp_path)
+    try:
+        info = read_git_info(root, git=str(hanging), timeout=3)
+        assert not info.available
+        assert info.note == "git did not answer within 3 s"
+        assert len(_listed(pids)) == 2
+        assert _all_ended(_listed(pids))
+    finally:
+        _kill_listed(pids)
+
+
+def test_a_cancel_stops_the_git_command_in_flight_with_what_it_started(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    make_repo(root, {"a.txt": "x\n"})
+    hanging, pids = _hanging_git(tmp_path)
+    token = CancelToken()
+
+    def cancel_once_git_runs() -> None:
+        until = time.monotonic() + 20
+        while not pids.exists() and time.monotonic() < until:
+            time.sleep(0.02)
+        token.cancel("user pressed stop")
+
+    canceller = threading.Thread(target=cancel_once_git_runs)
+    canceller.start()
+    try:
+        started = time.monotonic()
+        with pytest.raises(AuditCancelledError, match="user pressed stop"):
+            read_git_info(root, git=str(hanging), cancel=token)
+        assert time.monotonic() - started < GIT_TIMEOUT_S / 2  # not when git's own limit ends
+        assert len(_listed(pids)) == 2
+        assert _all_ended(_listed(pids))
+    finally:
+        canceller.join()
+        _kill_listed(pids)
+
+
+def test_a_cancelled_audit_starts_no_git_command(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    make_repo(root, {"a.txt": "x\n"})
+    hanging, pids = _hanging_git(tmp_path)
+    token = CancelToken()
+    token.cancel("user pressed stop")
+    with pytest.raises(AuditCancelledError):
+        read_git_info(root, git=str(hanging), cancel=token)
+    assert not pids.exists()
+
+
+def test_git_output_beyond_the_limit_is_not_read_to_its_end(tmp_path: Path) -> None:
+    """A tiny repository can make git print gigabytes (a long commit subject compresses well),
+    so the output limit is enforced while git writes, not after it has all been held."""
+    root = tmp_path / "repo"
+    make_repo(root, {"a.txt": "x\n"})
+    chatty = tmp_path / "chatty-git"
+    chatty.write_text(
+        f"#!/bin/sh\nhead -c {LS_TREE_MAX_BYTES + 4 * 1024 * 1024} /dev/zero\nexec sleep 60\n",
+        encoding="utf-8",
+    )
+    chatty.chmod(0o755)
+    info = read_git_info(root, git=str(chatty), timeout=GIT_TIMEOUT_S)
+    assert not info.available
+    assert info.note == "git output exceeded the size limit"
 
 
 @pytest.mark.parametrize(

@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import os
 import shutil
+import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from hulansiao.core.errors import AuditCancelledError, InputError
+from hulansiao.core.errors import AuditCancelledError, AuditTimeoutError, InputError
 from hulansiao.core.models import EngineId, StageStatus, TargetKind
 from hulansiao.core.ports import CancelToken, FixedClock, ProgressEvent
 from hulansiao.core.router import route
 from hulansiao.engines.base import EngineContext
 from hulansiao.engines.repo_forensics import RepoEngine
+from hulansiao.engines.repo_forensics.gitinfo import GIT_TIMEOUT_S
 from hulansiao.service.audit import Adapters, AuditService, engine_for
 from hulansiao_testkit.repos import git_available, make_repo, write_files
 
@@ -168,6 +172,46 @@ def test_another_repository_named_by_the_git_directory_stays_out_of_the_report(
         "Git metadata: the .git directory refers to another repository, so git history was not "
         "inspected." in outcome.report.notices
     )
+
+
+class CancelDuringGit(Recorder):
+    """Records progress and, when given a token, cancels it shortly after the git stage starts."""
+
+    def __init__(self, token: CancelToken | None) -> None:
+        super().__init__()
+        self.token = token
+        self.timer: threading.Timer | None = None
+
+    def emit(self, event: ProgressEvent) -> None:
+        super().emit(event)
+        if event.stage == "repo.git" and self.token is not None:
+            self.timer = threading.Timer(0.5, self.token.cancel, ("user pressed stop",))
+            self.timer.start()
+
+
+@pytest.mark.skipif(not git_available() or not hasattr(os, "mkfifo"), reason="needs git, FIFOs")
+@pytest.mark.parametrize("stop", ["time limit", "cancel"])
+def test_a_git_command_that_blocks_ends_with_the_audit(tmp_path: Path, stop: str) -> None:
+    """The repository's config includes a FIFO, so git waits for a writer that never comes;
+    the audit's time limit or a cancel still ends the audit within seconds."""
+    root = tmp_path / "ledgerly"
+    make_repo(root, FILES)
+    os.mkfifo(root / ".git" / "hold")
+    with (root / ".git" / "config").open("a", encoding="utf-8") as config:
+        config.write("[include]\n\tpath = hold\n")
+    token = CancelToken()
+    progress = CancelDuringGit(token if stop == "cancel" else None)
+    service = AuditService(clock=CLOCK, timeout_s=2 if stop == "time limit" else None)
+    expected = AuditTimeoutError if stop == "time limit" else AuditCancelledError
+    started = time.monotonic()
+    try:
+        with pytest.raises(expected):
+            service.audit(str(root), progress=progress, cancel=token)
+        assert time.monotonic() - started < GIT_TIMEOUT_S / 2  # not when git's own limit ends
+        assert "repo.git" in [e.stage for e in progress.events]
+    finally:
+        if progress.timer is not None:
+            progress.timer.join()
 
 
 def test_service_passes_the_cloner_adapter(tmp_path: Path) -> None:
