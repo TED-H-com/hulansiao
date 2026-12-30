@@ -58,13 +58,33 @@ def test_local_directory(tmp_path: Path) -> None:
     assert result.target_size == sum(len(v) for v in FILES.values())
     assert result.target_sha256 is not None
     assert len(result.target_sha256) == 64
-    assert [s.name for s in result.stages] == ["repo.walk", "repo.git", "repo.hygiene"]
+    stages = ["repo.walk", "repo.git", "repo.parse", "repo.code", "repo.hygiene"]
+    assert [s.name for s in result.stages] == stages
     assert result.stages[1].status is StageStatus.SKIPPED
-    assert [e.stage for e in progress.events] == ["repo.walk", "repo.git", "repo.hygiene"]
+    assert result.stages[2].detail == "2 source files parsed"
+    assert [e.stage for e in progress.events] == stages
     assert result.material is not None
     assert result.material.persona == "staff_engineer"
     assert [d.doc_id for d in result.material.documents] == ["readme", "listing"]
     assert all(f.engine is EngineId.REPO for f in result.findings)
+
+
+def test_code_findings_and_parse_notices_reach_the_result(tmp_path: Path) -> None:
+    root = tmp_path / "ledgerly"
+    write_files(
+        root,
+        {
+            **FILES,
+            "ledgerly/forecast.py": "def forecast(rows):\n    pass\n",
+            "ledgerly/broken.py": "def f(:\n",
+        },
+    )
+    ctx = EngineContext(workdir=tmp_path / "work", clock=CLOCK)
+    result = RepoEngine().analyze(route(str(root)), ctx)
+    stubs = [f for f in result.findings if f.detector == "repo.code.stub"]
+    assert [f.title for f in stubs] == ["forecast only contains pass"]
+    assert result.stages[3].detail == "1 findings"
+    assert any("(first: ledgerly/broken.py)" in notice for notice in result.notices)
 
 
 def test_title_falls_back_to_the_target_name(tmp_path: Path) -> None:

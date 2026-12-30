@@ -39,7 +39,9 @@ AUX_DIRS: Final = frozenset(
 )  # fmt: skip
 _TEST_NAME = re.compile(
     r"^(?:test_.+\.py|.+_test\.py|conftest\.py|.+\.(?:test|spec)\.[cm]?[jt]sx?|"
-    r".+_test\.go|.+Tests?\.(?:java|kt|cs|swift)|.+_spec\.rb|test_.+\.rb)$"
+    r"(?:test[-_.]?setup|setup[-_.]?tests?|(?:jest|vitest)\.setup|test[-_]utils?)"
+    r"\.[cm]?[jt]sx?|.+_test\.go|.+Tests?\.(?:java|kt|cs|swift)|.+_spec\.rb|test_.+\.rb)$",
+    re.IGNORECASE,
 )
 _STORY_NAME = re.compile(r"\.(?:stories|story)\.[cm]?[jt]sx?$")
 _README = re.compile(

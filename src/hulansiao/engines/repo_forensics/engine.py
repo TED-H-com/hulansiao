@@ -20,10 +20,12 @@ from hulansiao.engines.base import (
     EngineResult,
     dedupe,
 )
+from hulansiao.engines.repo_forensics.codeindex import build_index, index_notices
 from hulansiao.engines.repo_forensics.gitinfo import read_git_info
 from hulansiao.engines.repo_forensics.hygiene import hygiene_findings
 from hulansiao.engines.repo_forensics.layout import language_of
 from hulansiao.engines.repo_forensics.markdown import parse_markdown
+from hulansiao.engines.repo_forensics.smells import code_findings
 from hulansiao.engines.repo_forensics.snapshot import GIT_LOG_DOCUMENT, LISTING_DOCUMENT, Snapshot
 from hulansiao.engines.repo_forensics.tree import SkipReason, walk_repo
 
@@ -65,7 +67,18 @@ class RepoEngine:
         records.append(_record("repo.git", detail, tick, status))
         snap = Snapshot(tree=tree, git=git, audit_date=ctx.clock.today(), name=name)
 
+        ctx.step("repo.parse", "parsing Python, JavaScript and TypeScript sources", 0.2)
+        tick = time.perf_counter()
+        index = build_index(tree, ctx.cancel.raise_if_cancelled)
+        records.append(_record("repo.parse", f"{len(index.files)} source files parsed", tick))
+
         findings: list[Finding] = []
+        ctx.step("repo.code", "looking for stubs, hard-coded results and no-op handlers", 0.6)
+        tick = time.perf_counter()
+        code = code_findings(snap, index)
+        findings.extend(code.findings)
+        records.append(_record("repo.code", f"{len(code.findings)} findings", tick))
+
         ctx.step("repo.hygiene", "checking licence, tests, CI, lockfiles and README", 0.9)
         tick = time.perf_counter()
         hygiene = hygiene_findings(snap)
@@ -74,7 +87,7 @@ class RepoEngine:
         return EngineResult(
             title=title_of(snap),
             findings=dedupe(findings),
-            notices=notices(snap),
+            notices=(*notices(snap), *index_notices(index), *code.notices),
             stages=tuple(records),
             target_sha256=tree.digest,
             target_size=tree.total_bytes,
