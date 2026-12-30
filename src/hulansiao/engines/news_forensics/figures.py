@@ -151,7 +151,12 @@ class Figure:
 
 @dataclass(frozen=True)
 class FigureContext:
-    """What a figure measures: metric, qualifiers, period and the clause's explicit subject."""
+    """What a figure measures: metric, qualifiers, period and the clause's explicit subject.
+
+    `subject_stated` is False when the figure's clause names no subject at all, not even
+    公司 or it; `subject` is then the first explicit subject of an earlier clause of the
+    sentence (松丘食品今日公布財報，2025年營收3.5億元), or "" when there is none.
+    """
 
     metric: str | None
     qualifiers: frozenset[str]
@@ -160,6 +165,7 @@ class FigureContext:
     subject: str
     clause: tuple[int, int]
     metric_word: str = ""
+    subject_stated: bool = True
 
     @property
     def period(self) -> str | None:
@@ -593,15 +599,39 @@ def figure_context(text: str, figure: Figure, published_year: int | None) -> Fig
         found = pattern.search(text, left, figure.start)
         if found:
             anchors.append(found.start())
+    opening = text[left : min(anchors)]
+    stated = bool(_subject_words(opening))
     return FigureContext(
         metric,
         qualifiers,
         year,
         span,
-        clause_subject(text[left : min(anchors)]),
+        clause_subject(opening) if stated else _earlier_subject(text, sentence_left, left),
         (left, right),
         metric_word,
+        stated,
     )
+
+
+def _earlier_subject(text: str, start: int, end: int) -> str:
+    """The first explicit subject among the clauses of text[start:end]."""
+    pos = start
+    for match in CLAUSE_SPLIT.finditer(text, start, end):
+        subject = clause_subject(text[pos : match.start()])
+        if subject:
+            return subject
+        pos = match.end()
+    return ""
+
+
+def _subject_words(raw: str) -> str:
+    """The opening of a clause without lead-ins, an attribution and a comparison word."""
+    subject = LEADING_CONNECTIVE.sub("", raw.strip())
+    attribution = _ATTRIBUTION.match(subject)
+    if attribution:
+        subject = subject[attribution.end() :]
+    subject = BASELINE_BEFORE.sub("", subject.strip()).rstrip("的之 ")
+    return re.sub(r"['’]s$", "", subject).strip()
 
 
 def clause_subject(raw: str) -> str:
@@ -609,10 +639,5 @@ def clause_subject(raw: str) -> str:
 
     Lead-ins such as 另外 and an attribution (周品妤指出) are removed first.
     """
-    subject = LEADING_CONNECTIVE.sub("", raw.strip())
-    attribution = _ATTRIBUTION.match(subject)
-    if attribution:
-        subject = subject[attribution.end() :]
-    subject = BASELINE_BEFORE.sub("", subject.strip()).rstrip("的之 ")
-    subject = re.sub(r"['’]s$", "", subject).strip()
+    subject = _subject_words(raw)
     return "" if GENERIC_SUBJECT.match(subject) else subject

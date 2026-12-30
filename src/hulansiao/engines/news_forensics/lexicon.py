@@ -368,3 +368,11 @@ GENERIC_SUBJECT: Final = re.compile(
     r"(?:the\s+)?(?:company|firm|group)|it|they|its)$",
     re.IGNORECASE,
 )
+#: Cues before a figure that it measures a part of the subject or another company
+#: (其中, 旗下, 同業, 競爭對手, of which, rival), so it is not the subject's own total.
+PART_OR_PEER: Final = re.compile(
+    r"其中|旗下|子公司|相較之下|相比之下|對比之下|反觀|同業|對手|競爭者|友商|"
+    r"(?<![A-Za-z])(?:of which|rivals?|competitors?|peers?|subsidiar(?:y|ies)|"
+    r"by comparison|in comparison|by contrast|in contrast)(?![A-Za-z])",
+    re.IGNORECASE,
+)

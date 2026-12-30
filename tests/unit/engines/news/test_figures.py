@@ -107,6 +107,21 @@ def test_digit_grouping_commas_do_not_split_clauses() -> None:
     assert (context.year, context.span) == ("2026", "M1-3")
 
 
+def test_unstated_subject_comes_from_an_earlier_clause() -> None:
+    text = "松丘食品今（28）日公布自結財報，2025 年營收 3.5 億元"
+    context = figure_context(text, _figure(text, "3.5 億元"), 2026)
+    assert not context.subject_stated
+    assert context.subject == "松丘食品今（28）日公布自結財報"
+    # An attribution names a speaker, not the subject of the figure.
+    text = "財務長周品妤指出，前三季營收為6.4億元"
+    context = figure_context(text, _figure(text, "6.4億元"), 2026)
+    assert (context.subject_stated, context.subject) == (False, "")
+    # 公司 states the subject: the company the article is about.
+    text = "財務長周品妤指出，公司前三季營收為6.4億元"
+    context = figure_context(text, _figure(text, "6.4億元"), 2026)
+    assert (context.subject_stated, context.subject) == (True, "")
+
+
 def test_clause_subject() -> None:
     assert clause_subject("另外，周品妤指出霧港新能源") == "霧港新能源"
     assert clause_subject("公司") == ""

@@ -70,6 +70,58 @@ def test_figures_that_do_not_conflict(second: str) -> None:
     assert _findings(article) == []
 
 
+@pytest.mark.parametrize(
+    "second",
+    [
+        # A competitor, introduced as one.
+        "相較之下，同業河灣食品 2025 年營收 5.2 億元，仍居業界之冠。",
+        "至於主要競爭對手河灣食品，據其年報，2025 年營收 5.2 億元。",
+        # One store: a part of the company total.
+        "其中位於河灣區的旗艦店表現最好，2025 年營收 3,000 萬元。",
+        # Another company, named in an earlier clause of the same sentence.
+        "河灣食品今（28）日也公布財報，2025 年營收 5.2 億元。",
+    ],
+)
+def test_peer_and_part_figures_are_not_contradictions(second: str) -> None:
+    # The figure clause of the first sentence names no subject (松丘食品 is in the clause
+    # before it), so it must not match whatever subject the other paragraph names.
+    page = news_page(
+        "松丘食品去年營收 3.5 億元",
+        ["松丘食品今（28）日公布自結財報，2025 年營收 3.5 億元，年增 12%。", second],
+    )
+    assert _findings(extract_article(page, max_chars=LIMIT)) == []
+
+
+def test_unnamed_subject_is_a_lexical_alignment() -> None:
+    # The second figure's clause names no subject and the clause before it is an
+    # attribution, so it may describe another company: flag it, do not confirm it.
+    article = _article(
+        [
+            "霧港新能源今年前三季營收為8.2億元，毛利率約31%。",
+            "財務長周品妤指出，前三季營收為6.4億元，較去年同期成長約25%。",
+        ]
+    )
+    (finding,) = _findings(article)
+    assert finding.basis is Basis.PROBABILISTIC
+    assert finding.confidence <= 0.85
+    assert not finding.confirmed
+    assert "The subject of one figure is implied" in finding.explanation
+    (pair,) = alignment(finding)
+    assert pair["deterministic"] is False
+
+
+def test_same_named_subject_stays_deterministic() -> None:
+    article = _article(
+        [
+            "霧港新能源今年前三季營收為8.2億元，毛利率約31%。",
+            "財務長周品妤指出，霧港新能源前三季營收為6.4億元。",
+        ]
+    )
+    (finding,) = _findings(article)
+    assert finding.basis is Basis.DETERMINISTIC
+    assert finding.confidence == 0.9
+
+
 def test_same_paragraph_is_not_compared() -> None:
     text = "霧港新能源今年前三季營收為8.2億元。財務長周品妤指出，前三季營收為6.4億元。"
     assert _findings(_article([text])) == []

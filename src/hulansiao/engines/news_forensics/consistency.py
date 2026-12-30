@@ -7,10 +7,12 @@ Two sentences in different paragraphs contradict each other when they state
 * the same kind of event for the same subject and object on different dates
   (明年下半年進軍歐洲 / 後年進軍歐洲).
 
-Figure pairs whose periods are both stated and equal are compared deterministically. Pairs
-whose period is implied, and every date pair, are aligned lexically and reported as
+Figure pairs whose periods are both stated and equal, and whose clauses state the same
+subject (the same name, or 公司 / it in both), are compared deterministically. Pairs whose
+period or subject is implied, and every date pair, are aligned lexically and reported as
 Basis.PROBABILISTIC. Targets and forecasts (目標, 預估, expected) are never compared with
-reported figures. Each finding carries the aligned pair in trace["alignment"].
+reported figures, nor are figures introduced as a part or a peer (其中, 同業, rival). Each
+finding carries the aligned pair in trace["alignment"].
 """
 
 from __future__ import annotations
@@ -40,7 +42,12 @@ from hulansiao.engines.news_forensics.figures import (
     compatible,
     same_unit,
 )
-from hulansiao.engines.news_forensics.lexicon import EVENT_KEY, EVENT_RE, YEAR_WORDS
+from hulansiao.engines.news_forensics.lexicon import (
+    EVENT_KEY,
+    EVENT_RE,
+    PART_OR_PEER,
+    YEAR_WORDS,
+)
 from hulansiao.engines.news_forensics.similarity import dice, features
 
 DETECTOR: Final = "news.internal_contradiction"
@@ -133,6 +140,17 @@ def _explicit(a: FigureContext, b: FigureContext) -> bool:
     return bool(a.year and a.year == b.year and not a.span and not b.span)
 
 
+def _same_subject(a: FigureContext, b: FigureContext) -> bool:
+    """Both clauses state their (compatible) subject: two names, or 公司 / it in both. A name
+    against a reference, or a subject taken from an earlier clause, is only a lexical match."""
+    return a.subject_stated and b.subject_stated and bool(a.subject) == bool(b.subject)
+
+
+def _part_or_peer(item: Located) -> bool:
+    """The sentence introduces the figure as a part or a peer (其中, 同業, rival)."""
+    return PART_OR_PEER.search(item.text, 0, item.figure.start) is not None
+
+
 def _conflicts(a: Located, b: Located) -> bool:
     ca, cb = a.context, b.context
     if ca.metric is None or ca.metric != cb.metric or ca.qualifiers != cb.qualifiers:
@@ -141,7 +159,7 @@ def _conflicts(a: Located, b: Located) -> bool:
         return False
     if (ca.year and cb.year and ca.year != cb.year) or (ca.span and cb.span and ca.span != cb.span):
         return False
-    if not _subjects_compatible(ca.subject, cb.subject):
+    if not _subjects_compatible(ca.subject, cb.subject) or _part_or_peer(a) or _part_or_peer(b):
         return False
     return compare(a.figure, b.figure) != "supports" and compare(b.figure, a.figure) != "supports"
 
@@ -150,8 +168,13 @@ def _conflicts(a: Located, b: Located) -> bool:
 class _Conflict:
     a: Located
     b: Located
-    deterministic: bool
     similarity: float
+    #: What the alignment had to assume ("period", "subject"); empty when deterministic.
+    implied: tuple[str, ...]
+
+    @property
+    def deterministic(self) -> bool:
+        return not self.implied
 
 
 def figure_conflicts(body: list[Located]) -> list[_Conflict]:
@@ -162,13 +185,20 @@ def figure_conflicts(body: list[Located]) -> list[_Conflict]:
             if a.body_sentence.paragraph == b.body_sentence.paragraph or not _conflicts(a, b):
                 continue
             similarity = dice(features(a.clause, numbers=False), features(b.clause, numbers=False))
-            deterministic = _explicit(a.context, b.context)
-            if not deterministic and similarity < CONTEXT_MATCH:
+            implied = tuple(
+                word
+                for word, stated in (
+                    ("period", _explicit(a.context, b.context)),
+                    ("subject", _same_subject(a.context, b.context)),
+                )
+                if not stated
+            )
+            if implied and similarity < CONTEXT_MATCH:
                 continue
             key = (a.context.metric or "", a.context.period or b.context.period or "")
             current = best.get(key)
-            candidate = _Conflict(a, b, deterministic, similarity)
-            if current is None or (deterministic, similarity) > (
+            candidate = _Conflict(a, b, similarity, implied)
+            if current is None or (candidate.deterministic, similarity) > (
                 current.deterministic,
                 current.similarity,
             ):
@@ -197,8 +227,12 @@ def _figure_finding(article: Article, conflict: _Conflict) -> Finding:
         f"states {quoted(b.figure.raw)}: {quoted(second.text)}.{_difference(a, b)} "
         "Flag for human review: the article gives two values for the same figure."
     )
-    if not conflict.deterministic:
-        explanation += " The period of one figure is implied, so the alignment is lexical."
+    if conflict.implied:
+        verb = "is" if len(conflict.implied) == 1 else "are"
+        explanation += (
+            f" The {' and the '.join(conflict.implied)} of one figure {verb} implied, "
+            "so the alignment is lexical."
+        )
     return make_finding(
         engine=EngineId.NEWS,
         detector=DETECTOR,
