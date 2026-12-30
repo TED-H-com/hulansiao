@@ -341,6 +341,8 @@ _NET_CHANGE: Final = "net change in"
 #: Qualifiers of figures for what a period brought in (新增會員, "new members") and for what
 #: it added net of what it lost (淨增, "net adds"): flows, not the level reached.
 _FLOW_WORDS: Final = {Cue.ADDED: "new", Cue.NET_ADDED: _NET_CHANGE}
+#: Cues whose word may govern the amount right after it: 增加 2 萬人, "fell by NT$ 3M".
+_CHANGE_CUES: Final = frozenset({Cue.UP.value, Cue.DOWN.value})
 #: What may stand between a word of change and the amount it changed by: 增加 2 萬人, 成長了
 #: 800 萬元, "increased by 20,000", "an increase of NT$ 8M". 至, 到, 達 and "to" lead to the
 #: level reached instead.
@@ -705,11 +707,18 @@ class _Analysis:
     texts: dict[int, str] = field(default_factory=dict)
     masks: dict[bool, str] = field(default_factory=dict)
     nouns: list[tuple[int, int]] | None = None
+    plain: str | None = None
+
+    def normalized(self) -> str:
+        """The text with fullwidth characters mapped one-to-one, read once per text."""
+        if self.plain is None:
+            self.plain = normalize_width(self.text)
+        return self.plain
 
     def store_nouns(self) -> list[tuple[int, int]]:
         """Spans of the singular English store nouns (store, branch, outlet) in the text."""
         if self.nouns is None:
-            found = _EN_STORE_NOUN.finditer(normalize_width(self.text))
+            found = _EN_STORE_NOUN.finditer(self.normalized())
             self.nouns = [(match.start(), match.end()) for match in found]
         return self.nouns
 
@@ -1179,10 +1188,9 @@ def _changed_by(analysis: _Analysis, quantity: Quantity) -> bool:
     NT$ 38M"), so it is not compared with the levels.
     """
     return any(
-        hit.label in {Cue.UP.value, Cue.DOWN.value}
-        and 0 <= quantity.start - hit.end <= _REACH
-        and _CHANGED_BY.fullmatch(normalize_width(analysis.text[hit.end : quantity.start]))
-        is not None
+        0 <= quantity.start - hit.end <= _REACH
+        and hit.label in _CHANGE_CUES
+        and _CHANGED_BY.fullmatch(analysis.normalized(), hit.end, quantity.start) is not None
         for hit in analysis.cues
     )
 
@@ -1345,7 +1353,7 @@ def _english_store(
     store", "new store") and names joined by "and" name no single store.
     """
     clause = analysis.clause(quantity.start)
-    text = normalize_width(analysis.text)
+    text = analysis.normalized()
     masked = analysis.masked(stores=True)
     before, after = [quantity.start], [quantity.end]
     if metric_hit is not None:
