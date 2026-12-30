@@ -60,6 +60,17 @@ def test_reads_numbers_text_and_sheet_state() -> None:
     assert book.sheet("missing") is None
 
 
+def test_numbers_out_of_deck_range_are_kept_as_text_only() -> None:
+    book = read_workbook(_xlsx([["big", 1e300], ["tiny", 1e-300]]), part="x.xlsx")
+    sheet = book.sheet("Sheet1")
+    assert sheet is not None
+    big, tiny = sheet.cell("B1"), sheet.cell("B2")
+    assert big is not None
+    assert tiny is not None
+    assert (big.raw, big.number) == ("1E+300", None)
+    assert (tiny.raw, tiny.number) == ("1E-300", None)
+
+
 def test_row_cap_marks_the_sheet_truncated(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(workbook, "MAX_ROWS", 2)
     book = read_workbook(_xlsx([[1], [2], [3], [4]]), part="ppt/embeddings/a.xlsx")

@@ -21,6 +21,7 @@ from hulansiao.engines.pptx_forensics.facts import (
     extract_facts,
     format_value,
     plain_number,
+    rounded,
     slide_name,
     unit_hint,
     where,
@@ -208,6 +209,20 @@ def test_formatting_follows_the_deck() -> None:
     assert format_value(Decimal("22.44"), margin) == "22.4%"
     assert plain_number(Decimal("12345.678")) == "12,345.68"
     assert plain_number(Decimal("-0.001")) == "0"
+
+
+def test_huge_values_are_written_in_e_notation_and_left_unrounded() -> None:
+    assert plain_number(Decimal("9E+28"), 2) == "9.000e+28"
+    assert plain_number(Decimal("-1.23456E+40"), 0) == "-1.235e+40"
+    assert rounded(Decimal("2.345"), 2) == Decimal("2.34")
+    assert rounded(Decimal("1E+40"), 2) == Decimal("1E+40")
+
+
+def test_figures_beyond_deck_size_are_not_read() -> None:
+    _, table = _read(
+        SlideSpec("規模", body="2025 年營收 999,999,999,999,999,999,999 億\n2025 年營收 3,800 萬")
+    )
+    assert [f.raw for f in table.facts] == ["3,800 萬"]
 
 
 def test_document_lists_facts_and_limit(monkeypatch: pytest.MonkeyPatch) -> None:

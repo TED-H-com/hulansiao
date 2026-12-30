@@ -28,6 +28,7 @@ from hulansiao.engines.pptx_forensics.facts import (
     decimal_text,
     format_value,
     plain_number,
+    rounded,
     slide_name,
 )
 from hulansiao.engines.pptx_forensics.lexicon import METRIC_LABELS
@@ -215,7 +216,7 @@ def _annualized_finding(deck: Deck, sample: Fact, annual: Fact) -> Finding:
             "sample_days": float(days),
             "sample_value": decimal_text(sample.value),
             "annualized_value": decimal_text(annual.value),
-            "recomputed": decimal_text(expected.quantize(Decimal(1))),
+            "recomputed": decimal_text(rounded(expected)),
             "arithmetic_matches": matches,
         },
         key=f"{annual.block}|{annual.raw}",

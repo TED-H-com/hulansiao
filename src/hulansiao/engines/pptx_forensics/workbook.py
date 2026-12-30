@@ -25,6 +25,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 from hulansiao.core.errors import InputError, UnsafeInputError
 from hulansiao.core.limits import DEFAULT_LIMITS, Limits
 from hulansiao.core.zipsafe import SafeZip
+from hulansiao.engines.pptx_forensics.charts import readable_number
 
 MAX_SHEETS: Final = 64
 MAX_ROWS: Final = 5_000
@@ -84,15 +85,16 @@ def _cell(coordinate: str, value: object) -> Cell | None:
     if isinstance(value, bool):
         return Cell(coordinate, str(value).upper(), None)
     if isinstance(value, int):
-        return Cell(coordinate, str(value), Decimal(value))
+        number = Decimal(value)
+        return Cell(coordinate, str(value), number if readable_number(number) else None)
     if isinstance(value, float):
         try:
             number = Decimal(repr(value))
         except InvalidOperation:
             return Cell(coordinate, repr(value), None)
-        return Cell(coordinate, _plain(number), number if number.is_finite() else None)
+        return Cell(coordinate, _plain(number), number if readable_number(number) else None)
     if isinstance(value, Decimal):
-        return Cell(coordinate, _plain(value), value if value.is_finite() else None)
+        return Cell(coordinate, _plain(value), value if readable_number(value) else None)
     if isinstance(value, datetime | date | time):
         return Cell(coordinate, value.isoformat(), None)
     return Cell(coordinate, str(value).strip(), None)
@@ -100,7 +102,7 @@ def _cell(coordinate: str, value: object) -> Cell | None:
 
 def _plain(number: Decimal) -> str:
     """980.0 -> '980', 12.50 -> '12.5' (how a spreadsheet shows a General cell)."""
-    if not number.is_finite():
+    if not readable_number(number):
         return str(number)
     text = format(number, "f")
     if "." in text:

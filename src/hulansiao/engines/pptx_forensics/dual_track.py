@@ -40,6 +40,7 @@ from hulansiao.engines.pptx_forensics.facts import (
     decimal_text,
     format_value,
     plain_number,
+    rounded,
     slide_name,
     where,
 )
@@ -172,7 +173,7 @@ def _numeric_finding(deck: Deck, slide: Slide, shown: Fact, noted: Fact) -> Find
             "slide_value": decimal_text(shown.value),
             "notes_value": decimal_text(noted.value),
             "difference": decimal_text(difference),
-            "relative_difference": float(round(share, 4)),
+            "relative_difference": float(rounded(share, 4)),
             "material_omission": omission,
         },
         key=f"{slide.part}|{shown.metric.value}|{shown.when}|{sorted(shown.qualifiers)}",

@@ -146,3 +146,15 @@ def test_representative_prefers_corrected_figures() -> None:
     plain = [f for f in noted if f is not chosen]
     assert representative(plain) is None
     assert representative([]) is None
+
+
+def test_figures_far_apart_in_magnitude_are_still_compared() -> None:
+    (finding,) = _audit(
+        SlideSpec(
+            "2025 成果",
+            body="2025 年營收 0.00000000000000000001 萬元",
+            notes="2025 年營收 900,000,000,000 萬元",
+        )
+    )
+    assert finding.trace["relative_difference"] == 9e31
+    assert "(9.000e+33% of the slide figure)" in finding.explanation

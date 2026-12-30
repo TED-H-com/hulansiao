@@ -22,6 +22,7 @@ from hulansiao.engines.pptx_forensics.facts import (
     Modality,
     decimal_text,
     plain_number,
+    rounded,
     slide_name,
 )
 from hulansiao.engines.pptx_forensics.lexicon import METRIC_LABELS
@@ -132,7 +133,7 @@ def _finding(
             "metric": target.metric.value,
             "target": decimal_text(target.value),
             "reference": decimal_text(reference.value),
-            "ratio": float(round(ratio, 2)),
+            "ratio": float(rounded(ratio, 2)),
             "stated_multiple": decimal_text(multiple.value) if multiple is not None else None,
         },
         key=f"{index}|{target.metric.value}|{target.raw}|{reference.raw}",

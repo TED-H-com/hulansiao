@@ -41,6 +41,7 @@ from hulansiao.engines.pptx_forensics.facts import (
     decimal_text,
     format_value,
     plain_number,
+    rounded,
     slide_name,
     where,
 )
@@ -214,10 +215,11 @@ def _growth(deck: Deck, shown: Sequence[Fact]) -> list[Finding]:
             continue
         ratio = now.value / then.value
         computed = (ratio - 1) * _HUNDRED
+        # The rounding of each level moves now / then by (dnow + ratio * dthen) / then.
         slack = (
             GROWTH_SLACK
             + change.precision
-            + _HUNDRED * ratio * (now.precision / now.value + then.precision / then.value)
+            + _HUNDRED * (now.precision + abs(ratio) * then.precision) / then.value
         )
         key = (change.metric, change.entity, change.qualifiers, year, change.value)
         if abs(computed - change.value) <= slack or key in seen:
@@ -249,7 +251,7 @@ def _growth_finding(deck: Deck, change: Fact, then: Fact, now: Fact, computed: D
         tags=[FindingTag.CROSS_SLIDE_MATH],
         trace={
             "stated_growth": decimal_text(change.value),
-            "computed_growth": float(round(computed, 2)),
+            "computed_growth": float(rounded(computed, 2)),
             "level_before": decimal_text(then.value),
             "level_after": decimal_text(now.value),
         },

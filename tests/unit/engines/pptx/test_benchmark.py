@@ -89,3 +89,14 @@ def test_smaller_gaps_and_other_cadences() -> None:
         SlideSpec("2026 展店計畫", body="新店首年目標月營收 320 萬元"),
         SlideSpec("對標", body="對標門市：松丘本店月營收 100 萬元"),
     )
+
+
+def test_a_vanishing_reference_gives_a_ratio_in_e_notation() -> None:
+    (finding,) = _audit(
+        SlideSpec(
+            "展店計畫",
+            body="新店目標月營收 900,000,000 萬\n對標門市月營收 0.00000000000000000001 萬",
+        )
+    )
+    assert "is 9.000e+28x the cited benchmark" in finding.title
+    assert finding.trace["ratio"] == 9e28

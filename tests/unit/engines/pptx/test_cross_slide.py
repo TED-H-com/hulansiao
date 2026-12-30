@@ -128,3 +128,12 @@ def test_consistent_figures_produce_nothing() -> None:
         )
     )
     assert not _audit(SlideSpec("營收組成", body="營收組成：\n門市成長 60%\n團購成長 80%\n其他 5%"))
+
+
+def test_a_zero_level_does_not_break_the_growth_arithmetic() -> None:
+    (finding,) = _audit(
+        SlideSpec("2024 成果", body="2024 年營收 100 萬元"),
+        SlideSpec("2025 成果", body="2025 年營收 0 萬元\n2025 年營收年增 50%"),
+    )
+    assert finding.title.endswith("the stated levels give -100%")
+    assert finding.trace["computed_growth"] == -100.0

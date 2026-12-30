@@ -36,6 +36,7 @@ from hulansiao.engines.pptx_forensics.facts import (
     decimal_text,
     format_value,
     plain_number,
+    rounded,
     slide_name,
     where,
 )
@@ -210,10 +211,10 @@ def _finding(
             {
                 "revenue_before": decimal_text(then.value),
                 "revenue_after": decimal_text(now.value),
-                "same_store_revenue": decimal_text(same_store.quantize(Decimal(1))),
-                "added_store_revenue": decimal_text(added.quantize(Decimal(1))),
-                "added_share_percent": float(round(share, 1)),
-                "per_store_change_percent": float(round(per_change, 1)),
+                "same_store_revenue": decimal_text(rounded(same_store)),
+                "added_store_revenue": decimal_text(rounded(added)),
+                "added_share_percent": float(rounded(share, 1)),
+                "per_store_change_percent": float(rounded(per_change, 1)),
             }
         )
         evidence.extend([then.anchor, now.anchor])

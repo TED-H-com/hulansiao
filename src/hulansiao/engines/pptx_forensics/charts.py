@@ -2,8 +2,8 @@
 
 A chart part (ppt/charts/chartN.xml) keeps the numbers PowerPoint draws in a cache next to a
 formula (c:f) that points into the embedded workbook. Both are read here, verbatim: values are
-parsed with Decimal and a cache entry that is not a number ("#N/A") is kept as raw text instead
-of failing the deck. Browser-safe: lxml and the standard library only.
+parsed with Decimal and a cache entry that is not a readable number ("#N/A", "1E+400") is kept
+as raw text instead of failing the deck. Browser-safe: lxml and the standard library only.
 """
 
 from __future__ import annotations
@@ -43,6 +43,10 @@ PLOT_TAGS: Final = frozenset(
 MAX_POINTS: Final = 5_000
 #: Cells a single range may span before it is treated as unusable.
 MAX_RANGE_CELLS: Final = 100_000
+#: Figures of 10**18 or more, or below 10**-17, in magnitude are not read as numbers. No deck
+#: states such an amount, and the bound keeps every later sum, ratio and formatted figure
+#: exact and finite.
+MAX_MAGNITUDE_DIGITS: Final = 18
 
 _REF = re.compile(
     r"""^=?(?:'(?P<quoted>(?:[^']|'')+)'|(?P<plain>[^'!:()\[\],]+))!
@@ -155,12 +159,17 @@ class ChartData:
     series: tuple[ChartSeries, ...]
 
 
+def readable_number(value: Decimal) -> bool:
+    """Zero (in any notation), or finite with a magnitude in [10**-17, 10**18)."""
+    return value.is_finite() and (value.is_zero() or abs(value.adjusted()) < MAX_MAGNITUDE_DIGITS)
+
+
 def _number(raw: str) -> Decimal | None:
     try:
         value = Decimal(raw.strip())
     except InvalidOperation:
         return None
-    return value if value.is_finite() else None
+    return value if readable_number(value) else None
 
 
 def _points(cache: etree._Element | None, tree: etree._ElementTree) -> tuple[ChartPoint, ...]:

@@ -13,6 +13,7 @@ from hulansiao.engines.pptx_forensics.charts import (
     column_letters,
     parse_chart,
     parse_ref,
+    readable_number,
 )
 
 C = "http://schemas.openxmlformats.org/drawingml/2006/chart"
@@ -87,3 +88,28 @@ def test_parse_chart_reads_series_caches_and_references() -> None:
     assert line.value_ref is None
     assert line.value_cells() == {}
     assert line.values[0].value == Decimal("0.62")
+
+
+@pytest.mark.parametrize(
+    ("text", "readable"),
+    [
+        ("0", True),
+        ("0E+5000", True),
+        ("-999999999999999999", True),
+        ("0.00000000000000001", True),
+        ("1E+18", False),
+        ("-1E+400", False),
+        ("0.000000000000000009", False),
+        ("NaN", False),
+        ("Infinity", False),
+    ],
+)
+def test_readable_numbers_are_finite_and_of_deck_size(text: str, readable: bool) -> None:
+    assert readable_number(Decimal(text)) is readable
+
+
+def test_cache_values_out_of_range_stay_raw_text() -> None:
+    xml = CHART.replace("<c:v>1050.5</c:v>", "<c:v>1E+400</c:v>")
+    data = parse_chart(parse_xml(xml.encode(), part="chart1.xml"), "ppt/charts/chart1.xml")
+    point = data.series[0].values[2]
+    assert (point.raw, point.value) == ("1E+400", None)

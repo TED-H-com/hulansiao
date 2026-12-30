@@ -29,7 +29,7 @@ from hulansiao.core.numbers import (
     parse_quantities,
 )
 from hulansiao.core.text import truncate
-from hulansiao.engines.pptx_forensics.charts import ChartSeries, parse_ref
+from hulansiao.engines.pptx_forensics.charts import ChartSeries, parse_ref, readable_number
 from hulansiao.engines.pptx_forensics.deck import ChartRef, Deck, Slide, Table
 from hulansiao.engines.pptx_forensics.lexicon import (
     ASSERTIONS,
@@ -341,9 +341,27 @@ def block_id(part: str, xpath: str) -> str:
     return f"{part}#{xpath}"
 
 
+#: Values of 10**_ROUNDED_DIGITS or more in magnitude are neither rounded nor written out.
+_ROUNDED_DIGITS: Final = 21
+
+
+def _huge(value: Decimal) -> bool:
+    """Facts stay below 10**18 (charts.readable_number); only ratios and products of them can
+    reach this, and rounding such a value to a few decimals would exceed the Decimal precision.
+    """
+    return not value.is_finite() or (not value.is_zero() and value.adjusted() >= _ROUNDED_DIGITS)
+
+
+def rounded(value: Decimal, places: int = 0) -> Decimal:
+    """`value` rounded half-even to `places` decimals (a huge value is returned unchanged)."""
+    return value if _huge(value) else value.quantize(Decimal(1).scaleb(-places))
+
+
 def plain_number(value: Decimal, places: int = 2) -> str:
-    """12345.678 -> '12,345.68'; trailing zeros are dropped."""
-    text = f"{value.quantize(Decimal(1).scaleb(-places)):,f}"
+    """12345.678 -> '12,345.68'; trailing zeros are dropped; a huge value in E notation."""
+    if _huge(value):
+        return f"{value:.3e}"
+    text = f"{rounded(value, places):,f}"
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return "0" if text in {"-0", ""} else text
@@ -1148,6 +1166,8 @@ class _Extractor:
         )
 
     def add(self, fact: Fact) -> None:
+        if not readable_number(fact.value):
+            return
         if len(self.facts) >= MAX_FACTS:
             self.truncated = True
             return

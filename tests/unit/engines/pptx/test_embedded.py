@@ -46,3 +46,8 @@ def test_drawn_value_differs_from_the_workbook_cell() -> None:
 
 def test_matching_chart_and_workbook() -> None:
     assert not _audit(ChartSpec("營收（萬元）", QUARTERS, (760, 880, 1050, 980)))
+
+
+def test_a_cache_value_out_of_range_is_not_compared() -> None:
+    chart = ChartSpec("營收（萬元）", QUARTERS, (760, 880, 1050, 980), cached=((3, "1E+400"),))
+    assert not _audit(chart)
