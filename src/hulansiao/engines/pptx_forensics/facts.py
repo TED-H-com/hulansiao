@@ -30,7 +30,12 @@ from hulansiao.core.numbers import (
     parse_quantities,
 )
 from hulansiao.core.text import truncate
-from hulansiao.engines.pptx_forensics.charts import ChartSeries, parse_ref, readable_number
+from hulansiao.engines.pptx_forensics.charts import (
+    ChartSeries,
+    format_literal,
+    parse_ref,
+    readable_number,
+)
 from hulansiao.engines.pptx_forensics.deck import ChartRef, Deck, Slide, Table
 from hulansiao.engines.pptx_forensics.lexicon import (
     ASSERTIONS,
@@ -575,6 +580,20 @@ def unit_hint(text: str) -> UnitHint | None:
     for match in _HINT_BODY.finditer(normalize_width(text)):
         body = match["a"] or match["b"] or match["c"] or ""
         if body.strip() and (hint := _hint_from(body)) is not None:
+            return hint
+    return None
+
+
+def _axis_hint(title: str) -> UnitHint | None:
+    """The unit a value-axis title states: 單位：億元, 營收（億元）, a bare 億元, NT$ millions."""
+    return unit_hint(title) or _hint_from(normalize_width(title))
+
+
+def _format_hint(*codes: str) -> UnitHint | None:
+    """The unit the first of these number formats prints next to its figures: 0.0"億元"."""
+    for code in codes:
+        literal = format_literal(code)
+        if literal is not None and (hint := _hint_from(normalize_width(literal))) is not None:
             return hint
     return None
 
@@ -1508,9 +1527,17 @@ class _Extractor:
                 continue
             metric = Metric(hit.label)
             cues = {Cue(h.label) for h in [*label_analysis.cues, *title_analysis.cues]}
-            reading = _chart_reading(
-                metric, series, cues, unit_hint(label) or unit_hint(title) or slide_hint
+            # The unit is read where the chart states it: the series name, the chart title, the
+            # value-axis title, the number format of the data labels, of the cached data or of
+            # the axis, and last a unit line elsewhere on the slide.
+            hint = (
+                unit_hint(label)
+                or unit_hint(title)
+                or _axis_hint(series.axis_title)
+                or _format_hint(series.label_format, series.format_code, series.axis_format)
+                or slide_hint
             )
+            reading = _chart_reading(metric, series, cues, hint)
             if reading is None:
                 continue
             rng = parse_ref(series.value_ref)

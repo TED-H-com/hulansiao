@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
+from io import BytesIO
+from pathlib import Path
 
 import pytest
+from pptx import Presentation
+from pptx.chart.data import CategoryChartData
+from pptx.enum.chart import XL_CHART_TYPE
+from pptx.util import Inches
 
 from hulansiao.core.models import SlideAnchor, TableCellAnchor
 from hulansiao.core.numbers import QuantityUnit
+from hulansiao.core.ports import FixedClock
+from hulansiao.engines.base import EngineContext
+from hulansiao.engines.pptx_forensics import PptxEngine
 from hulansiao.engines.pptx_forensics import facts as facts_module
 from hulansiao.engines.pptx_forensics.deck import Deck, read_deck
 from hulansiao.engines.pptx_forensics.facts import (
@@ -132,6 +141,91 @@ def test_chart_points_and_workbook_cells_are_twins() -> None:
     assert point.xpath.endswith("c:pt[2]/c:v")
     assert (drawn[1].series, drawn[1].point) == ("營收（萬元）", 1)
     assert where(deck, cells[1]) == "the workbook embedded behind the chart on slide 1"
+
+
+def _unit_chart_deck(
+    body: str,
+    series: str,
+    values: tuple[float, float],
+    *,
+    axis_title: str = "",
+    label_format: str = "",
+    cache_format: str = "",
+    axis_format: str = "",
+) -> bytes:
+    """Slide 1 states two years of revenue; slide 2 charts them, with the unit where given."""
+    prs = Presentation()
+    text = prs.slides.add_slide(prs.slide_layouts[1])
+    text.shapes.title.text = "營運成果"
+    text.placeholders[1].text_frame.text = body
+    slide = prs.slides.add_slide(prs.slide_layouts[5])
+    slide.shapes.title.text = "營收趨勢"
+    data = CategoryChartData(number_format=cache_format or "General")  # type: ignore[no-untyped-call]
+    data.categories = ["2024", "2025"]
+    data.add_series(series, values)  # type: ignore[no-untyped-call]
+    chart = slide.shapes.add_chart(
+        XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(1), Inches(1.5), Inches(7), Inches(4.5), data
+    ).chart
+    if axis_title:
+        chart.value_axis.has_title = True
+        chart.value_axis.axis_title.text_frame.text = axis_title
+    if axis_format:
+        chart.value_axis.tick_labels.number_format = axis_format
+        chart.value_axis.tick_labels.number_format_is_linked = False
+    if label_format:
+        plot = chart.plots[0]
+        plot.has_data_labels = True
+        plot.data_labels.number_format = label_format
+        plot.data_labels.number_format_is_linked = False
+    buffer = BytesIO()
+    prs.save(buffer)
+    return buffer.getvalue()
+
+
+REVENUE_ZH = "2024 年營收 1.2 億元，2025 年營收 3.8 億元"
+REVENUE_EN = "2024 revenue NT$ 12M, 2025 revenue NT$ 38M"
+#: Charts of REVENUE_ZH (1.2 and 3.8) or REVENUE_EN (12 and 38) that state the unit once.
+UNIT_CHARTS = [
+    pytest.param(REVENUE_ZH, "營收", (1.2, 3.8), {"axis_title": "單位：億元"}, id="axis-unit-line"),
+    pytest.param(REVENUE_ZH, "營收", (1.2, 3.8), {"axis_title": "億元"}, id="axis-bare-unit"),
+    pytest.param(REVENUE_ZH, "營收", (1.2, 3.8), {"label_format": '0.0"億元"'}, id="labels"),
+    pytest.param(REVENUE_ZH, "營收", (1.2, 3.8), {"cache_format": '0.0"億元"'}, id="data"),
+    pytest.param(REVENUE_ZH, "營收", (1.2, 3.8), {"axis_format": '#,##0.0"億元"'}, id="axis"),
+    pytest.param(REVENUE_ZH, "營收（億元）", (1.2, 3.8), {}, id="series-name"),
+    pytest.param(REVENUE_EN, "Revenue", (12, 38), {"axis_title": "NT$ millions"}, id="axis-en"),
+]
+
+
+@pytest.mark.parametrize(("body", "series", "values", "chart"), UNIT_CHARTS)
+def test_a_chart_reads_its_unit_from_the_value_axis_title_and_number_formats(
+    body: str, series: str, values: tuple[float, float], chart: dict[str, str]
+) -> None:
+    deck = read_deck(_unit_chart_deck(body, series, values, **chart))
+    table = extract_facts(deck, today=AUDIT_DAY)
+    drawn = [(f.when, f.value, f.currency) for f in table.facts if f.channel is Channel.CHART]
+    stated = [(f.when, f.value, f.currency) for f in table.facts if f.channel is Channel.SLIDE]
+    assert len(drawn) == 2
+    assert drawn == stated
+
+
+def test_a_chart_unit_does_not_hide_a_figure_that_differs() -> None:
+    deck = read_deck(_unit_chart_deck(REVENUE_ZH, "營收", (1.2, 2.8), axis_title="單位：億元"))
+    table = extract_facts(deck, today=AUDIT_DAY)
+    drawn = [(f.when, f.value) for f in table.facts if f.channel is Channel.CHART]
+    assert drawn == [("2024", Decimal(120_000_000)), ("2025", Decimal(280_000_000))]
+
+
+@pytest.mark.parametrize(("body", "series", "values", "chart"), UNIT_CHARTS)
+def test_a_chart_that_states_its_unit_once_matches_the_same_figures_in_text(
+    body: str, series: str, values: tuple[float, float], chart: dict[str, str], tmp_path: Path
+) -> None:
+    clock = FixedClock(datetime(2026, 12, 30, 12, tzinfo=UTC))
+    result = PptxEngine().analyze_bytes(
+        _unit_chart_deck(body, series, values, **chart),
+        "deck.pptx",
+        EngineContext(tmp_path, clock=clock),
+    )
+    assert not result.findings
 
 
 def test_targets_benchmarks_and_qualifiers() -> None:

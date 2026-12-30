@@ -54,6 +54,13 @@ _REF = re.compile(
         (?::\$?(?P<c2>[A-Z]{1,3})\$?(?P<r2>[0-9]{1,7}))?$""",
     re.VERBOSE | re.IGNORECASE,
 )
+#: One token of a number format code: quoted text, an escaped character (\億, !.), a bracketed
+#: tag ([Red], [$NT$-404], [>=1000]), a fill or spacing pair (*-, _)), or any other character.
+_FORMAT_TOKEN = re.compile(
+    r'"(?P<quoted>[^"]*)"?|[\\!](?P<escaped>.)|\[(?P<tag>[^\]]*)\]?|[_*].|(?P<char>.)', re.DOTALL
+)
+#: Commas after the last digit placeholder divide the printed figure by a thousand each.
+_SCALING_COMMAS = re.compile(r"[0#?],+(?![0#?])")
 
 
 def column_index(letters: str) -> int:
@@ -103,6 +110,35 @@ class CellRange:
         ]
 
 
+def format_literal(code: str) -> str | None:
+    """The text a number format code prints next to a positive figure: 0.0"億元" -> 億元.
+
+    Only the first section (the one for positive figures) is read. Quoted text, escaped
+    characters, a bare $ and the symbol of a [$NT$-404] currency tag are printed text. A code
+    whose trailing commas divide the printed figure by a thousand (#,##0,,"M") prints a unit
+    the cached figure is not in, so it gives None, as does a code that prints no text.
+    """
+    parts: list[str] = []
+    skeleton: list[str] = []
+    for token in _FORMAT_TOKEN.finditer(code):
+        if token["quoted"] is not None:
+            parts.append(token["quoted"])
+        elif token["escaped"] is not None:
+            parts.append(token["escaped"])
+        elif token["tag"] is not None:
+            if token["tag"].startswith("$"):
+                parts.append(token["tag"][1:].split("-", 1)[0])
+        elif token["char"] is not None:
+            if token["char"] == ";":
+                break
+            if token["char"] == "$":
+                parts.append("$")
+            skeleton.append(token["char"])
+    if _SCALING_COMMAS.search("".join(skeleton)):
+        return None
+    return " ".join(part.strip() for part in parts if part.strip()) or None
+
+
 def parse_ref(formula: str | None) -> CellRange | None:
     """Parse a single-area reference; unions, names and external books return None."""
     if not formula:
@@ -137,6 +173,12 @@ class ChartSeries:
     format_code: str
     categories: tuple[ChartPoint, ...]
     values: tuple[ChartPoint, ...]
+    #: Number format of the series' data labels (c:dLbls/c:numFmt, the series' own before its
+    #: plot's) when it is set on the chart rather than linked to the source data.
+    label_format: str = ""
+    #: Title and own number format of the value axis the series is plotted against.
+    axis_title: str = ""
+    axis_format: str = ""
 
     def category(self, idx: int) -> str:
         for point in self.categories:
@@ -229,8 +271,8 @@ def _series_name(ser: etree._Element) -> tuple[str, str | None]:
     return "", formula
 
 
-def _title(root: etree._Element) -> str:
-    title = root.find("c:chart/c:title", _NS)
+def _title_text(title: etree._Element | None) -> str:
+    """The text of a chart or axis title: its rich-text runs, else its cached c:v values."""
     if title is None:
         return ""
     texts = ["".join(t.itertext()) for t in title.iter(f"{{{A_NS}}}t")]
@@ -239,18 +281,72 @@ def _title(root: etree._Element) -> str:
     return "".join(texts).strip()
 
 
+def _title(root: etree._Element) -> str:
+    return _title_text(root.find("c:chart/c:title", _NS))
+
+
+def _own_format(holder: etree._Element | None) -> str:
+    """The format code of a c:numFmt child set on the chart; one linked to the data is skipped,
+    since the data's own format (c:formatCode of the cache) is the one shown."""
+    if holder is None:
+        return ""
+    fmt = holder.find("c:numFmt", _NS)
+    if fmt is None or fmt.get("sourceLinked", "0").strip().lower() in ("1", "true"):
+        return ""
+    return (fmt.get("formatCode") or "").strip()
+
+
+def _value_axes(plot_area: etree._Element) -> dict[str, etree._Element]:
+    """c:valAx elements by their c:axId."""
+    axes: dict[str, etree._Element] = {}
+    for axis in plot_area.iterchildren(f"{{{C_NS}}}valAx"):
+        axis_id = axis.find("c:axId", _NS)
+        key = axis_id.get("val", "").strip() if axis_id is not None else ""
+        if key:
+            axes.setdefault(key, axis)
+    return axes
+
+
+def _plot_axis(plot: etree._Element, axes: dict[str, etree._Element]) -> etree._Element | None:
+    """The value axis a plot's figures are read against.
+
+    A plot names its axes by c:axId. A scatter or bubble plot has two value axes, and its
+    figures (c:yVal) are read on the vertical one (c:axPos l or r); when that is not one axis,
+    no axis is taken.
+    """
+    found: dict[str, etree._Element] = {}
+    for axis_id in plot.iterchildren(f"{{{C_NS}}}axId"):
+        key = axis_id.get("val", "").strip()
+        if key in axes:
+            found[key] = axes[key]
+    candidates = list(found.values())
+    if len(candidates) > 1:
+        candidates = [axis for axis in candidates if _vertical(axis)]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _vertical(axis: etree._Element) -> bool:
+    position = axis.find("c:axPos", _NS)
+    return position is not None and position.get("val") in ("l", "r")
+
+
 def parse_chart(root: etree._Element, part: str) -> ChartData:
     """Read every series of every plot in a chart part, with XPaths to the cached points."""
     tree = root.getroottree()
     series: list[ChartSeries] = []
     plot_area = root.find("c:chart/c:plotArea", _NS)
     if plot_area is not None:
+        axes = _value_axes(plot_area)
         for plot in plot_area:
             if not isinstance(plot.tag, str):
                 continue
             tag = etree.QName(plot).localname
             if tag not in PLOT_TAGS:
                 continue
+            axis = _plot_axis(plot, axes)
+            axis_title = _title_text(axis.find("c:title", _NS)) if axis is not None else ""
+            axis_format = _own_format(axis)
+            plot_labels = _own_format(plot.find("c:dLbls", _NS))
             for ser in plot.iterchildren(f"{{{C_NS}}}ser"):
                 name, name_ref = _series_name(ser)
                 cat_holder = ser.find("c:cat", _NS)
@@ -274,6 +370,9 @@ def parse_chart(root: etree._Element, part: str) -> ChartData:
                         format_code=fmt,
                         categories=_points(cat_cache, tree),
                         values=_points(val_cache, tree),
+                        label_format=_own_format(ser.find("c:dLbls", _NS)) or plot_labels,
+                        axis_title=axis_title,
+                        axis_format=axis_format,
                     )
                 )
     return ChartData(part=part, title=_title(root), series=tuple(series))

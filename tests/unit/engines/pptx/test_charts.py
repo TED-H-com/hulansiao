@@ -11,6 +11,7 @@ from hulansiao.engines.pptx_forensics.charts import (
     CellRange,
     column_index,
     column_letters,
+    format_literal,
     parse_chart,
     parse_ref,
     readable_number,
@@ -113,3 +114,97 @@ def test_cache_values_out_of_range_stay_raw_text() -> None:
     data = parse_chart(parse_xml(xml.encode(), part="chart1.xml"), "ppt/charts/chart1.xml")
     point = data.series[0].values[2]
     assert (point.raw, point.value) == ("1E+400", None)
+
+
+def _series(name: str, value: str, labels: str = "") -> str:
+    return (
+        f"<c:ser><c:tx><c:v>{name}</c:v></c:tx>{labels}<c:val><c:numLit>"
+        f'<c:formatCode>General</c:formatCode><c:pt idx="0"><c:v>{value}</c:v></c:pt>'
+        "</c:numLit></c:val></c:ser>"
+    )
+
+
+def _axis(kind: str, axis_id: str, position: str, inner: str = "") -> str:
+    return f'<c:{kind}><c:axId val="{axis_id}"/><c:axPos val="{position}"/>{inner}</c:{kind}>'
+
+
+def _axis_title(*runs: str) -> str:
+    text = "".join(f"<a:r><a:t>{run}</a:t></a:r>" for run in runs)
+    return f"<c:title><c:tx><c:rich><a:p>{text}</a:p></c:rich></c:tx></c:title>"
+
+
+def _number_format(code: str, linked: str = "0") -> str:
+    escaped = code.replace('"', "&quot;")
+    return f'<c:numFmt formatCode="{escaped}" sourceLinked="{linked}"/>'
+
+
+def _labels(code: str, linked: str = "0") -> str:
+    return "<c:dLbls>" + _number_format(code, linked) + '<c:showVal val="1"/></c:dLbls>'
+
+
+#: Revenue bars on the primary axis (億元) and a growth line on the secondary axis (%). The
+#: revenue series sets its own label format, the gross-profit series uses its plot's, and the
+#: growth labels and the primary axis format are linked to the data, so they are not read.
+COMBO = (
+    f'<c:chartSpace xmlns:c="{C}" xmlns:a="{A}"><c:chart><c:plotArea>'
+    "<c:barChart>"
+    + _series("營收", "1.2", _labels('#,##0"萬元"'))
+    + _series("毛利", "0.4")
+    + _labels('0.0"億元"')
+    + '<c:axId val="10"/><c:axId val="20"/></c:barChart>'
+    + "<c:lineChart>"
+    + _series("成長率", "40", _labels('0"%"', linked="1"))
+    + '<c:axId val="30"/><c:axId val="40"/></c:lineChart>'
+    + _axis("catAx", "10", "b")
+    + _axis("valAx", "20", "l", _axis_title("單位：", "億元") + _number_format("General", "1"))
+    + _axis("catAx", "30", "b")
+    + _axis("valAx", "40", "r", _axis_title("成長率（%）") + _number_format('0"%"'))
+    + "</c:plotArea></c:chart></c:chartSpace>"
+)
+
+
+def test_each_plot_reads_the_title_and_formats_of_its_own_value_axis_and_labels() -> None:
+    data = parse_chart(parse_xml(COMBO.encode(), part="chart2.xml"), "ppt/charts/chart2.xml")
+    shown = [(s.name, s.label_format, s.axis_title, s.axis_format) for s in data.series]
+    assert shown == [
+        ("營收", '#,##0"萬元"', "單位：億元", ""),
+        ("毛利", '0.0"億元"', "單位：億元", ""),
+        ("成長率", "", "成長率（%）", '0"%"'),
+    ]
+
+
+def test_a_scatter_plot_reads_its_figures_against_the_vertical_value_axis() -> None:
+    xml = f"""<c:chartSpace xmlns:c="{C}" xmlns:a="{A}"><c:chart><c:plotArea>
+    <c:scatterChart><c:ser><c:tx><c:v>Revenue</c:v></c:tx>
+      <c:yVal><c:numLit><c:pt idx="0"><c:v>12</c:v></c:pt></c:numLit></c:yVal></c:ser>
+      <c:axId val="50"/><c:axId val="60"/></c:scatterChart>
+    {_axis("valAx", "50", "b", _axis_title("Year"))}
+    {_axis("valAx", "60", "l", _axis_title("NT$ millions"))}
+    </c:plotArea></c:chart></c:chartSpace>"""
+    data = parse_chart(parse_xml(xml.encode(), part="chart3.xml"), "ppt/charts/chart3.xml")
+    assert data.series[0].axis_title == "NT$ millions"
+    assert parse_chart(parse_xml(CHART.encode(), part="c.xml"), "c.xml").series[0].axis_title == ""
+
+
+@pytest.mark.parametrize(
+    ("code", "literal"),
+    [
+        ('0.0"億元"', "億元"),
+        ('#,##0"萬";[Red]-#,##0"萬"', "萬"),
+        ('"NT$"#,##0.0" M"', "NT$ M"),
+        ("[$NT$-404]#,##0", "NT$"),
+        ("$#,##0.00", "$"),
+        ("0.0\\億", "億"),
+        ('0"%"', "%"),
+        ("#,##0_);(#,##0)", None),
+        ("0.0%", None),
+        ("General", None),
+        ("", None),
+        ('#,##0,,"M"', None),
+        ('0.0,"千"', None),
+    ],
+)
+def test_format_literal_is_the_text_printed_next_to_positive_figures(
+    code: str, literal: str | None
+) -> None:
+    assert format_literal(code) == literal
