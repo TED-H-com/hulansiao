@@ -30,6 +30,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import islice
 from typing import Final
 
 from pydantic import JsonValue
@@ -243,8 +244,17 @@ def normalise(text: str) -> tuple[str, list[int]]:
 
 def estimate_tokens(text: str) -> int:
     """Rough token count: one per CJK character, one per four other characters."""
-    wide = sum(1 for char in text if ord(char) >= _WIDE)
-    return wide + (len(text) - wide + 3) // 4
+    return _tokens(len(text), _wide(text))
+
+
+def _wide(text: str) -> int:
+    """How many characters of `text` count as a token each (CJK and later)."""
+    return sum(1 for char in text if ord(char) >= _WIDE)
+
+
+def _tokens(length: int, wide: int) -> int:
+    """`estimate_tokens` of a text of `length` characters, `wide` of them CJK or later."""
+    return wide + (length - wide + 3) // 4
 
 
 @dataclass(frozen=True)
@@ -382,28 +392,41 @@ def _existing_block(findings: Sequence[Finding], nonce: str) -> str:
 
 
 def batches(
-    documents: Sequence[AuditDocument], budget: int = DOC_TOKENS_PER_REQUEST
+    documents: Sequence[AuditDocument],
+    budget: int = DOC_TOKENS_PER_REQUEST,
+    limit: int | None = None,
 ) -> list[list[tuple[AuditDocument, str, str]]]:
     """Documents packed into requests of about `budget` tokens; long ones split at lines.
 
-    Each entry is (document, text to send, part label such as "2 of 3" or "").
+    Each entry is (document, text to send, part label such as "2 of 3" or ""). With a `limit`,
+    only the first `limit` requests are packed and the documents after them are not split.
     """
-    packed: list[list[tuple[AuditDocument, str, str]]] = []
+    return [batch for batch, _ in islice(_packed(documents, budget), limit)]
+
+
+def _packed(
+    documents: Sequence[AuditDocument], budget: int
+) -> Iterator[tuple[list[tuple[AuditDocument, str, str]], int]]:
+    """The requests of `batches` as they fill, each with the number of leading documents that
+    it and the requests before it hold in full.
+
+    A document is split only once the requests before it are full, so stopping after a few
+    requests never pays for the documents that would not fit in them.
+    """
     current: list[tuple[AuditDocument, str, str]] = []
     used = 0
-    for document in documents:
+    for index, document in enumerate(documents):
         pieces = _split(document.text, budget)
         for number, piece in enumerate(pieces, start=1):
             part = f"{number} of {len(pieces)}" if len(pieces) > 1 else ""
             cost = estimate_tokens(piece)
             if current and used + cost > budget:
-                packed.append(current)
+                yield current, index
                 current, used = [], 0
             current.append((document, piece, part))
             used += cost
     if current:
-        packed.append(current)
-    return packed
+        yield current, len(documents)
 
 
 def _split(text: str, budget: int) -> list[str]:
@@ -427,14 +450,21 @@ def _split(text: str, budget: int) -> list[str]:
 
 
 def _cut(line: str, budget: int) -> list[str]:
-    """One line in chunks of about `budget` tokens."""
+    """One line in chunks of about `budget` tokens, each sized by the average cost of the rest.
+
+    The cost of the rest is updated chunk by chunk rather than measured again from each cut to
+    the end of the line, so a line of several million characters takes linear time.
+    """
     chunks: list[str] = []
-    rest = line
-    while (cost := estimate_tokens(rest)) > budget:
-        size = max(1, len(rest) * budget // cost)
-        chunks.append(rest[:size])
-        rest = rest[size:]
-    chunks.append(rest)
+    start = 0
+    wide = _wide(line)  # in line[start:]
+    while (cost := _tokens(len(line) - start, wide)) > budget:
+        size = max(1, (len(line) - start) * budget // cost)
+        chunk = line[start : start + size]
+        chunks.append(chunk)
+        wide -= _wide(chunk)
+        start += size
+    chunks.append(line[start:])
     return chunks
 
 
@@ -605,10 +635,12 @@ def review(
         notices.append(
             f"The LLM review has no persona named {material.persona!r}; it used a generic reviewer."
         )
-    planned = batches(documents)
-    sent = planned[:MAX_REQUESTS]
-    if len(planned) > len(sent):
-        unsent = {doc.doc_id for batch in planned[MAX_REQUESTS:] for doc, _, _ in batch}
+    # Only what the requests hold is split: the rest of a long upload is never planned.
+    planned = list(islice(_packed(documents, DOC_TOKENS_PER_REQUEST), MAX_REQUESTS))
+    sent = [batch for batch, _ in planned]
+    complete = planned[-1][1] if planned else len(documents)
+    unsent = {document.doc_id for document in documents[complete:]}
+    if unsent:
         notices.append(
             f"The LLM review is limited to {MAX_REQUESTS} requests; {len(unsent)} documents "
             "were not sent to the LLM in full, and their remaining text was not reviewed by it."
@@ -893,5 +925,5 @@ def _documents_for(
         or document.doc_id.split(":", 1)[0] in wanted
     ]
     pool = chosen or list(material.documents)
-    planned = batches([document for document in pool if document.text.strip()])
+    planned = batches([document for document in pool if document.text.strip()], limit=1)
     return planned[0] if planned else []

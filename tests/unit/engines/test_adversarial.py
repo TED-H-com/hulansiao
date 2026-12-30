@@ -603,6 +603,83 @@ def test_documents_are_packed_into_budgeted_batches_and_long_ones_split() -> Non
     ]
 
 
+def test_long_lines_are_cut_where_they_always_were() -> None:
+    """Each cut is sized by the average cost of the rest of the line, as before."""
+    lines = "營收" * 30 + "\n" + "growth " * 40 + "\n" + "per store 12%\n"
+    documents = [AuditDocument("a", "A", "w" * 401), AuditDocument("b", "B", lines)]
+    packed = batches(documents, budget=25)
+
+    assert [len(text) for batch in packed for _, text, _ in batch] == [
+        *(99, 99, 99, 100, 4),
+        *(25, 25, 11, 98, 99, 98),
+    ]
+    assert batches(documents, budget=25, limit=2) == packed[:2]
+
+
+@pytest.mark.parametrize("length", [10_000, 40_000])
+def test_one_long_line_is_planned_with_linear_work(
+    monkeypatch: pytest.MonkeyPatch, length: int
+) -> None:
+    """Pasted text without line breaks costs a few reads per character at any length; reading
+    the rest of the line again after every cut made the work grow with the square of it."""
+    weighed = 0
+
+    def weigh(char: str) -> int:  # the planner looks at each character with ord()
+        nonlocal weighed
+        weighed += 1
+        return ord(char)
+
+    monkeypatch.setattr(adversarial, "ord", weigh, raising=False)
+    planned = batches([AuditDocument("slide-1", "Slide 1", "營" * length)], budget=250)
+
+    assert [len(text) for batch in planned for _, text, _ in batch] == [250] * (length // 250)
+    assert weighed < 6 * length
+
+
+@pytest.mark.parametrize(
+    ("documents", "split", "unsent"),
+    [
+        (big_material(3 * MAX_REQUESTS).documents, MAX_REQUESTS + 1, 2 * MAX_REQUESTS),
+        (
+            (
+                AuditDocument("page-1", "Page 1", "Page 1 reports 110 pilot customers.\n" * 20_000),
+                *big_material(2).documents[1:],
+                AuditDocument("page-3", "Page 3", "Page 3 reports 130 pilot customers."),
+            ),
+            1,
+            3,
+        ),
+    ],
+    ids=["many documents", "one long document"],
+)
+def test_documents_past_the_request_limit_are_not_planned(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    documents: tuple[AuditDocument, ...],
+    split: int,
+    unsent: int,
+) -> None:
+    """Only the documents the requests hold (and the one that overflows them) are split."""
+    seen: list[str] = []
+    real_split = adversarial._split
+
+    def spy(text: str, budget: int) -> list[str]:
+        seen.append(text)
+        return real_split(text, budget)
+
+    monkeypatch.setattr(adversarial, "_split", spy)
+    llm = FakeLLM()
+    material = AuditMaterial(persona="peer_reviewer", documents=documents)
+    outcome = review(material, (), llm, context(tmp_path), engine=EngineId.PAPER)
+
+    assert len(llm.requests) == MAX_REQUESTS
+    assert outcome.notices[0] == (
+        f"The LLM review is limited to {MAX_REQUESTS} requests; {unsent} documents were not sent "
+        "to the LLM in full, and their remaining text was not reviewed by it."
+    )
+    assert len(seen) == split
+
+
 def test_requests_are_capped_and_unsent_documents_reported(tmp_path: Path) -> None:
     material = big_material(MAX_REQUESTS + 2)
     llm = FakeLLM([answer(item("Page 1 reports 110 pilot customers.", "page-1"))])
