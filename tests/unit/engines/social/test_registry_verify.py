@@ -293,6 +293,100 @@ def test_a_page_that_is_not_text_is_left_for_a_reader() -> None:
     )
 
 
+UNREADABLE = "the page could not be read as text; compare it by hand"
+#: Charsets Python has a codec for that no page is written in. Python refuses to decode text
+#: with its codecs for bytes and with rot13; idna and undefined refuse to replace bad bytes,
+#: punycode takes time that grows with the square of the page's length, and UTF-7 and
+#: Python's string escapes can give lone surrogates.
+NOT_PAGE_CHARSETS = (
+    "base64", "hex", "rot13", "zlib", "uu", "quopri", "bz2",
+    "idna", "undefined", "punycode", "utf-7", "unicode_escape", "raw_unicode_escape",
+)  # fmt: skip
+
+
+def on_news(result: RegistryVerification) -> list[tuple[Outcome, str]]:
+    news = [check for check in result.checks if check.ref.fact.source_url == NEWS]
+    return [(check.outcome, check.detail) for check in news]
+
+
+@pytest.mark.parametrize("charset", NOT_PAGE_CHARSETS)
+def test_a_page_in_a_charset_that_is_no_text_encoding_is_left_for_a_reader(charset: str) -> None:
+    markup = html_page(READ_ONLY)
+    in_meta = markup.replace("<head>", f'<head><meta charset="{charset}">')
+    for news in (
+        page(NEWS, markup, content_type=f"text/html; charset={charset}"),
+        page(NEWS, in_meta, content_type="text/html"),
+        page(NEWS, READ_ONLY, content_type=f"text/plain; charset={charset}"),
+    ):
+        result = run(FakeFetcher(site(news=news)))
+        assert on_news(result) == [(NOT_FOUND, UNREADABLE), (NOT_FOUND, UNREADABLE)]
+        assert result.totals() == {CONFIRMED: 4, NOT_FOUND: 2, UNREACHABLE: 0}
+        assert result.checks[1].http_status == 200
+
+
+@pytest.mark.parametrize(
+    "banner",
+    [
+        "\ufffe",
+        "\uffff",
+        "<b>Fictional Labs \uffff</b> news",
+        "&#xFFFF;",
+        "&#65535;",
+        "&#xFFFE;",
+        "&#x1;",
+        "&#x1B;",
+        "&#12;",
+    ],
+)
+def test_text_with_characters_no_text_may_contain_is_left_for_a_reader(banner: str) -> None:
+    """Noncharacters and control characters by reference in the text a reader sees."""
+    news = page(NEWS, html_page(f"Fictional banner {banner}", READ_ONLY))
+    result = run(FakeFetcher(site(news=news)))
+    assert on_news(result) == [(NOT_FOUND, UNREADABLE), (NOT_FOUND, UNREADABLE)]
+    assert result.totals() == {CONFIRMED: 4, NOT_FOUND: 2, UNREACHABLE: 0}
+
+
+@pytest.mark.parametrize(
+    "banner",
+    [
+        "\x01",
+        "\x1b[31m",
+        "\x00",
+        "\x0b\x0c\x7f",
+        "&#xD800;",
+        "&#0;",
+        "&#x7F;",
+        "<script>var banner = '\uffff';</script>",
+        "<style>p { quotes: '&#x1B;' }</style>",
+    ],
+)
+def test_control_characters_in_the_markup_and_unseen_text_do_not_stop_the_check(
+    banner: str,
+) -> None:
+    """Control characters typed into the markup read as spaces, references to surrogates
+    and NUL as U+FFFD, and nothing in a script or a style is text a reader sees."""
+    news = page(NEWS, html_page(f"Fictional banner {banner}", READ_ONLY))
+    result = run(FakeFetcher(site(news=news)))
+    assert result.ok
+
+
+def test_a_page_its_markup_cannot_be_unescaped_from_is_left_for_a_reader() -> None:
+    """A decimal character reference of 5000 digits is past what Python converts to a number."""
+    news = page(NEWS, html_page(READ_ONLY, f"&#{'1' * 5000};"))
+    result = run(FakeFetcher(site(news=news)))
+    assert on_news(result) == [(NOT_FOUND, UNREADABLE), (NOT_FOUND, UNREADABLE)]
+    assert result.totals() == {CONFIRMED: 4, NOT_FOUND: 2, UNREACHABLE: 0}
+
+
+def test_decode_and_visible_text_refuse_what_cannot_be_text() -> None:
+    with pytest.raises(LookupError):
+        decode(page(NEWS, READ_ONLY, content_type="text/html; charset=base64"))
+    with pytest.raises(LookupError, match="punycode"):
+        decode(page(NEWS, f'<meta charset="punycode">{READ_ONLY}', content_type="text/html"))
+    with pytest.raises(ValueError, match="no text may contain"):
+        visible_text(html_page("Fictional banner &#xFFFF;"))
+
+
 def test_plain_text_and_unlabelled_html_are_searched() -> None:
     plain = page(NEWS, f"Release notes\n\n{READ_ONLY}\n", content_type="text/plain")
     unlabelled = page(

@@ -11,6 +11,13 @@ so typography does not count as a change while a reworded sentence does.
 Every fact ends as `confirmed`, `quote_not_found` (the page may render its text with
 JavaScript, or may have changed since the quote was checked) or `unreachable` (an HTTP error
 status or a network failure, in one line).
+
+A page that cannot be read as text is left for a reader, and the run goes on with the other
+pages: its quotes end `quote_not_found` with that reason. Such a page names a charset that is
+a Python codec no page is written in (base64, zlib, rot13, idna, punycode, UTF-7 and the like),
+or the text a reader sees on it holds characters no text may contain (U+FFFE, U+FFFF, or a
+control character such as ESC written as a character reference; control characters typed into
+the markup read as spaces).
 """
 
 from __future__ import annotations
@@ -88,7 +95,19 @@ _BLOCKS: Final = frozenset(
     }
 )  # fmt: skip
 _XML_DECLARATION: Final = re.compile(r"^\s*<\?xml[^>]*\?>", re.IGNORECASE)
+#: Control characters typed into the markup; they read as spaces.
 _CONTROL: Final = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+#: Characters no text may contain (lxml refuses them): C0 controls other than tab, line feed
+#: and carriage return, lone surrogates and the noncharacters U+FFFE and U+FFFF.
+_NOT_TEXT: Final = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+#: Python text codecs no page is written in: idna refuses to replace bad bytes, undefined
+#: decodes nothing, punycode takes time that grows with the square of the page's length, and
+#: UTF-7 and Python's string escapes can give lone surrogates. Python itself refuses to decode
+#: text with its codecs for bytes (base64, zlib, ...) and with rot13.
+_NOT_PAGE_CODECS: Final = frozenset(
+    {"idna", "undefined", "punycode", "utf-7", "unicode-escape", "raw-unicode-escape"}
+)
+_UNREADABLE: Final = "the page could not be read as text; compare it by hand"
 _BOMS: Final = (
     (codecs.BOM_UTF8, "utf-8"),
     (codecs.BOM_UTF16_LE, "utf-16-le"),
@@ -117,18 +136,28 @@ def normalise(text: str) -> str:
 
 def visible_text(markup: str) -> str:
     """The text a reader sees on an HTML page: without scripts, styles and comments, with a
-    line break around every block so words of neighbouring blocks stay apart."""
+    line break around every block so words of neighbouring blocks stay apart.
+
+    Raises ValueError when that text holds a character no text may contain: U+FFFE, U+FFFF,
+    or a control character such as ESC written as a character reference (control characters
+    typed into the markup read as spaces).
+    """
     root = _parse(markup)
     if root is None:
         return ""
-    for element in list(root.iter(*_UNSEEN)):
-        if element.getparent() is not None:
-            element.drop_tree()
-    for element in root.iter():
-        if isinstance(element.tag, str) and element.tag.lower() in _BLOCKS:
-            element.text = "\n" + (element.text or "")
-            element.tail = "\n" + (element.tail or "")
-    return str(root.text_content())
+    parts: list[str] = []
+    walk = etree.iterwalk(root, events=("start", "end"))
+    for event, element in walk:
+        tag = element.tag.lower() if isinstance(element.tag, str) else ""
+        if event == "start" and tag in _UNSEEN:
+            walk.skip_subtree()
+            continue
+        newline = "\n" if tag in _BLOCKS else ""
+        parts.append(newline + ((element.text if event == "start" else element.tail) or ""))
+    text = "".join(parts)
+    if _NOT_TEXT.search(text):
+        raise ValueError("the text of the page holds characters no text may contain")
+    return text
 
 
 def _parse(markup: str) -> lxml.html.HtmlElement | None:
@@ -147,7 +176,11 @@ def _parse(markup: str) -> lxml.html.HtmlElement | None:
 
 def decode(result: FetchResult) -> str:
     """The body as text: a byte-order mark first, then the charset the server names, then
-    the page's own <meta charset>, else UTF-8 (undecodable bytes replaced)."""
+    the page's own <meta charset>, else UTF-8 (undecodable bytes replaced).
+
+    Raises LookupError when that charset names a Python codec no page is written in: one for
+    bytes, rot13, or one of _NOT_PAGE_CODECS.
+    """
     body = result.body
     for bom, codec in _BOMS:
         if body.startswith(bom):
@@ -170,15 +203,18 @@ def _charset(content_type: str) -> str | None:
 def _codec(name: str | None) -> str:
     """The Python codec for a declared charset; UTF-8 for none or an unknown one."""
     try:
-        return codecs.lookup(name).name if name else "utf-8"
+        codec = codecs.lookup(name).name if name else "utf-8"
     except LookupError:
         return "utf-8"
+    if codec in _NOT_PAGE_CODECS:
+        raise LookupError(f"{codec} is a Python codec, not a charset pages are written in")
+    return codec
 
 
 @dataclass(frozen=True)
 class _Page:
     """What one source URL gave: normalised text to search, or the outcome for every quote
-    on it when there is none (unreachable, or not a text page)."""
+    on it when there is none (unreachable, not a text page, or not readable as text)."""
 
     status: int | None = None
     final_url: str | None = None
@@ -189,7 +225,8 @@ class _Page:
 
 
 def _read(result: FetchResult) -> _Page:
-    """Normalised visible text and markup of a fetched page."""
+    """Normalised visible text and markup of a fetched page; a page that cannot be read as
+    text is left for a reader, so that one page never stops the run."""
     content_type = result.headers.get("content-type", "").split(";")[0].strip().lower()
     if content_type and not (
         content_type in _HTML_TYPES
@@ -203,13 +240,23 @@ def _read(result: FetchResult) -> _Page:
             detail=f"the page is {content_type}, not HTML or text, so the quote was not "
             "looked for; compare it by hand",
         )
-    text = decode(result)
-    head = text[:1024].lower()
-    unlabelled_html = not content_type and ("<html" in head or "<!doctype html" in head)
-    if content_type in _HTML_TYPES or unlabelled_html:
-        visible, markup = normalise(visible_text(text)), normalise(html.unescape(text))
-    else:
-        visible = markup = normalise(text)
+    try:
+        text = decode(result)
+        head = text[:1024].lower()
+        unlabelled_html = not content_type and ("<html" in head or "<!doctype html" in head)
+        if content_type in _HTML_TYPES or unlabelled_html:
+            visible, markup = normalise(visible_text(text)), normalise(html.unescape(text))
+        else:
+            visible = markup = normalise(text)
+    except (LookupError, ValueError):
+        # decode or visible_text refuse the page, or Python cannot unescape its markup (a
+        # decimal character reference of more digits than Python converts to a number).
+        return _Page(
+            status=result.status,
+            final_url=result.url,
+            outcome=Outcome.QUOTE_NOT_FOUND,
+            detail=_UNREADABLE,
+        )
     return _Page(status=result.status, final_url=result.url, visible=visible, markup=markup)
 
 

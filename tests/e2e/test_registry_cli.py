@@ -10,9 +10,11 @@ import json
 import os
 import subprocess
 import sys
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
 import pytest
 from rich.console import Console
 from typer.testing import CliRunner, Result
@@ -152,6 +154,79 @@ def test_verify_prints_every_fact_and_exits_1_when_a_page_is_gone(
     )
     assert f"· page 1 of {len(urls)}: {urls[0]}" in result.stderr
     assert site.requested == urls
+
+
+@dataclass
+class LabelledSite(VendorSite):
+    """The vendor pages, some of them served under a Content-Type of their own."""
+
+    content_types: dict[str, str] = field(default_factory=dict)
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        response = super().__call__(request)
+        label = self.content_types.get(self.requested[-1])
+        if label is None:
+            return response
+        return httpx.Response(
+            response.status_code, headers={"content-type": label}, content=response.content
+        )
+
+
+@pytest.mark.usefixtures("cli_home")
+@pytest.mark.parametrize(
+    ("content_type", "inserted"),
+    [
+        ("text/html; charset=base64", ""),
+        ("text/html", '<meta charset="hex">'),
+        ("text/html; charset=idna", ""),
+        ("text/html; charset=utf-8", "<p>Fictional banner \uffff</p>"),
+        ("text/html; charset=utf-8", "<p>Fictional banner &#x1B;</p>"),
+    ],
+    ids=["charset-base64", "meta-charset-hex", "charset-idna", "U+FFFF", "reference-to-ESC"],
+)
+def test_verify_leaves_a_page_it_cannot_read_to_a_reader_and_checks_every_other(
+    monkeypatch: pytest.MonkeyPatch, content_type: str, inserted: str
+) -> None:
+    """One odd or hostile page leaves its quotes to a reader with a plain reason; the table
+    and the JSON still list every fact, and every other page is still checked."""
+    facts = facts_of("jules")
+    hostile = facts[-1].fact.source_url
+    site = LabelledSite(VendorSite.of("jules").pages)
+    site.pages[hostile] = site.pages[hostile].replace("<main>", f"<main>{inserted}")
+    site.content_types[hostile] = content_type
+    site.serve(monkeypatch)
+    table, as_json = verify("jules", "-q"), verify("jules", "-q", "--json")
+    for result in (table, as_json):
+        assert result.exit_code == 1, result.output
+        assert isinstance(result.exception, SystemExit), repr(result.exception)
+    unread = [ref for ref in facts if ref.fact.source_url == hostile]
+    unreadable = "the page could not be read as text; compare it by hand"
+    for ref in facts:
+        outcome, detail = (
+            ("quote_not_found", unreadable)
+            if ref in unread
+            else ("confirmed", "quote found in the page text")
+        )
+        assert any(
+            line.startswith(f"│ jules │ {ref.field} ")
+            and f"│ {outcome} " in line
+            and f"│ {detail} " in line
+            for line in table.stdout.splitlines()
+        ), ref.field
+    paths = ", ".join(f"jules.{ref.field}" for ref in unread)
+    assert f"Source pages to compare by hand:\n  {hostile}  ({paths})\n" in table.stdout
+    data = json.loads(as_json.stdout)
+    assert data["totals"] == {
+        "confirmed": len(facts) - len(unread),
+        "quote_not_found": len(unread),
+        "unreachable": 0,
+    }
+    assert [(check["field"], check["outcome"], check["detail"]) for check in data["checks"]] == [
+        (ref.field, "quote_not_found", unreadable)
+        if ref in unread
+        else (ref.field, "confirmed", "quote found in the page text")
+        for ref in facts
+    ]
 
 
 @pytest.mark.usefixtures("cli_home")
