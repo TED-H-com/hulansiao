@@ -19,7 +19,7 @@ from typing import Final
 from tree_sitter import Parser
 
 from hulansiao.engines.repo_forensics.jsast import analyze_script
-from hulansiao.engines.repo_forensics.layout import language_of
+from hulansiao.engines.repo_forensics.layout import is_test_path, language_of
 from hulansiao.engines.repo_forensics.pyast import analyze_python
 from hulansiao.engines.repo_forensics.syntax import (
     FILE_PARSE_BUDGET_S,
@@ -30,6 +30,11 @@ from hulansiao.engines.repo_forensics.syntax import (
     HandlerInfo,
     Source,
     parse_source,
+)
+from hulansiao.engines.repo_forensics.testsuite import (
+    SuiteProblem,
+    analyze_python_tests,
+    analyze_script_tests,
 )
 from hulansiao.engines.repo_forensics.tree import RepoFile, RepoTree
 
@@ -71,6 +76,7 @@ class FileFacts:
     functions: list[FunctionInfo]
     classes: list[ClassInfo]
     handlers: list[HandlerInfo]
+    suite: list[SuiteProblem] = field(default_factory=list)  # test files only
 
 
 @dataclass
@@ -212,18 +218,23 @@ def build_index(
 
 def _facts(src: Source) -> FileFacts:
     handlers: list[HandlerInfo] = []
+    generated = is_generated(src.file)
+    tests = is_test_path(src.path) and not generated
     if src.language == "python":
         functions, classes = analyze_python(src)
+        suite = analyze_python_tests(src) if tests else []
     else:
         functions, classes, handlers = analyze_script(src)
+        suite = analyze_script_tests(src) if tests else []
     return FileFacts(
         path=src.path,
         language=src.language,
-        generated=is_generated(src.file),
+        generated=generated,
         syntax_errors=src.tree.root_node.has_error,
         functions=functions,
         classes=classes,
         handlers=handlers,
+        suite=suite,
     )
 
 

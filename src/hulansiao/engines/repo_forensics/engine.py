@@ -73,7 +73,11 @@ class RepoEngine:
         records.append(_record("repo.parse", f"{len(index.files)} source files parsed", tick))
 
         findings: list[Finding] = []
-        ctx.step("repo.code", "looking for stubs, hard-coded results and no-op handlers", 0.6)
+        ctx.step(
+            "repo.code",
+            "looking for stubs, hard-coded results, no-op handlers and tests of mocks",
+            0.6,
+        )
         tick = time.perf_counter()
         code = code_findings(snap, index)
         findings.extend(code.findings)

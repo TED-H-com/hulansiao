@@ -1,4 +1,5 @@
-"""Code-level evidence: stubs, hard-coded data, simulated work and UI handlers that do nothing.
+"""Code-level evidence: stubs, hard-coded data, simulated work, UI handlers that do nothing
+and tests that only exercise mocks or constants.
 
 Every finding is about one function or one JSX attribute and anchors its exact lines. The
 verdict is UNVERIFIED_BOAST at supporting weight: unfinished code is not a claim by itself.
@@ -7,13 +8,17 @@ Whether a headline README claim rests on such code is decided by the claim groun
 Common intentional no-ops are exempt: abstract and protocol members, hooks that subclasses
 override, methods satisfying a base class from outside the repository, null objects, dunder
 methods, CLI group callbacks, lifecycle methods, tests, examples, fixtures and generated code.
+Test files are read only by the test-suite checks, which report a mocked function, method
+or module only when the repository itself defines it.
 """
 
 from __future__ import annotations
 
+import posixpath
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 from typing import Final
 
 from pydantic import JsonValue
@@ -31,7 +36,7 @@ from hulansiao.core.models import (
 from hulansiao.core.text import truncate
 from hulansiao.engines.base import make_finding
 from hulansiao.engines.repo_forensics.codeindex import CodeIndex, FileFacts
-from hulansiao.engines.repo_forensics.layout import is_auxiliary, is_test_path
+from hulansiao.engines.repo_forensics.layout import is_auxiliary, is_test_path, language_of
 from hulansiao.engines.repo_forensics.snapshot import Snapshot
 from hulansiao.engines.repo_forensics.syntax import (
     STUB_KINDS,
@@ -40,6 +45,13 @@ from hulansiao.engines.repo_forensics.syntax import (
     HandlerInfo,
     HandlerKind,
     Literal,
+)
+from hulansiao.engines.repo_forensics.testsuite import (
+    LOCAL_SPECIFIERS,
+    OwnerKind,
+    SuiteProblem,
+    SuiteProblemKind,
+    module_name,
 )
 
 #: Findings per detector; the rest is summarised in a notice.
@@ -146,6 +158,8 @@ _HONEST_WORDS: Final = frozenset(
     }
 )  # fmt: skip
 _WORD = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+")
+_TAUTOLOGY: Final = SuiteProblemKind.TAUTOLOGY
+_SCRIPT_SUFFIXES: Final = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
 
 
 @dataclass
@@ -163,11 +177,25 @@ def code_findings(snap: Snapshot, index: CodeIndex) -> CodeFindings:
         for fn in index.functions()
         if _audited(index.files[fn.path]) and fn.key not in handler_targets
     ]
+    suite = [
+        problem
+        for facts in index.files.values()
+        if not (facts.generated or is_auxiliary(facts.path))
+        for problem in facts.suite
+    ]
     detectors: tuple[tuple[str, Iterable[Finding | None]], ...] = (
         ("stub functions", (_stub(snap, index, fn) for fn in functions)),
         ("hard-coded data returns", (_fake_data(snap, fn) for fn in functions)),
         ("simulated work functions", (_simulated(snap, fn) for fn in functions)),
         ("no-op UI handlers", (_noop_handler(snap, h) for h in handlers)),
+        (
+            "tests that call mocks of the code they test",
+            (_mocked_unit(snap, index, p) for p in suite if p.kind is not _TAUTOLOGY),
+        ),
+        (
+            "tests whose assertions always hold",
+            (_tautology(snap, p) for p in suite if p.kind is _TAUTOLOGY),
+        ),
     )
     for label, produced in detectors:
         found = [f for f in produced if f is not None]
@@ -401,6 +429,154 @@ def _noop_handler(snap: Snapshot, handler: HandlerInfo) -> Finding | None:
     )
 
 
+# --------------------------------------------------------------------------- test suites
+
+
+def _mocked_unit(snap: Snapshot, index: CodeIndex, problem: SuiteProblem) -> Finding | None:
+    mock, use = problem.mock, problem.use
+    if mock is None:
+        return None
+    if problem.kind is SuiteProblemKind.MOCKED_MODULE:
+        if not _module_in_repo(snap, problem.path, problem.module):
+            return None
+        mocked = problem.module
+        title = f"{PurePosixPath(problem.path).name} mocks the module it tests ({mocked})"
+        claim = f"The tests in {problem.path} exercise the real {mocked} module"
+        what = (
+            f"{problem.path} replaces {mocked}, the module its file name says it tests, with a "
+            f"mock (line {mock.line_start}) and imports it at line {use.line_start}, so its "
+            "tests run against the mock"
+        )
+    else:
+        target = problem.target
+        if target is None or not _defined(snap, index, problem):
+            return None
+        mocked = target.label
+        title = f"{problem.test} calls a mock of {mocked}"
+        claim = f"{problem.test} tests the real {mocked}"
+        only = "; its assertions only check how the mock was called"
+        what = (
+            f"{problem.test} ({problem.path}:{problem.test_line}) replaces {mocked} with a "
+            f"mock (line {mock.line_start}) and then calls it at line {use.line_start}, so it "
+            "checks the mock's canned behaviour rather than the code"
+            f"{only if problem.mock_checks_only else ''}"
+        )
+    return _finding(
+        snap,
+        problem.path,
+        detector=f"repo.tests.{problem.kind.value.replace('-', '_')}",
+        title=title,
+        claim=claim,
+        explanation=(
+            f"As of {snap.as_of}, {what}. Flagged for human review: this call returns the "
+            "mock's result whether or not the real code works."
+        ),
+        spans=[(mock.line_start, mock.line_end), (use.line_start, use.line_end)],
+        confidence=DETERMINISTIC_CONFIDENCE,
+        basis=Basis.DETERMINISTIC,
+        tags=(FindingTag.MOCKED_UNIT_UNDER_TEST,),
+        trace={"test": problem.test, "mocked": mocked, "mock": mock.quote, "use": use.quote},
+        key=f"{problem.path}:{problem.test_line}:{problem.kind.value}",
+    )
+
+
+def _tautology(snap: Snapshot, problem: SuiteProblem) -> Finding | None:
+    use = problem.use
+    if problem.smoke:
+        impact = ImpactTier.BACKGROUND_TRIVIA
+        tail = "so the test fails only if the code it calls raises an error"
+    else:
+        impact = ImpactTier.SUPPORTING_DETAIL
+        tail = "and the test calls no code, so it passes whatever the project does"
+    return _finding(
+        snap,
+        problem.path,
+        detector="repo.tests.constant_assertion",
+        title=f"{problem.test} asserts only conditions that always hold",
+        claim=f"{problem.test} checks what the code does",
+        explanation=(
+            f"As of {snap.as_of}, every assertion in {problem.test} ({problem.path}:"
+            f"{problem.test_line}) holds whatever the code does, for example "
+            f"`{truncate(use.quote, 120)}` at line {use.line_start}, {tail}. Flagged for human "
+            "review: the test may be a placeholder."
+        ),
+        spans=[(problem.test_line, problem.test_line), (use.line_start, use.line_end)],
+        confidence=DETERMINISTIC_CONFIDENCE,
+        basis=Basis.DETERMINISTIC,
+        tags=(FindingTag.MOCKED_UNIT_UNDER_TEST,),
+        trace={"test": problem.test, "assertion": use.quote, "calls_code": problem.smoke},
+        key=f"{problem.path}:{problem.test_line}:{problem.kind.value}",
+        impact=impact,
+    )
+
+
+def _defined(snap: Snapshot, index: CodeIndex, problem: SuiteProblem) -> bool:
+    """The replaced function, method or class is the repository's own code: its owner comes
+    from the repository (an object must be imported from it) and the repository defines it."""
+    target = problem.target
+    if target is None:
+        return False
+    local = _local_origin(snap, index, problem.path, target.origin)
+    if not local and (target.origin or target.kind is OwnerKind.OBJECT):
+        return False  # a library, the standard library or an object of unknown origin
+    module = target.kind is OwnerKind.MODULE
+    for facts in index.files.values():
+        if not _audited(facts) or (module and not _module_file(facts.path, target.owner)):
+            continue
+        for fn in facts.functions:
+            if module:
+                if fn.qualname == target.name:
+                    return True
+            elif fn.name == target.name and (
+                target.kind is OwnerKind.OBJECT or fn.class_name == target.owner
+            ):
+                return True
+        if module and any(cls.name == target.name for cls in facts.classes):
+            return True
+    return False
+
+
+def _local_origin(snap: Snapshot, index: CodeIndex, test_path: str, origin: str) -> bool:
+    """origin (a dotted path or a module specifier) points into the repository."""
+    if not origin:
+        return False
+    if language_of(test_path) != "python":
+        return origin.startswith(LOCAL_SPECIFIERS) and _module_in_repo(snap, test_path, origin)
+    if origin.startswith("."):
+        return True
+    top = origin.split(".", 1)[0]
+    return any(
+        top in PurePosixPath(path).parts[:-1] or PurePosixPath(path).stem == top
+        for path, facts in index.files.items()
+        if _audited(facts)
+    )
+
+
+def _module_file(path: str, module: str) -> bool:
+    """path can hold the module: pkg/engine.py or pkg/engine/__init__.py for pkg.engine."""
+    last = module.rsplit(".", 1)[-1]
+    file = PurePosixPath(path)
+    return file.stem == last or (file.stem in ("__init__", "index") and file.parent.name == last)
+
+
+def _module_in_repo(snap: Snapshot, test_path: str, spec: str) -> bool:
+    """A module specifier used by a test resolves to a source file of the repository."""
+    if spec.startswith("."):
+        base = posixpath.normpath(posixpath.join(posixpath.dirname(test_path), spec))
+        stem = base.rsplit(".", 1)[0] if base.endswith(_SCRIPT_SUFFIXES) else base
+        candidates = [
+            base,
+            *(stem + suffix for suffix in _SCRIPT_SUFFIXES),
+            *(f"{base}/index{suffix}" for suffix in _SCRIPT_SUFFIXES),
+        ]
+        return any(snap.tree.get(path) is not None for path in candidates)
+    name = module_name(spec)
+    return any(
+        language_of(f.path) is not None and not is_test_path(f.path) and _module_file(f.path, name)
+        for f in snap.tree.files
+    )
+
+
 # --------------------------------------------------------------------------- shared
 
 
@@ -428,6 +604,7 @@ def _finding(
     trace: dict[str, JsonValue],
     key: str,
     quote: str | None = None,
+    impact: ImpactTier = ImpactTier.SUPPORTING_DETAIL,
 ) -> Finding | None:
     file = snap.tree.get(path)
     if file is None:
@@ -447,7 +624,7 @@ def _finding(
         detector=detector,
         title=title,
         claim_text=claim,
-        impact=ImpactTier.SUPPORTING_DETAIL,
+        impact=impact,
         verdict=Verdict.UNVERIFIED_BOAST,
         basis=basis,
         confidence=confidence,
