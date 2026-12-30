@@ -48,7 +48,7 @@ class Snapshot:
         self, file: RepoFile, start: int, end: int | None = None, *, quote: str | None = None
     ) -> FileLinesAnchor:
         """FileLinesAnchor on 1-based lines; the commit is set only if the file equals HEAD."""
-        last = max(1, len(file.lines))
+        last = file.line_count
         start = min(max(1, start), last)
         end = min(max(start, end or start), last)
         if quote is None:

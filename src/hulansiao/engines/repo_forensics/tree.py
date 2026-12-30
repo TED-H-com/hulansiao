@@ -119,6 +119,14 @@ class RepoFile:
         """Lines split on "\\n" only, so numbering matches git and tree-sitter rows."""
         return tuple(line.removesuffix("\r") for line in self.text.split("\n"))
 
+    @property
+    def line_count(self) -> int:
+        """Lines a reader sees: the empty string after a final newline is not a line."""
+        lines = self.lines
+        if len(lines) > 1 and not lines[-1]:
+            return len(lines) - 1
+        return len(lines)
+
 
 @dataclass(frozen=True)
 class RepoTree:

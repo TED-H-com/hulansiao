@@ -500,7 +500,7 @@ def _readme(snap: Snapshot) -> list[Finding]:
             explanation=(
                 f"{readme.path} has no heading or code example for {lacking} as of {snap.as_of}."
             ),
-            evidence=[snap.anchor(readme, 1, min(len(readme.lines), 12))],
+            evidence=[snap.anchor(readme, 1, 12)],
         )
     ]
 
