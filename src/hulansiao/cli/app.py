@@ -15,17 +15,19 @@ from hulansiao import __version__
 from hulansiao.core.errors import ConfigError, HulansiaoError
 from hulansiao.core.models import AuditReport
 from hulansiao.core.ports import ProgressEvent
+from hulansiao.report.card import Layout, render_card
 from hulansiao.report.html import render_html
 from hulansiao.report.labels import BAND_LABELS, SEVERITY_LABELS
 from hulansiao.report.markdown import render_markdown
 from hulansiao.service.audit import AuditService
 from hulansiao.service.config import Settings, default_env_file, engine_options, load_settings
 
-FORMATS: Final = ("html", "json", "md")
+FORMATS: Final = ("html", "json", "md", "png")
 REPORT_NAMES: Final = {
     "html": "hulan-report.html",
     "json": "hulan-report.json",
     "md": "hulan-report.md",
+    "png": "hulan-card.png",
 }
 
 app = typer.Typer(
@@ -82,7 +84,23 @@ def parse_formats(value: str) -> list[str]:
     return list(dict.fromkeys(formats))
 
 
-def write_reports(report: AuditReport, out: Path, formats: list[str]) -> list[Path]:
+def parse_layout(value: str) -> Layout:
+    if value == "landscape":
+        return "landscape"
+    if value == "portrait":
+        return "portrait"
+    raise typer.BadParameter(f"unknown card layout {value!r}; choose landscape or portrait")
+
+
+def write_reports(
+    report: AuditReport,
+    out: Path,
+    formats: list[str],
+    *,
+    layout: Layout = "landscape",
+    notices: list[str] | None = None,
+) -> list[Path]:
+    """Write the requested report files atomically; card notices go to `notices`."""
     out.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     for fmt in formats:
@@ -90,6 +108,11 @@ def write_reports(report: AuditReport, out: Path, formats: list[str]) -> list[Pa
             data = render_html(report).encode("utf-8")
         elif fmt == "json":
             data = report.model_dump_json(indent=2).encode("utf-8")
+        elif fmt == "png":
+            card = render_card(report, layout=layout)
+            data = card.png
+            if notices is not None:
+                notices.extend(card.notices)
         else:
             data = render_markdown(report).encode("utf-8")
         path = out / REPORT_NAMES[fmt]
@@ -131,12 +154,16 @@ def check(
     ],
     fmt: Annotated[
         str,
-        typer.Option("--format", "-f", help="Comma-separated report formats: html,json,md."),
-    ] = "html,json,md",
+        typer.Option("--format", "-f", help="Comma-separated report formats: html,json,md,png."),
+    ] = "html,json,md,png",
     out: Annotated[
         Path, typer.Option("--out", "-o", help="Directory for the report files.")
     ] = Path("hulansiao-out"),
     quiet: Annotated[bool, typer.Option("--quiet", "-q", help="Print only errors.")] = False,
+    card: Annotated[
+        str,
+        typer.Option("--card", help="Share card layout: landscape (1200x630) or portrait."),
+    ] = "landscape",
     env_file: Annotated[
         Path | None,
         typer.Option(
@@ -146,8 +173,9 @@ def check(
         ),
     ] = None,
 ) -> None:
-    """Audit one target and write hulan-report.{html,json,md}."""
+    """Audit one target and write hulan-report.{html,json,md} and hulan-card.png."""
     formats = parse_formats(fmt)
+    layout = parse_layout(card)
     progress = None if quiet else ConsoleProgress(err_console)
     try:
         settings = settings_from(env_file)
@@ -158,8 +186,11 @@ def check(
         if exc.hint:
             err_console.print(f"hint: {exc.hint}")
         raise typer.Exit(exc.exit_code) from exc
-    written = write_reports(report, out, formats)
+    notices: list[str] = []
+    written = write_reports(report, out, formats, layout=layout, notices=notices)
     if not quiet:
+        for notice in notices:
+            err_console.print(f"[yellow]note[/yellow]: {notice}")
         print_summary(report, written)
 
 

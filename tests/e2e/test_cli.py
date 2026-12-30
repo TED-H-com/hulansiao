@@ -101,3 +101,29 @@ def test_dotenv_in_working_directory_is_ignored(tmp_path: Path) -> None:
     (tmp_path / ".env").write_text("HULANSIAO_LLM=nonsense\n", encoding="utf-8")
     result = _run("check", str(deck), "-q", "-f", "json", "-o", str(tmp_path / "o"), cwd=tmp_path)
     assert result.returncode == 0, result.stderr
+
+
+def test_check_writes_share_card_in_both_layouts(tmp_path: Path) -> None:
+    from io import BytesIO
+
+    from PIL import Image
+
+    (tmp_path / "deck.pptx").write_bytes(build_deck(numbered(20, skip=range(16, 20))))
+    landscape = _run("check", "deck.pptx", "-q", "-o", "l", cwd=tmp_path)
+    assert landscape.returncode == 0, landscape.stderr
+    assert sorted(p.name for p in (tmp_path / "l").iterdir()) == [
+        "hulan-card.png",
+        "hulan-report.html",
+        "hulan-report.json",
+        "hulan-report.md",
+    ]
+    card = Image.open(BytesIO((tmp_path / "l" / "hulan-card.png").read_bytes()))
+    assert card.size == (1200, 630)
+    portrait = _run(
+        "check", "deck.pptx", "-q", "-f", "png", "--card", "portrait", "-o", "p", cwd=tmp_path
+    )
+    assert portrait.returncode == 0, portrait.stderr
+    with Image.open(tmp_path / "p" / "hulan-card.png") as portrait_card:
+        assert portrait_card.size == (1080, 1350)
+    bad = _run("check", "deck.pptx", "-q", "-f", "png", "--card", "square", cwd=tmp_path)
+    assert bad.returncode == 2

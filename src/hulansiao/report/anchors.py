@@ -49,6 +49,31 @@ def describe(anchor: EvidenceAnchor) -> str:
             return f"{slide}{anchor.part} {anchor.sheet}!{anchor.cell} = {anchor.value}"
 
 
+def short_citation(anchor: EvidenceAnchor) -> str:
+    """A compact citation for tight spaces such as the share card ("slide 7", "app.py:3-9")."""
+    match anchor:
+        case SlideAnchor():
+            where = "notes" if "notesSlide" in anchor.part else "slide"
+            printed = f" (p. {anchor.printed_number})" if anchor.printed_number else ""
+            return f"{where} {anchor.slide_index}{printed}"
+        case FileLinesAnchor():
+            if anchor.line_start == anchor.line_end:
+                return f"{anchor.path}:{anchor.line_start}"
+            return f"{anchor.path}:{anchor.line_start}-{anchor.line_end}"
+        case ImageRegionAnchor():
+            at = f" @ {anchor.frame_time_s:.1f}s" if anchor.frame_time_s is not None else ""
+            return f"image {anchor.image_id}{at}"
+        case TextSpanAnchor():
+            page = f" p. {anchor.page}" if anchor.page is not None else ""
+            return f"{anchor.document}{page}"
+        case ExternalSourceAnchor():
+            return anchor.source
+        case RegistryAnchor():
+            return f"registry {anchor.entry_id}.{anchor.field}"
+        case TableCellAnchor():
+            return f"{anchor.sheet}!{anchor.cell}"
+
+
 def quote_of(anchor: EvidenceAnchor) -> str:
     match anchor:
         case TableCellAnchor():

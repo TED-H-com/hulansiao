@@ -124,6 +124,9 @@ ignore = [
 "tests/**" = ["S101", "S105", "S106", "S108", "S310", "PLR2004", "T20", "N802", "DTZ001"]
 "scripts/**" = ["T20", "S310"]
 "scripts/vulture_allowlist.py" = ["B018"]
+# typer commands and FastAPI endpoints declare every option as a parameter.
+"src/hulansiao/cli/**" = ["PLR0917"]
+"src/hulansiao/web/**" = ["PLR0917"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["hulansiao", "hulansiao_testkit"]

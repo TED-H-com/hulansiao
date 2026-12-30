@@ -20,7 +20,7 @@ from hulansiao.core.models import (
     TextSpanAnchor,
 )
 from hulansiao.core.ports import FixedClock
-from hulansiao.report.anchors import describe, quote_of
+from hulansiao.report.anchors import describe, quote_of, short_citation
 from hulansiao.report.html import render_html
 from hulansiao.report.markdown import render_markdown
 from hulansiao.service.audit import AuditService
@@ -121,3 +121,41 @@ ANCHORS: list[tuple[EvidenceAnchor, str, str]] = [
 def test_every_anchor_kind_has_a_location(anchor: EvidenceAnchor, text: str, quote: str) -> None:
     assert describe(anchor) == text
     assert quote_of(anchor) == quote
+
+
+@pytest.mark.parametrize(
+    ("anchor", "expected"),
+    [
+        (SlideAnchor(slide_index=3, part="ppt/notesSlides/notesSlide3.xml", quote="q"), "notes 3"),
+        (
+            SlideAnchor(
+                slide_index=16, part="ppt/slides/slide16.xml", quote="20", printed_number="20"
+            ),
+            "slide 16 (p. 20)",
+        ),
+        (FileLinesAnchor(path="src/a.py", line_start=4, line_end=9), "src/a.py:4-9"),
+        (FileLinesAnchor(path="src/a.py", line_start=4, line_end=4), "src/a.py:4"),
+        (
+            ImageRegionAnchor(image_id="img1", bbox=(1, 2, 3, 4), frame_time_s=2.5),
+            "image img1 @ 2.5s",
+        ),
+        (TextSpanAnchor(document="paper", start=0, end=4, quote="Wow!", page=3), "paper p. 3"),
+        (ExternalSourceAnchor(url="https://doi.org/10.1/x", source="crossref"), "crossref"),
+        (
+            RegistryAnchor(
+                entry_id="jules",
+                field="status",
+                as_of=date(2026, 12, 1),
+                source_url="https://x",
+                quote="q",
+            ),
+            "registry jules.status",
+        ),
+        (
+            TableCellAnchor(part="ppt/embeddings/a.xlsx", sheet="Sheet1", cell="B2", value="5"),
+            "Sheet1!B2",
+        ),
+    ],
+)
+def test_short_citation(anchor: EvidenceAnchor, expected: str) -> None:
+    assert short_citation(anchor) == expected
