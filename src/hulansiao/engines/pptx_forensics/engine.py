@@ -26,6 +26,7 @@ from hulansiao.engines.pptx_forensics.deck import Deck, read_deck
 from hulansiao.engines.pptx_forensics.dual_track import dual_track_findings
 from hulansiao.engines.pptx_forensics.facts import FactTable, extract_facts
 from hulansiao.engines.pptx_forensics.pagination import hidden_slide_findings, pagination_findings
+from hulansiao.engines.pptx_forensics.windows import short_sample_findings, window_findings
 
 Detector = Callable[[Deck, FactTable], list[Finding]]
 
@@ -44,6 +45,8 @@ DETECTORS: Final[tuple[tuple[str, str, Detector], ...]] = (
     ("pptx.pagination", "checking typed page numbers", _deck_only(pagination_findings)),
     ("pptx.hidden", "checking hidden slides", _deck_only(hidden_slide_findings)),
     ("pptx.slide_notes", "comparing slides with their speaker notes", dual_track_findings),
+    ("pptx.windows", "comparing measurement windows", window_findings),
+    ("pptx.short_sample", "checking short samples stretched to a year", short_sample_findings),
 )
 
 FINANCIAL_TERMS: Final = tuple(
