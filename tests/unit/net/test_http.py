@@ -836,10 +836,15 @@ def test_deflate_with_and_without_the_zlib_wrapper(wbits: int) -> None:
     ("encoding", "body", "message"),
     [
         ("br", b"\x0b\x02\x80hello\x03", "unsupported content-encoding 'br'"),
-        ("gzip, gzip", gzip.compress(gzip.compress(b"x")), "unsupported content-encoding"),
+        (
+            "gzip, gzip",
+            gzip.compress(gzip.compress(b"x", mtime=0), mtime=0),
+            "unsupported content-encoding",
+        ),
         ("gzip", b"\x1f\x8b" + b"garbage" * 4, "corrupt gzip body"),
-        ("gzip", gzip.compress(b"x" * 500)[:-8], "truncated gzip body"),
+        ("gzip", gzip.compress(b"x" * 500, mtime=0)[:-8], "truncated gzip body"),
     ],
+    ids=["brotli", "double-gzip", "corrupt-gzip", "truncated-gzip"],
 )
 def test_unusable_encodings(encoding: str, body: bytes, message: str) -> None:
     rig = make(script(Reply(200, body, {"content-encoding": encoding})))
