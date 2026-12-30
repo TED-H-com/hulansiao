@@ -93,6 +93,28 @@ def test_headline_falls_back_to_json_ld_then_h1_then_title() -> None:
     assert article.headline_source == "title"
 
 
+@pytest.mark.parametrize(
+    "unreadable",
+    [
+        '{"@type": "NewsArticle", "headline": "假標題", "wordCount": ' + "9" * 5_000 + "}",
+        '{"@type": "NewsArticle", "headline": "假標題", "about": ' + "[" * 100_000 + "]" * 100_000,
+        '{"@type": "NewsArticle", "headline": "假標題"',
+    ],
+    ids=["integer-over-4300-digits", "nested-past-the-recursion-limit", "truncated"],
+)
+def test_unreadable_json_ld_block_is_skipped(unreadable: str) -> None:
+    # A JSON-LD block Python cannot read is no metadata, not a failed audit; the next block
+    # on the page is still read.
+    readable = '{"@type": "NewsArticle", "headline": "霧港新港區啟用"}'
+    scripts = "".join(
+        f'<script type="application/ld+json">{data}</script>' for data in (unreadable, readable)
+    )
+    body = "<p>" + "霧港新港區今日正式啟用，首批貨櫃輪靠港作業順利完成。" * 4 + "</p>"
+    page = f"<html><head>{scripts}<title>港區啟用</title></head><body>{body}</body></html>"
+    article = extract_article(page, max_chars=LIMIT)
+    assert (article.headline, article.headline_source) == ("霧港新港區啟用", "json-ld")
+
+
 def test_text_density_fallback_without_semantic_markup() -> None:
     prose = "".join(
         f"<p>第{i}段：霧港市議會今日審查港區預算，議員針對碼頭擴建的財務規劃提出多項質詢。</p>"

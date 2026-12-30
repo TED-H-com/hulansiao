@@ -435,7 +435,9 @@ def _json_ld(root: lxml.html.HtmlElement) -> list[dict[str, object]]:
             continue
         try:
             data = json.loads(raw)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
+            # Malformed JSON, an integer past Python's digit limit, or nesting past the
+            # recursion limit: the block is no metadata.
             continue
         nodes.extend(_walk(data, 0))
     return nodes
