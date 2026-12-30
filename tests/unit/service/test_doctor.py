@@ -92,6 +92,7 @@ def test_offline_mock_and_mbfc_states(tmp_path: Path) -> None:
     mocked = checks_for(tmp_path, HULANSIAO_MOCK_UPSTREAM="http://127.0.0.1:8791")["lookups"]
     assert mocked.status == "warn"
     assert "http://127.0.0.1:8791" in mocked.detail
+    assert "audited pages, repository clones and registry verify still use" in mocked.detail
     missing = checks_for(tmp_path, HULANSIAO_MBFC_CSV=str(tmp_path / "ratings.csv"))
     assert missing["source ratings"].status == "fail"
     (tmp_path / "ratings.csv").write_text("source,bias\n", encoding="utf-8")

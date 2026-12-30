@@ -391,12 +391,13 @@ def mock_upstream(
         ),
     ] = None,
 ) -> None:
-    """Serve the Local Mock Upstream: keyless stand-ins for every external API, on loopback.
+    """Serve the Local Mock Upstream: keyless stand-ins for the LLM and lookup APIs, on loopback.
 
     It mocks the LLM providers, the scholarly indexes and the fact-check services for offline
     demos and closed-loop tests. It prints the URL it listens on and the matching
-    `export HULANSIAO_MOCK_UPSTREAM=<url>` line; audits run with that variable send every
-    external call to it. Stop it with Ctrl+C.
+    `export HULANSIAO_MOCK_UPSTREAM=<url>` line; audits run with that variable send their LLM,
+    scholarly and fact-check calls to it, while audited URLs, repository clones and
+    `registry verify` still go to their real hosts. Stop it with Ctrl+C.
     """
     from hulansiao.mock_upstream.server import run
     from hulansiao.web.server import is_loopback

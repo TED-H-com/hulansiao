@@ -138,7 +138,9 @@ def _lookups(settings: Settings) -> Check:
         return Check(
             "lookups",
             "warn",
-            f"every external call goes to the mock upstream at {settings.mock_upstream}",
+            f"LLM, scholarly and fact-check calls go to the mock upstream at "
+            f"{settings.mock_upstream}; audited pages, repository clones and registry verify "
+            "still use their real hosts",
             hint="Unset HULANSIAO_MOCK_UPSTREAM for real lookups.",
         )
     if settings.offline:
