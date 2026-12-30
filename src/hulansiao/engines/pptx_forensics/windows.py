@@ -2,7 +2,8 @@
 
 Related metrics shown side by side over different, overlapping spans (營收 3–8月, 來客數 1–9月,
 會員數 1–11月) cannot be compared with each other or with a year, and each span may have been
-chosen because it flatters its metric. A figure from a few days annualised (8 天營收 96 萬，
+chosen because it flatters its metric; metrics that are also given over a common span (9 月, Q3
+and 1–9 月 for each) compare like for like. A figure from a few days annualised (8 天營收 96 萬，
 年化 4,380 萬) extrapolates a sample that short to a whole year. Both are read from the periods
 the deck states; the annualisation arithmetic is recomputed.
 """
@@ -10,7 +11,9 @@ the deck states; the annualisation arithmetic is recomputed.
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
+from itertools import combinations
 from typing import Final
 
 from pydantic import JsonValue
@@ -25,13 +28,14 @@ from hulansiao.engines.pptx_forensics.facts import (
     FactPeriod,
     FactTable,
     Modality,
+    PeriodKey,
     decimal_text,
     format_value,
     plain_number,
     rounded,
     slide_name,
 )
-from hulansiao.engines.pptx_forensics.lexicon import METRIC_LABELS
+from hulansiao.engines.pptx_forensics.lexicon import METRIC_LABELS, Metric
 
 WINDOWS: Final = "pptx.windows"
 SHORT_SAMPLE: Final = "pptx.short_sample"
@@ -64,18 +68,29 @@ def window_findings(deck: Deck, facts: FactTable) -> list[Finding]:
             by_slide[fact.slide_index].append(fact)
     findings: list[Finding] = []
     for index, candidates in sorted(by_slide.items()):
-        windows = sorted({w for f in candidates if (w := _month_window(f)) is not None})
-        metrics = {f.metric for f in candidates}
-        if len(windows) < 2 or len(metrics) < 2:
+        spans: dict[Metric, dict[PeriodKey, FactPeriod]] = defaultdict(dict)
+        for fact in candidates:
+            if fact.period is not None:
+                spans[fact.metric][fact.period.key] = fact.period
+        # Metrics given over a common window (9 月, Q3 and 1–9 月 for each) compare like for like.
+        apart = {
+            metric
+            for a, b in combinations(sorted(spans), 2)
+            if _apart(spans[a], spans[b])
+            for metric in (a, b)
+        }
+        if not apart:
             continue
-        periods = {_month_window(f): f.period for f in candidates if f.period is not None}
-        overlapping = any(
-            _overlap(a, b) and a.key != b.key for a in periods.values() for b in periods.values()
-        )
-        if not overlapping:
-            continue
-        findings.append(_window_finding(deck, index, candidates, windows))
+        reported = [f for f in candidates if f.metric in apart]
+        findings.append(_window_finding(deck, index, reported, [spans[m] for m in sorted(apart)]))
     return findings
+
+
+def _apart(first: Mapping[PeriodKey, FactPeriod], second: Mapping[PeriodKey, FactPeriod]) -> bool:
+    """Two metrics with no window in common, measured over windows that overlap."""
+    if first.keys() & second.keys():
+        return False
+    return any(_overlap(a, b) for a in first.values() for b in second.values())
 
 
 def _overlap(first: FactPeriod, second: FactPeriod) -> bool:
@@ -89,9 +104,21 @@ def _overlap(first: FactPeriod, second: FactPeriod) -> bool:
 
 
 def _window_finding(
-    deck: Deck, index: int, candidates: list[Fact], windows: list[tuple[int, int]]
+    deck: Deck,
+    index: int,
+    candidates: list[Fact],
+    per_metric: Sequence[Mapping[PeriodKey, FactPeriod]],
 ) -> Finding:
     name = slide_name(deck, index)
+    windows = sorted({w for f in candidates if (w := _month_window(f)) is not None})
+    # Metrics given over the same windows count once (營收 and 毛利率 for Q3 and 1–9 月).
+    groups = len({frozenset(spans) for spans in per_metric})
+    shared = any(a.keys() & b.keys() for a, b in combinations(per_metric, 2))
+    spread = (
+        "Some of these metrics share no span of months, so they cannot all be compared"
+        if shared
+        else "Each figure covers a different span of months, so they cannot be compared"
+    )
     ordered = sorted(candidates, key=lambda f: (_month_window(f) or (0, 0), f.metric.value))
     spans = [f"{f.label} {f.raw} over {_span(f.period)}" for f in ordered]
     labels = ", ".join(_span(f.period) for f in _first_per_window(ordered))
@@ -108,12 +135,11 @@ def _window_finding(
         impact=ImpactTier.QUANTITATIVE_METRIC,
         verdict=Verdict.CHERRY_PICKED,
         basis=Basis.DETERMINISTIC,
-        confidence=0.9 if len(windows) >= 3 else 0.75,
+        confidence=0.9 if groups >= 3 else 0.75,
         explanation=(
-            f"{name.capitalize()} reports " + "; ".join(spans) + ". Each figure covers a "
-            "different span of months, so they cannot be compared with each other or with a "
-            "full year, and a span can be chosen because it flatters its metric. Ask for the "
-            "same metrics over one common period."
+            f"{name.capitalize()} reports " + "; ".join(spans) + f". {spread} with each other "
+            "or with a full year, and a span can be chosen because it flatters its metric. Ask "
+            "for the same metrics over one common period."
         ),
         evidence=evidence,
         claim_anchors=evidence[:1],

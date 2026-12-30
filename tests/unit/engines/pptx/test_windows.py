@@ -65,6 +65,72 @@ def test_adjacent_or_shared_windows_are_not_cherry_picking() -> None:
     )
 
 
+def test_the_same_metrics_over_month_quarter_and_year_to_date_are_not_cherry_picking() -> None:
+    # A monthly update gives every metric for September, Q3 and January to September.
+    assert not _audit(
+        SlideSpec(
+            "2025 年 9 月營運報告",
+            body="9 月營收 400 萬元，Q3 營收 1,200 萬元，1–9 月營收 3,000 萬元\n"
+            "9 月毛利率 44%，Q3 毛利率 45%，1–9 月毛利率 43%",
+        )
+    )
+    assert not _audit(
+        SlideSpec(
+            "2025 年 9 月營運報告",
+            table=(
+                ("指標", "9 月", "Q3", "1–9 月"),
+                ("營收（萬元）", "400", "1,200", "3,000"),
+                ("毛利率", "44%", "45%", "43%"),
+            ),
+        )
+    )
+    assert not _audit(
+        SlideSpec(
+            "2025 Q3 報告",
+            table=(
+                ("指標", "Q3", "1–9 月"),
+                ("營收（萬元）", "1,200", "3,000"),
+                ("毛利（萬元）", "540", "1,290"),
+            ),
+        )
+    )
+    # A quarter given for both metrics compares them like for like.
+    assert not _audit(
+        SlideSpec(
+            "Q3 2025 results",
+            body="Q3 2025 revenue NT$ 12M\nJan–Sep 2025 revenue NT$ 30M\n"
+            "Q3 2025 gross margin 45%\nH1 2025 gross margin 43%",
+        )
+    )
+
+
+def test_metrics_without_a_common_window_are_reported_next_to_ones_that_share() -> None:
+    (finding,) = _audit(
+        SlideSpec(
+            "2025 年營運亮點",
+            body="2025 年 3–8 月營收成長 85%\n3–8 月毛利率 60%\n"
+            "1–9 月來客數 12 萬人次\n1–11 月會員數成長 3.2 倍",
+        )
+    )
+    assert finding.trace == {
+        "windows": ["1-9", "1-11", "3-8"],
+        "metrics": ["customers", "gross_margin", "members", "revenue"],
+    }
+    assert finding.confidence == 0.9
+    assert "Some of these metrics share no span of months" in finding.explanation
+    # Revenue and margin compare like for like; only the members figure stands apart.
+    (finding,) = _audit(
+        SlideSpec(
+            "2025 年第三季營運成果",
+            body="Q3 營收 1,200 萬元\n1–9 月營收 3,000 萬元\nQ3 毛利率 45%\n1–9 月毛利率 43%\n"
+            "H1 會員數 5 萬人",
+        )
+    )
+    assert finding.trace["metrics"] == ["gross_margin", "members", "revenue"]
+    assert finding.confidence == 0.75
+    assert not finding.confirmed
+
+
 def test_annualized_short_sample_with_matching_arithmetic() -> None:
     (finding,) = _audit(SlideSpec("快閃店", body="8 天快閃活動營收 96 萬元，年化 4,380 萬元"))
     assert finding.detector == SHORT_SAMPLE
