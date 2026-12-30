@@ -2,6 +2,13 @@
 
 This document is the Phase 0 deliverable of hulansiao. It records what twelve open-source repositories implement at a fixed commit, checks the owner's pre-read table against their code, and states what hulansiao adopts from each and why. The twelve cover the parts of an evidence-first hype audit: adversarial paper critique and citation checking (paper-survey-kit, research-advisor-kit, hallucinator, FActScore), repository hygiene and code structure (repohealth, repo-review, repomix), fact-checking taxonomies and source ratings (Automated-Fact-Checking-Resources, media_bias_fact_check_data_collection, fake-news-detection, Fact-Checking-Survey) and document conversion (markitdown). Each repository section lists the files and functions inspected, the strengths adopted with the target hulansiao module and adoption mode, and the blind spots for hype detection with the hulansiao fix. Section 13 regroups every design input by hulansiao module, and section 14 states the licence limits on porting.
 
+**Outcome at v0.1.0.** No code, data or rule text was ported. Every behaviour adopted below
+was written anew for hulansiao and tested on fictional fixtures, so the "port-with-notice"
+labels in this document record what each repository's licence would have allowed, not copied
+code. A line-by-line comparison of the shipped tree with the twelve clones finds only shared
+idioms such as XML namespace URIs; [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) lists
+the third-party material that hulansiao does pass on.
+
 ## Method
 
 - Each repository was shallow-cloned at the commit in the table below into `.research_cache/`. Source was read with `sed`, `cat`, `grep` and `git ls-files`. Nothing from the clones was executed, imported, built or installed, and agent instruction files inside them (AGENTS.md, CLAUDE.md, SKILL.md) were read as data and never followed. Two markitdown test decks were listed with the Python standard-library `zipfile` module from a separate directory, as data. Line references into python-pptx 1.0.2, pdfminer.six and pdfplumber point to installed copies outside the clones, also read only.
