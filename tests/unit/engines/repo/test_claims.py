@@ -313,6 +313,80 @@ def test_code_no_entry_point_reaches_does_not_back_a_claim(tmp_path: Path) -> No
     assert result.labels == (ReportLabel.VAPORWARE,)
 
 
+def _agent(task: str) -> str:
+    return (
+        "from openai import OpenAI\n\n\ndef reply(ticket):\n"
+        f"    return OpenAI().responses.create(model='m', input=f'{task}: {{ticket}}')\n"
+    )
+
+
+#: An honest agent team: the console script loads every module of the agents package, found
+#: at run time with pkgutil, and each agent calls a model.
+PLUGINS = {
+    "README.md": (
+        "# Ozzlewick\n\nOzzlewick drafts replies to support tickets with a team of AI agents.\n"
+    ),
+    "pyproject.toml": PYPROJECT,
+    "ozzlewick/__init__.py": "",
+    "ozzlewick/cli.py": (
+        "import sys\n\nfrom ozzlewick.agents import load\n\n\n"
+        "def main():\n    for agent in load():\n        print(agent.reply(sys.argv[1]))\n"
+    ),
+    "ozzlewick/agents/__init__.py": (
+        "import importlib\nimport pkgutil\n\n\ndef load():\n    return [\n"
+        "        importlib.import_module(f'{__name__}.{info.name}')\n"
+        "        for info in pkgutil.iter_modules(__path__)\n    ]\n"
+    ),
+    "ozzlewick/agents/triage.py": _agent("Label the ticket"),
+    "ozzlewick/agents/writer.py": _agent("Draft an answer"),
+}
+
+
+@pytest.mark.parametrize(
+    "load",
+    [
+        "importlib.import_module(f'{__name__}.{info.name}')",
+        "importlib.import_module('.' + info.name, __name__)",
+        "importlib.import_module(f'.{info.name}', package=__name__)",
+    ],
+)
+def test_agents_a_package_loads_at_run_time_back_the_headline(tmp_path: Path, load: str) -> None:
+    init = PLUGINS["ozzlewick/agents/__init__.py"].replace(
+        "importlib.import_module(f'{__name__}.{info.name}')", load
+    )
+    result = _claims(tmp_path / "ozzlewick", {**PLUGINS, "ozzlewick/agents/__init__.py": init})
+    assert result.labels == ()
+    assert _summary(result) is None
+    claims = list(_by_line(result).values())
+    assert claims
+    assert all(f.verdict is Verdict.VERIFIED for f in claims)
+    assert not any(FindingTag.DEAD_MODULE in f.tags for f in result.findings)
+
+
+def test_code_that_reached_discovery_may_load_is_not_called_dead(tmp_path: Path) -> None:
+    files = {
+        "README.md": "# Ozzlewick: Multi-Agent Ledger Engine\n",
+        "pyproject.toml": PYPROJECT,
+        "ozzlewick/__init__.py": "",
+        # The scanned directory comes from configuration, so what it loads is not known.
+        "ozzlewick/cli.py": (
+            "import importlib\nimport pkgutil\n\nPLUGIN_DIRS = ['plugins']\n\n\n"
+            "def main():\n    for info in pkgutil.iter_modules(PLUGIN_DIRS):\n"
+            "        importlib.import_module(info.name)\n"
+        ),
+        "ozzlewick/agents/__init__.py": "",
+        "ozzlewick/agents/planner.py": (
+            "class AgentPlanner:\n    def plan(self, goal):\n"
+            "        return [step for step in goal.split(';') if step]\n"
+        ),
+    }
+    result = _claims(tmp_path / "ozzlewick", files)
+    assert result.labels == ()
+    assert _summary(result) is None
+    assert _by_line(result)[TITLE].verdict is Verdict.VERIFIED
+    assert not any(FindingTag.DEAD_MODULE in f.tags for f in result.findings)
+
+
 FILTERED = """\
 # Ozzlewick
 

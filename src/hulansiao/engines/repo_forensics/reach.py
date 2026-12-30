@@ -16,10 +16,15 @@ Entry points are what starts the code, as declared or by convention:
 The static import graph is followed from them. Component files that are not parsed (.vue,
 .svelte, .astro, .mdx) take part with the imports a pattern finds in them. Resolution
 over-approximates: a module name that matches several files reaches all of them, a computed
-import (`import_module(f"x.{n}")`) reaches every module under its literal prefix, and a module
-named where it may be loaded by name (configuration, or a string in code that runs) is not
-reported. A module still not reached whose name says it is an agent, orchestrator or engine,
-and that defines something, is reported for human review.
+import (`import_module(f"x.{n}")`, or `import_module("." + n, __name__)` relative to the
+importer's package) reaches every module under its literal prefix, a pkgutil scan of a package
+(its own `__path__` or directory, or `pkg.__path__`) in a file that imports what it finds
+reaches every module of that package, and a module named where it may be loaded by name
+(configuration, or a string in code that runs) is not reported. A module still not reached
+whose name says it is an agent, orchestrator or engine, and that defines something, is
+reported for human review. When code that runs discovers modules or imports names computed
+entirely at run time, any module may be loaded, so none is passed on as dead to the claims
+stage.
 """
 
 from __future__ import annotations
@@ -99,6 +104,13 @@ _MAIN_GUARD = re.compile(r"""^if\s+__name__\s*==\s*['"]__main__['"]\s*:""", re.M
 _DISCOVERY = re.compile(
     r"pkgutil\.(?:iter_modules|walk_packages)|require\.context\s*\(|import\.meta\.glob"
 )
+#: A pkgutil scan for modules; the package scanned is the file's own (`__path__`, or a
+#: directory built from `__file__`) or one named before `.__path__`.
+_PKGUTIL_SCAN = re.compile(r"\b(?:iter_modules|walk_packages)\s*\(")
+_OWN_PACKAGE = re.compile(r"(?<![\w.])__path__\b|\b__file__\b")
+_NAMED_PACKAGE = re.compile(r"(?<![\w.])([A-Za-z_][\w.]{0,200}?)\.__path__\b")
+#: Running a module that a scan found without importing it by name.
+_EXEC_MODULE = re.compile(r"\.(?:exec_module|load_module)\s*\(")
 _COMMAND_MODULE = re.compile(r"(?:^|[\s'\"])-m\s+([A-Za-z_][\w.]*)")
 _COMMAND_PATH = re.compile(r"([\w./@~-]*[\w-]\.(?:py|js|mjs|cjs|ts|mts|cts|tsx|jsx))\b")
 _COMMAND_TARGET = re.compile(r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*):[A-Za-z_]\w*")
@@ -147,7 +159,8 @@ class Reach:
     notices: list[str] = field(default_factory=list)
     entries: list[Entry] = field(default_factory=list)
     reached: frozenset[str] = frozenset()
-    #: Files of every module or package found dead, also beyond the reporting cap.
+    #: Files of every module or package found dead, also beyond the reporting cap; none when
+    #: code that runs discovers modules or imports names computed entirely at run time.
     dead: frozenset[str] = frozenset()
 
 
@@ -229,7 +242,10 @@ def reach_findings(snap: Snapshot, index: CodeIndex) -> Reach:
         if shown:
             dead.append((key, members, shown))
     trace["named_elsewhere"] = named[:10]
-    out.dead = frozenset(path for _, members, _ in dead for path in members)
+    if discovery is None and "" not in computed:
+        # Otherwise code that runs may load any of them: the findings say so, and the claims
+        # stage is not told that they are dead.
+        out.dead = frozenset(path for _, members, _ in dead for path in members)
     for key, members, shown in dead[:CAP_FINDINGS]:
         out.findings.append(
             _dead(
@@ -418,6 +434,44 @@ class _Graph:
                     found |= self._stems.get(tail, set())
         return found
 
+    def computed_prefix(self, importer: str, ref: ImportRef) -> str:
+        """The literal prefix of a computed import; a relative Python one (`"." + name` with
+        package=__name__ or __package__) is resolved against the importer's package."""
+        target = ref.target
+        if not target.startswith(".") or self.language(importer) != "python":
+            return target
+        level = len(target) - len(target.lstrip("."))
+        base = importer.split("/")[:-1]
+        base = base[: max(0, len(base) - (level - 1))]
+        return ".".join([*base, target[level:]]) if base else target[level:]
+
+    def scanned(self, path: str, file: RepoFile) -> set[str]:
+        """Directories ("a/b/", "" for the root) whose modules a pkgutil scan in a Python file
+        finds and loads: the file's own package or one it names by `pkg.__path__`, when the
+        file also imports modules by computed names or runs the modules it finds."""
+        if file.data is None or b"pkgutil" not in file.data:
+            return set()
+        text = file.text
+        loads = any(ref.computed for ref in self.imports(path))
+        if not (loads or _EXEC_MODULE.search(text)) or _PKGUTIL_SCAN.search(text) is None:
+            return set()
+        found: set[str] = set()
+        if _OWN_PACKAGE.search(text):
+            directory = path.rpartition("/")[0]
+            found.add(f"{directory}/" if directory else "")
+        for match in _NAMED_PACKAGE.finditer(text):
+            found.update(
+                init.removesuffix("__init__.py")
+                for init in self.by_name.get(match.group(1), ())
+                if init.endswith("/__init__.py")
+            )
+        return found
+
+    def python_under(self, directory: str) -> list[str]:
+        """Python files under a directory ("a/b/", "" for the root), tests excluded."""
+        paths = self.under.get(directory, []) if directory else sorted(self.paths)
+        return [p for p in paths if p.endswith(".py") and not is_test_path(p)]
+
     def reach(
         self, entries: set[str], tree: RepoTree
     ) -> tuple[set[str], set[str], tuple[str, int] | None]:
@@ -426,12 +480,14 @@ class _Graph:
         reached: set[str] = set()
         computed: set[str] = set()
         discovery: tuple[str, int] | None = None
+        scanned: set[str] = set()
         stack = [p for p in entries if p in self.paths]
         while stack:
             path = stack.pop()
             if path in reached:
                 continue
             reached.add(path)
+            file = tree.get(path)
             if path.endswith(".py"):
                 parts = path.split("/")[:-1]
                 stack.extend(
@@ -439,12 +495,17 @@ class _Graph:
                     for k in range(1, len(parts) + 1)
                     if (init := "/".join([*parts[:k], "__init__.py"])) in self.paths
                 )
-            computed.update(ref.target for ref in self.imports(path) if ref.computed)
+                found = self.scanned(path, file) if file is not None else set()
+                for directory in found - scanned:
+                    scanned.add(directory)
+                    stack.extend(self.python_under(directory))
+            computed.update(
+                self.computed_prefix(path, ref) for ref in self.imports(path) if ref.computed
+            )
             stack.extend(self.edges(path) - reached)
-            if discovery is None:
-                file = tree.get(path)
-                match = _DISCOVERY.search(file.text) if file is not None else None
-                if file is not None and match is not None:
+            if discovery is None and file is not None:
+                match = _DISCOVERY.search(file.text)
+                if match is not None:
                     discovery = (path, file.text.count("\n", 0, match.start()) + 1)
         return reached, computed, discovery
 

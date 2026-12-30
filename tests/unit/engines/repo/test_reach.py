@@ -204,6 +204,12 @@ def test_application_outside_a_distribution_is_reported_with_more_confidence(
     assert DISTRIBUTION_NOTE not in finding.explanation
     assert "Entry points found: a command in Procfile (Procfile:1)." in finding.explanation
     assert _spans(finding)[-1] == ("Procfile", 1, 1)
+    # Nothing that runs loads modules by computed names, so the claims stage may call it dead.
+    assert result.dead == {
+        "ozzlewick/agents/__init__.py",
+        "ozzlewick/agents/orchestrator.py",
+        "ozzlewick/agents/worker.py",
+    }
 
 
 def test_package_imported_from_the_entry_point_is_not_reported(tmp_path: Path) -> None:
@@ -258,6 +264,8 @@ def test_fully_computed_import_lowers_confidence(tmp_path: Path) -> None:
     assert _titles(result) == ["Package ozzlewick/agents/ is not reached from any entry point"]
     assert result.findings[0].confidence == 0.55
     assert "imports modules by names computed at run time" in result.findings[0].explanation
+    # The computed name may be any module, so the claims stage is not told that it is dead.
+    assert result.dead == frozenset()
 
 
 def test_plugin_discovery_in_reached_code_lowers_confidence(tmp_path: Path) -> None:
@@ -269,6 +277,113 @@ def test_plugin_discovery_in_reached_code_lowers_confidence(tmp_path: Path) -> N
     finding = result.findings[0]
     assert finding.confidence == 0.55
     assert "discovers modules at run time (ozzlewick/cli.py:4)" in finding.explanation
+    # The discovery may load it, so the claims stage is not told that it is dead.
+    assert result.dead == frozenset()
+
+
+#: Ways a package imports every module it holds, found at run time (the plugin idiom).
+PLUGIN_LOADERS = {
+    "packaging guide": (
+        "    for _finder, name, _ispkg in pkgutil.iter_modules(__path__, __name__ + '.'):\n"
+        "        found.append(importlib.import_module(name))\n"
+    ),
+    "absolute f-string": (
+        "    for info in pkgutil.iter_modules(__path__):\n"
+        "        found.append(importlib.import_module(f'{__name__}.{info.name}'))\n"
+    ),
+    "relative": (
+        "    for info in pkgutil.iter_modules(__path__):\n"
+        "        found.append(importlib.import_module('.' + info.name, __name__))\n"
+    ),
+    "relative f-string": (
+        "    for info in pkgutil.iter_modules(__path__):\n"
+        "        found.append(importlib.import_module(f'.{info.name}', package=__name__))\n"
+    ),
+    "own directory": (
+        "    here = os.path.dirname(__file__)\n"
+        "    for info in pkgutil.walk_packages([here], prefix=__name__ + '.'):\n"
+        "        found.append(importlib.import_module(info.name))\n"
+    ),
+    "spec loader": (
+        "    for finder, name, _ispkg in pkgutil.iter_modules(__path__):\n"
+        "        spec = finder.find_spec(name)\n"
+        "        module = importlib.util.module_from_spec(spec)\n"
+        "        spec.loader.exec_module(module)\n"
+        "        found.append(module)\n"
+    ),
+}
+
+
+def _plugin_package(loader: str) -> str:
+    return (
+        '"""Every module of this package is one agent."""\n\n'
+        "import importlib\nimport importlib.util\nimport os\nimport pkgutil\n\n\n"
+        f"def load():\n    found = []\n{loader}    return found\n"
+    )
+
+
+@pytest.mark.parametrize("loader", PLUGIN_LOADERS.values(), ids=PLUGIN_LOADERS.keys())
+def test_modules_a_reached_package_discovers_and_imports_are_reached(
+    tmp_path: Path, loader: str
+) -> None:
+    files = {
+        **SCRIPT_APP,
+        "ozzlewick/cli.py": "from ozzlewick.agents import load\n\ndef main():\n    load()\n",
+        "ozzlewick/agents/__init__.py": _plugin_package(loader),
+        "ozzlewick/agents/orchestrator.py": f"from ozzlewick.engine import run\n\n{ORCHESTRATOR}",
+        "ozzlewick/engine.py": "def run(task):\n    return task\n",
+    }
+    result = _reach(tmp_path, files)
+    assert result.findings == []
+    # The agents are loaded, and so is what they import.
+    assert {
+        "ozzlewick/agents/orchestrator.py",
+        "ozzlewick/agents/worker.py",
+        "ozzlewick/engine.py",
+    } <= result.reached
+    assert result.dead == frozenset()
+
+
+def test_modules_of_a_package_scanned_by_its_name_are_reached(tmp_path: Path) -> None:
+    cli = (
+        "import importlib\nimport pkgutil\n\nimport ozzlewick.agents\n\n\ndef main():\n"
+        "    scan = pkgutil.iter_modules(ozzlewick.agents.__path__, 'ozzlewick.agents.')\n"
+        "    return [importlib.import_module(info.name) for info in scan]\n"
+    )
+    result = _reach(tmp_path, {**SCRIPT_APP, "ozzlewick/cli.py": cli})
+    assert result.findings == []
+    assert {"ozzlewick/agents/orchestrator.py", "ozzlewick/agents/worker.py"} <= result.reached
+
+
+def test_discovery_that_imports_nothing_reaches_nothing(tmp_path: Path) -> None:
+    init = "import pkgutil\n\nNAMES = [m.name for m in pkgutil.iter_modules(__path__)]\n"
+    cli = "from ozzlewick.agents import NAMES\n\ndef main():\n    print(NAMES)\n"
+    files = {**SCRIPT_APP, "ozzlewick/cli.py": cli, "ozzlewick/agents/__init__.py": init}
+    result = _reach(tmp_path, files)
+    assert _titles(result) == [
+        "Module ozzlewick/agents/orchestrator.py is not reached from any entry point",
+        "Module ozzlewick/agents/worker.py is not reached from any entry point",
+    ]
+    assert {f.confidence for f in result.findings} == {0.55}
+    assert result.dead == frozenset()
+
+
+def test_relative_computed_import_covers_the_importers_package(tmp_path: Path) -> None:
+    init = (
+        "import importlib\n\nNAMES = ('orchestrator', 'worker')\n\n\ndef load():\n"
+        "    return [importlib.import_module('.' + name, __name__) for name in NAMES]\n"
+    )
+    files = {
+        **SCRIPT_APP,
+        "ozzlewick/cli.py": "from ozzlewick.agents import load\n\ndef main():\n    load()\n",
+        "ozzlewick/agents/__init__.py": init,
+        "ozzlewick/engine.py": "def run(task):\n    return task\n",
+    }
+    result = _reach(tmp_path, files)
+    # The agents may be loaded by the computed name; engine.py is outside the package.
+    assert _titles(result) == ["Module ozzlewick/engine.py is not reached from any entry point"]
+    assert result.findings[0].confidence == 0.75
+    assert result.dead == {"ozzlewick/engine.py"}
 
 
 def test_module_named_in_configuration_is_not_reported(tmp_path: Path) -> None:
