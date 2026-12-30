@@ -185,7 +185,7 @@ type = "layers"
 layers = [
   "hulansiao.cli | (hulansiao.web) | (hulansiao.mcp)",
   "hulansiao.service",
-  "hulansiao.engines | (hulansiao.llm) | hulansiao.report | (hulansiao.store) | (hulansiao.net) | (hulansiao.mock_upstream)",
+  "hulansiao.engines | hulansiao.llm | hulansiao.report | hulansiao.store | hulansiao.net | hulansiao.vision | hulansiao.mock_upstream",
   "hulansiao.core",
 ]
 

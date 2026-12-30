@@ -1,0 +1,190 @@
+"""Runtime settings from environment variables (and an optional .env file).
+
+Keys are read by name and never logged or echoed. `HULANSIAO_MOCK_UPSTREAM` points every
+external service (LLM providers, scholarly APIs, fact-check sources) at one Local Mock
+Upstream server, each under its own path prefix, for closed-loop tests and offline demos.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Final
+
+from hulansiao import __version__
+from hulansiao.core.errors import ConfigError
+
+LLM_PROVIDERS: Final = ("gemini", "anthropic", "openai", "openrouter", "ollama")
+
+#: Provider -> (API key variable, default base URL). Default models live in DEFAULT_MODELS.
+PROVIDER_ENDPOINTS: Final[dict[str, tuple[str | None, str]]] = {
+    "gemini": ("GEMINI_API_KEY", "https://generativelanguage.googleapis.com"),
+    "anthropic": ("ANTHROPIC_API_KEY", "https://api.anthropic.com"),
+    "openai": ("OPENAI_API_KEY", "https://api.openai.com"),
+    "openrouter": ("OPENROUTER_API_KEY", "https://openrouter.ai/api"),
+    "ollama": (None, "http://127.0.0.1:11434"),
+}
+
+DEFAULT_MODELS: Final[dict[str, str]] = {
+    "gemini": "gemini-2.5-flash",
+    "anthropic": "claude-opus-5-5",
+    "openai": "gpt-5-mini",
+    "openrouter": "openai/gpt-5-mini",
+    "ollama": "qwen3:8b",
+}
+
+#: External lookup services -> default base URL.
+SERVICE_URLS: Final[dict[str, str]] = {
+    "openalex": "https://api.openalex.org",
+    "crossref": "https://api.crossref.org",
+    "semantic_scholar": "https://api.semanticscholar.org",
+    "arxiv": "https://export.arxiv.org",
+    "cofacts": "https://api.cofacts.tw",
+    "tfc": "https://tfc-taiwan.org.tw",
+    "mygopen": "https://www.mygopen.com",
+}
+
+_TRUE: Final = frozenset({"1", "true", "yes", "on"})
+_FALSE: Final = frozenset({"0", "false", "no", "off", ""})
+
+
+@dataclass(frozen=True)
+class ProviderSettings:
+    name: str
+    model: str
+    base_url: str
+    api_key: str | None = field(default=None, repr=False)
+
+    @property
+    def configured(self) -> bool:
+        return self.api_key is not None or self.name == "ollama"
+
+
+@dataclass(frozen=True)
+class Settings:
+    home: Path
+    offline: bool = False
+    llm_provider: str | None = None
+    providers: Mapping[str, ProviderSettings] = field(default_factory=dict)
+    services: Mapping[str, str] = field(default_factory=lambda: dict(SERVICE_URLS))
+    mock_upstream: str | None = None
+    cofacts_app_id: str | None = None
+    mbfc_csv: Path | None = None
+    contact_email: str | None = field(default=None, repr=False)
+    user_agent: str = f"hulansiao/{__version__} (+https://github.com/TED-H-com/hulansiao)"
+
+    @property
+    def db_path(self) -> Path:
+        return self.home / "hulansiao.sqlite3"
+
+    def provider(self, name: str | None = None) -> ProviderSettings | None:
+        """Settings for the named provider, or for the selected one when name is None."""
+        chosen = name or self.llm_provider
+        if chosen is None:
+            return None
+        return self.providers.get(chosen)
+
+
+def _flag(env: Mapping[str, str], name: str) -> bool:
+    value = env.get(name, "").strip().lower()
+    if value in _TRUE:
+        return True
+    if value in _FALSE:
+        return False
+    raise ConfigError(f"{name} must be 1/0, true/false, yes/no or on/off, not {value!r}")
+
+
+def _optional(env: Mapping[str, str], name: str) -> str | None:
+    value = env.get(name, "").strip()
+    return value or None
+
+
+def read_dotenv(path: Path) -> dict[str, str]:
+    """Parse KEY=VALUE lines (quotes stripped, comments and blank lines ignored)."""
+    values: dict[str, str] = {}
+    if not path.is_file():
+        return values
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        key, sep, value = stripped.removeprefix("export ").partition("=")
+        key = key.strip()
+        if not sep or not key.isidentifier():
+            raise ConfigError(f"{path.name} line {number} is not KEY=VALUE")
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        values[key] = value
+    return values
+
+
+def load_settings(env: Mapping[str, str] | None = None, *, dotenv: Path | None = None) -> Settings:
+    """Settings from the process environment, filled in (not overridden) by a .env file."""
+    merged: dict[str, str] = {}
+    if dotenv is not None:
+        merged.update(read_dotenv(dotenv))
+    merged.update(os.environ if env is None else env)
+
+    home_raw = _optional(merged, "HULANSIAO_HOME")
+    if home_raw:
+        home = Path(home_raw).expanduser()
+    else:
+        data_home = _optional(merged, "XDG_DATA_HOME")
+        base = Path(data_home).expanduser() if data_home else Path.home() / ".local" / "share"
+        home = base / "hulansiao"
+
+    mock = _optional(merged, "HULANSIAO_MOCK_UPSTREAM")
+    if mock is not None:
+        mock = mock.rstrip("/")
+        if not mock.startswith(("http://", "https://")):
+            raise ConfigError("HULANSIAO_MOCK_UPSTREAM must be an http(s) URL")
+
+    providers: dict[str, ProviderSettings] = {}
+    for name in LLM_PROVIDERS:
+        key_var, default_url = PROVIDER_ENDPOINTS[name]
+        prefix = f"HULANSIAO_{name.upper()}"
+        base_url = _optional(merged, f"{prefix}_BASE_URL")
+        if name == "ollama":
+            base_url = base_url or _optional(merged, "OLLAMA_HOST")
+        if mock is not None:
+            base_url = f"{mock}/{name}"
+        providers[name] = ProviderSettings(
+            name=name,
+            model=_optional(merged, f"{prefix}_MODEL") or DEFAULT_MODELS[name],
+            base_url=(base_url or default_url).rstrip("/"),
+            api_key=_optional(merged, key_var) if key_var else None,
+        )
+
+    llm = _optional(merged, "HULANSIAO_LLM")
+    if llm is not None:
+        llm = llm.lower()
+        if llm == "none":
+            llm = None
+        elif llm not in LLM_PROVIDERS:
+            raise ConfigError(
+                f"HULANSIAO_LLM must be one of {', '.join(LLM_PROVIDERS)} or none, not {llm!r}"
+            )
+
+    services = {
+        name: (
+            f"{mock}/{name}"
+            if mock is not None
+            else (_optional(merged, f"HULANSIAO_{name.upper()}_URL") or url).rstrip("/")
+        )
+        for name, url in SERVICE_URLS.items()
+    }
+    mbfc = _optional(merged, "HULANSIAO_MBFC_CSV")
+    return Settings(
+        home=home,
+        offline=_flag(merged, "HULANSIAO_OFFLINE"),
+        llm_provider=llm,
+        providers=providers,
+        services=services,
+        mock_upstream=mock,
+        cofacts_app_id=_optional(merged, "COFACTS_APP_ID"),
+        mbfc_csv=Path(mbfc).expanduser() if mbfc else None,
+        contact_email=_optional(merged, "HULANSIAO_CONTACT_EMAIL"),
+    )

@@ -8,6 +8,7 @@ engines and Wave 3 entry points; every entry must be gone before the Phase 4 ter
 from hulansiao.cli import app
 from hulansiao.core import errors, models, numbers, ports, text
 from hulansiao.engines import base
+from hulansiao.service import config
 
 # --- Section 1: permanent (framework hooks, test-only helpers) ---------------------------
 models.FileLinesAnchor._ordered  # pydantic model validator
@@ -41,3 +42,7 @@ numbers.Period.months
 numbers.Period.days
 numbers.parse_quantities
 numbers.ratio
+config.load_settings
+config.Settings.db_path
+config.Settings.provider
+config.ProviderSettings.configured

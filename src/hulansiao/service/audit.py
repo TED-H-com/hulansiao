@@ -17,7 +17,19 @@ from hulansiao.core.assemble import assemble_report
 from hulansiao.core.errors import UnsupportedTargetError
 from hulansiao.core.limits import DEFAULT_LIMITS, Limits
 from hulansiao.core.models import ENGINE_FOR_KIND, AuditReport, EngineId, StageRecord, StageStatus
-from hulansiao.core.ports import CancelToken, Clock, NullProgress, ProgressSink, SystemClock
+from hulansiao.core.ports import (
+    CancelToken,
+    Clock,
+    Fetcher,
+    FrameExtractor,
+    LLMClient,
+    NullProgress,
+    OcrEngine,
+    PageCapturer,
+    ProgressSink,
+    RepoCloner,
+    SystemClock,
+)
 from hulansiao.core.router import Target, route
 from hulansiao.engines.base import Engine, EngineContext
 
@@ -32,10 +44,23 @@ def engine_for(engine_id: EngineId) -> Engine:
 
 
 @dataclass(frozen=True)
+class Adapters:
+    """Optional capabilities; an engine degrades to keyless, offline checks without them."""
+
+    fetcher: Fetcher | None = None
+    llm: LLMClient | None = None
+    ocr: OcrEngine | None = None
+    frames: FrameExtractor | None = None
+    cloner: RepoCloner | None = None
+    capturer: PageCapturer | None = None
+
+
+@dataclass(frozen=True)
 class AuditService:
     clock: Clock = field(default_factory=SystemClock)
     limits: Limits = DEFAULT_LIMITS
     options: Mapping[str, str] = field(default_factory=dict)
+    adapters: Adapters = field(default_factory=Adapters)
 
     def audit(
         self,
@@ -75,6 +100,12 @@ class AuditService:
                 limits=self.limits,
                 progress=progress or NullProgress(),
                 cancel=cancel or CancelToken(),
+                fetcher=self.adapters.fetcher,
+                llm=self.adapters.llm,
+                ocr=self.adapters.ocr,
+                frames=self.adapters.frames,
+                cloner=self.adapters.cloner,
+                capturer=self.adapters.capturer,
                 options=self.options,
             )
             tick = time.perf_counter()
