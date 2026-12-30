@@ -7,8 +7,9 @@ Whether a headline README claim rests on such code is decided by the claim groun
 
 Common intentional no-ops are exempt: abstract and protocol members, hooks that subclasses
 override, methods satisfying a base class from outside the repository, null objects, dunder
-methods, CLI group callbacks, single-dispatch bases, lifecycle methods, tests, examples,
-fixtures and generated code.
+methods, CLI group callbacks, single-dispatch bases, fallbacks defined in an except branch
+such as after a failed import (whatever their body: the try branch holds the real definition),
+lifecycle methods, tests, examples, fixtures and generated code.
 Test files are read only by the test-suite checks, which report a mocked function, method
 or module only when the repository itself defines it.
 """
@@ -273,8 +274,10 @@ def _stub_exempt(index: CodeIndex, fn: FunctionInfo) -> bool:
         return True
     if any(_EXEMPT_DECORATOR.search(d) for d in fn.decorators):
         return True
-    if trivial and (fn.intentional or fn.fallback or name.startswith("_")):
-        return True  # documented no-ops, import fallbacks and private helpers
+    if fn.fallback:
+        return True  # defined in an except branch: the try branch (an import) is the real one
+    if trivial and (fn.intentional or name.startswith("_")):
+        return True  # documented no-ops and private helpers
     if trivial and fn.params and all(p.lstrip("*").startswith("_") for p in fn.params):
         return True  # every parameter is marked unused on purpose
     if script and fn.kind is BodyKind.RETURN_ONLY and name[:1].isupper():

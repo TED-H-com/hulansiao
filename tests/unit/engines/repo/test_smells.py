@@ -185,6 +185,24 @@ def test_single_dispatch_bases_are_exempt(tmp_path: Path) -> None:
     assert _titles(found) == ["to_html raises a not-implemented error"]
 
 
+def test_import_fallbacks_are_exempt_whatever_their_body(tmp_path: Path) -> None:
+    found = _run(
+        tmp_path,
+        {
+            "src/scanner/__init__.py": (
+                "try:\n    from scanner._native import count, scan, tokenize\n"
+                "except ImportError:  # the compiled extension was not built\n\n"
+                "    def tokenize(line):\n"
+                '        raise NotImplementedError("build the extension first")\n\n'
+                "    def scan(data):\n        pass  # TODO: a pure-Python scanner\n\n"
+                "    def count(data):\n        pass\n\n\n"
+                "def measure(data):\n    raise NotImplementedError\n"
+            ),
+        },
+    )
+    assert _titles(found) == ["measure raises a not-implemented error"]
+
+
 def test_unresolved_hooks_are_still_stubs(tmp_path: Path) -> None:
     found = _run(
         tmp_path,

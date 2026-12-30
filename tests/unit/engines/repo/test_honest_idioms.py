@@ -258,3 +258,59 @@ def test_a_single_dispatch_generic_function_is_not_fabricated(
     report = _audit(tmp_path / "marrowdown", files)
     _assert_not_accused(report)
     assert [f.title for f in report.findings if f.detector == "repo.code.stub"] == []
+
+
+# --------------------------------------------------------------------------- import fallbacks
+
+LOOMWHISTLE_RUST = """\
+use pyo3::prelude::*;
+
+#[pyfunction]
+fn fast_tokenize(line: &str) -> Vec<String> {
+    line.split_whitespace().map(str::to_owned).collect()
+}
+
+#[pymodule]
+fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(fast_tokenize, m)?)
+}
+"""
+
+
+@pytest.mark.parametrize(
+    ("caught", "body"),
+    [
+        ("ImportError", 'raise NotImplementedError("build the extension first: maturin develop")'),
+        ("ModuleNotFoundError", "raise NotImplementedError"),
+        ("ImportError", "pass  # TODO: a pure-Python tokenizer"),
+    ],
+    ids=["not-implemented-with-a-message", "not-implemented", "todo"],
+)
+def test_an_import_fallback_does_not_make_an_extension_function_fabricated(
+    tmp_path: Path, caught: str, body: str
+) -> None:
+    files = {
+        "README.md": (
+            "# Loomwhistle\n\nLoomwhistle reads server log lines and returns their tokens.\n\n"
+            "## Features\n\n- `fast_tokenize()` splits a log line into typed tokens in Rust\n"
+        ),
+        "pyproject.toml": (
+            '[build-system]\nrequires = ["maturin>=1.5"]\nbuild-backend = "maturin"\n\n'
+            '[project]\nname = "loomwhistle"\nversion = "0.4.0"\n\n'
+            '[tool.maturin]\npython-source = "python"\nmodule-name = "loomwhistle._native"\n'
+        ),
+        "Cargo.toml": '[package]\nname = "loomwhistle"\nversion = "0.4.0"\nedition = "2021"\n',
+        "src/lib.rs": LOOMWHISTLE_RUST,
+        "python/loomwhistle/__init__.py": (
+            "try:\n    from loomwhistle._native import fast_tokenize\n"
+            f"except {caught}:  # a source checkout without the compiled extension\n\n"
+            f"    def fast_tokenize(line):\n        {body}\n"
+        ),
+        "tests/test_tokens.py": (
+            "from loomwhistle import fast_tokenize\n\n\ndef test_split():\n"
+            "    assert fast_tokenize('load 0.5') == ['load', '0.5']\n"
+        ),
+    }
+    report = _audit(tmp_path / "loomwhistle", files)
+    _assert_not_accused(report)
+    assert [f.title for f in report.findings if f.detector == "repo.code.stub"] == []
