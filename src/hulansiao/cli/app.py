@@ -1,0 +1,153 @@
+"""`hulansiao` command line: one universal `check` command plus service commands."""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+from typing import Annotated, Final
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+from hulansiao import __version__
+from hulansiao.core.errors import HulansiaoError
+from hulansiao.core.models import AuditReport
+from hulansiao.core.ports import ProgressEvent
+from hulansiao.report.html import render_html
+from hulansiao.report.labels import BAND_LABELS, SEVERITY_LABELS
+from hulansiao.report.markdown import render_markdown
+from hulansiao.service.audit import AuditService
+
+FORMATS: Final = ("html", "json", "md")
+REPORT_NAMES: Final = {
+    "html": "hulan-report.html",
+    "json": "hulan-report.json",
+    "md": "hulan-report.md",
+}
+
+app = typer.Typer(
+    name="hulansiao",
+    help="唬爛洨 hulansiao: evidence-grounded hype and bullshit auditor.",
+    add_completion=False,
+    no_args_is_help=True,
+    pretty_exceptions_enable=False,
+)
+out_console = Console(highlight=False)
+err_console = Console(stderr=True, highlight=False)
+
+
+class ConsoleProgress:
+    def __init__(self, console: Console) -> None:
+        self.console = console
+
+    def emit(self, event: ProgressEvent) -> None:
+        self.console.print(f"[dim]· {event.message}[/dim]")
+
+
+def _version(value: bool) -> None:
+    if value:
+        out_console.print(f"hulansiao {__version__}")
+        raise typer.Exit
+
+
+@app.callback()
+def root(
+    version: Annotated[
+        bool,
+        typer.Option("--version", callback=_version, is_eager=True, help="Show the version."),
+    ] = False,
+) -> None:
+    """Audit pitch decks, guru posts, repositories, papers and news for hype."""
+    del version
+
+
+def parse_formats(value: str) -> list[str]:
+    formats = [f.strip().lower() for f in value.split(",") if f.strip()]
+    unknown = sorted(set(formats) - set(FORMATS))
+    if unknown or not formats:
+        raise typer.BadParameter(
+            f"unknown format {', '.join(unknown) or '(none)'}; choose from {', '.join(FORMATS)}"
+        )
+    return list(dict.fromkeys(formats))
+
+
+def write_reports(report: AuditReport, out: Path, formats: list[str]) -> list[Path]:
+    out.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    for fmt in formats:
+        if fmt == "html":
+            data = render_html(report).encode("utf-8")
+        elif fmt == "json":
+            data = report.model_dump_json(indent=2).encode("utf-8")
+        else:
+            data = render_markdown(report).encode("utf-8")
+        path = out / REPORT_NAMES[fmt]
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        tmp.write_bytes(data)
+        tmp.replace(path)
+        written.append(path)
+    return written
+
+
+def print_summary(report: AuditReport, written: list[Path]) -> None:
+    band_en, band_zh = BAND_LABELS[report.score.band]
+    out_console.print(
+        f"[bold]{report.title}[/bold]\nHulan Score [bold]{report.score.value:.0f}[/bold]/100 · "
+        f"{band_en} ({band_zh}) · {len(report.findings)} findings"
+    )
+    if report.findings:
+        table = Table(show_header=True, header_style="bold")
+        table.add_column("Severity")
+        table.add_column("Finding", overflow="fold")
+        table.add_column("Where", overflow="fold")
+        for finding in report.findings[:10]:
+            anchor = finding.evidence[0]
+            where = getattr(anchor, "slide_index", None)
+            table.add_row(
+                SEVERITY_LABELS[finding.severity][0],
+                finding.title,
+                f"slide {where}" if where is not None else anchor.kind,
+            )
+        out_console.print(table)
+    for path in written:
+        out_console.print(f"wrote {path}")
+
+
+@app.command()
+def check(
+    target: Annotated[
+        str, typer.Argument(help="File path, URL, DOI, arXiv id, or pasted text to audit.")
+    ],
+    fmt: Annotated[
+        str,
+        typer.Option("--format", "-f", help="Comma-separated report formats: html,json,md."),
+    ] = "html,json,md",
+    out: Annotated[
+        Path, typer.Option("--out", "-o", help="Directory for the report files.")
+    ] = Path("hulansiao-out"),
+    quiet: Annotated[bool, typer.Option("--quiet", "-q", help="Print only errors.")] = False,
+) -> None:
+    """Audit one target and write hulan-report.{html,json,md}."""
+    formats = parse_formats(fmt)
+    service = AuditService()
+    progress = None if quiet else ConsoleProgress(err_console)
+    try:
+        report = service.audit(target, base_dir=Path.cwd(), progress=progress)
+    except HulansiaoError as exc:
+        err_console.print(f"[red]error[/red] ({exc.code}): {exc.message}")
+        if exc.hint:
+            err_console.print(f"hint: {exc.hint}")
+        raise typer.Exit(exc.exit_code) from exc
+    written = write_reports(report, out, formats)
+    if not quiet:
+        print_summary(report, written)
+
+
+def main() -> None:
+    try:
+        app()
+    except KeyboardInterrupt:
+        err_console.print("interrupted")
+        sys.exit(130)

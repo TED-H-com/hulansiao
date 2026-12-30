@@ -1,0 +1,75 @@
+"""Real CLI subprocess runs: `python -m hulansiao check` end to end."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from hulansiao import __version__
+from hulansiao.core.models import AuditReport
+from hulansiao_testkit.decks import build_deck, numbered
+
+
+def _run(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "NO_COLOR": "1", "COLUMNS": "120"}
+    return subprocess.run(
+        [sys.executable, "-m", "hulansiao", *args],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+
+def test_check_writes_all_report_formats(tmp_path: Path) -> None:
+    (tmp_path / "deck.pptx").write_bytes(build_deck(numbered(20, skip=range(16, 20))))
+    result = _run("check", "deck.pptx", "--out", "out", "--format", "json,md,html", cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    report = AuditReport.model_validate_json((tmp_path / "out" / "hulan-report.json").read_text())
+    assert [f.detector for f in report.findings] == ["pptx.pagination"]
+    assert report.target.display_name == "deck.pptx"
+    assert (tmp_path / "out" / "hulan-report.md").read_text().startswith("# hulansiao report")
+    assert "<!doctype html>" in (tmp_path / "out" / "hulan-report.html").read_text()
+    assert "Hulan Score" in result.stdout
+    assert "pages 16–19 missing" in result.stdout
+    assert json.loads((tmp_path / "out" / "hulan-report.json").read_text())["schema_version"] == "1"
+
+
+def test_quiet_json_only(tmp_path: Path) -> None:
+    (tmp_path / "deck.pptx").write_bytes(build_deck(numbered(3)))
+    result = _run("check", "deck.pptx", "-q", "-f", "json", "-o", "r", cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+    assert sorted(p.name for p in (tmp_path / "r").iterdir()) == ["hulan-report.json"]
+
+
+def test_version(tmp_path: Path) -> None:
+    result = _run("--version", cwd=tmp_path)
+    assert result.returncode == 0
+    assert result.stdout.strip() == f"hulansiao {__version__}"
+
+
+def test_missing_file_exits_2_with_message(tmp_path: Path) -> None:
+    result = _run("check", "./missing.pptx", cwd=tmp_path)
+    assert result.returncode == 2
+    assert "file or directory not found" in result.stderr
+
+
+def test_unknown_format_is_rejected(tmp_path: Path) -> None:
+    (tmp_path / "deck.pptx").write_bytes(build_deck(numbered(2)))
+    result = _run("check", "deck.pptx", "--format", "pdf", cwd=tmp_path)
+    assert result.returncode == 2
+    assert "unknown format pdf" in result.stderr
+
+
+def test_legacy_ppt_gets_a_hint(tmp_path: Path) -> None:
+    (tmp_path / "old.ppt").write_bytes(b"\xd0\xcf\x11\xe0legacy")
+    result = _run("check", "old.ppt", cwd=tmp_path)
+    assert result.returncode == 2
+    assert "legacy binary .ppt" in result.stderr
+    assert "hint:" in result.stderr

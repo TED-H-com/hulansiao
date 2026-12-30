@@ -183,8 +183,14 @@ include_external_packages = true
 name = "Layered architecture: apps -> service -> engines | adapters -> core"
 type = "layers"
 layers = [
-  "(hulansiao.cli) | (hulansiao.web) | (hulansiao.mcp)",
-  "(hulansiao.service)",
-  "(hulansiao.engines) | (hulansiao.llm) | (hulansiao.report) | (hulansiao.store) | (hulansiao.net) | (hulansiao.mock_upstream)",
-  "(hulansiao.core)",
+  "hulansiao.cli | (hulansiao.web) | (hulansiao.mcp)",
+  "hulansiao.service",
+  "hulansiao.engines | (hulansiao.llm) | hulansiao.report | (hulansiao.store) | (hulansiao.net) | (hulansiao.mock_upstream)",
+  "hulansiao.core",
 ]
+
+[[tool.importlinter.contracts]]
+name = "Browser-safe core (Pyodide): no server, CLI or network libraries"
+type = "forbidden"
+source_modules = ["hulansiao.core", "hulansiao.engines.base", "hulansiao.engines.pptx_forensics", "hulansiao.report.html", "hulansiao.report.markdown"]
+forbidden_modules = ["httpx", "fastapi", "starlette", "uvicorn", "typer", "rich", "mcp"]
