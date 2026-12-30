@@ -1,10 +1,11 @@
 """Embedded workbooks (ppt/embeddings/*.xlsx): cached cell values behind a deck's charts.
 
 The workbook is untrusted input nested inside untrusted input, so it passes the same boundary
-as the deck: SafeZip validates entry counts, sizes and compression ratios, every XML member is
-refused if it declares a DTD or entities (core.xmlsafe.declares_dtd, in every encoding expat
-reads; openpyxl cannot read the others), and only then does openpyxl read it, in read-only and
-data-only mode (cached formula results, never recalculation), within row and column caps.
+as the deck: SafeZip validates entry counts, sizes and compression ratios, the workbook is
+refused if any member declares a DTD or entities (core.xmlsafe.declares_dtd; every member,
+since openpyxl finds its parts through [Content_Types].xml and the relationships, whatever
+their names), and only then does openpyxl read it, in read-only and data-only mode (cached
+formula results, never recalculation), within row and column caps.
 """
 
 from __future__ import annotations
@@ -34,7 +35,6 @@ MAX_COLS: Final = 200
 MAX_CELLS: Final = 200_000
 WORKBOOK_SUFFIXES: Final = (".xlsx", ".xlsm")
 
-_XML_MEMBER: Final = (".xml", ".rels", ".vml")
 # openpyxl raises a wide range of exception types on malformed packages.
 _READ_ERRORS: Final = (
     InvalidFileException,
@@ -114,7 +114,7 @@ def read_workbook(data: bytes, *, part: str, limits: Limits = DEFAULT_LIMITS) ->
     """Cached values of every worksheet, or InputError when the workbook cannot be read."""
     with SafeZip(data, limits=limits, label=part) as archive:
         for name in archive.names:
-            if name.lower().endswith(_XML_MEMBER) and declares_dtd(archive.read(name)):
+            if declares_dtd(archive.read(name)):
                 raise UnsafeInputError(
                     f"{part} member {name} declares a DTD or entities, which OOXML never needs",
                     hint="The embedded workbook was not parsed.",

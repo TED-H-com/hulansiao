@@ -2,10 +2,10 @@
 
 OOXML never needs a DTD or entity declarations, so any document that declares them is refused
 outright (billion-laughs and XXE defence), and the parser itself never resolves entities,
-loads DTDs or touches the network. The declaration is found in the bytes; in an encoding that
-does not spell it in ASCII (UTF-16, Shift_JIS) by reading the prolog with expat, the parser the
-standard library and openpyxl use; and in an encoding expat cannot read (UTF-32) in the parsed
-tree, where lxml has left its entities unexpanded.
+loads DTDs or touches the network. declares_dtd finds a declaration in any encoding one of the
+two XML parsers in play reads: in the bytes; with expat, the parser of the standard library and
+of openpyxl's worksheet reader, in the document's own encoding (UTF-16 does not spell
+`<!DOCTYPE` in ASCII); and, for a document expat cannot read (UTF-32), with lxml.
 """
 
 from __future__ import annotations
@@ -41,8 +41,9 @@ def _undeclared(*_args: object) -> NoReturn:
 def declares_dtd(data: bytes) -> bool:
     """True when the document declares a DTD or entities, in whatever encoding it is written.
 
-    Only the prolog is read: a DTD must come before the root element. A document expat cannot
-    read is left to the real parser, which reports it.
+    expat reads only the prolog, since a DTD must come before the root element. A document
+    expat cannot get through, such as one in UTF-32, is parsed by lxml (entities unresolved)
+    and checked for an internal DTD; one neither parser reads is not XML to either of them.
     """
     if _DOCTYPE.search(data):
         return True
@@ -54,9 +55,19 @@ def declares_dtd(data: bytes) -> bool:
         parser.Parse(data, True)
     except _DeclaredError:
         return True
-    except (_UndeclaredError, expat.ExpatError, ValueError, LookupError):
+    except _UndeclaredError:
         return False
+    except (expat.ExpatError, ValueError, LookupError):
+        return _lxml_declares_dtd(data)
     return False
+
+
+def _lxml_declares_dtd(data: bytes) -> bool:
+    try:
+        root = etree.fromstring(data, parser=_parser())
+    except (etree.LxmlError, ValueError, LookupError):
+        return False
+    return root.getroottree().docinfo.internalDTD is not None
 
 
 def _parser() -> etree.XMLParser:
@@ -85,8 +96,7 @@ def parse_xml(data: bytes, *, part: str = "<xml>", max_bytes: int | None = None)
         root = etree.fromstring(data, parser=_parser())
     except etree.XMLSyntaxError as exc:
         raise UnsafeInputError(f"XML part {part} is not well-formed: {exc}") from exc
-    # An encoding expat cannot read (UTF-32) can still hide a DTD from declares_dtd; the parser
-    # has kept its entities unexpanded, and the part is refused all the same.
+    # Defence in depth: whatever declares_dtd missed, a tree with a DTD is never returned.
     if root.getroottree().docinfo.internalDTD is not None:
         raise refused
     return root

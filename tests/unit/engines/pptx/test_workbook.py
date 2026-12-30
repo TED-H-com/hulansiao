@@ -118,6 +118,56 @@ def test_rejects_a_utf16_sheet_with_entities() -> None:
         read_workbook(out.getvalue(), part="ppt/embeddings/evil.xlsx")
 
 
+def _rewritten(edit: dict[str, bytes | None], extra: dict[str, bytes] | None = None) -> bytes:
+    """The fixture workbook with members replaced (bytes), dropped (None) or added (extra)."""
+    source = zipfile.ZipFile(io.BytesIO(_xlsx([["seed", 7]])))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as target:
+        for item in source.infolist():
+            payload = edit.get(item.filename, source.read(item.filename))
+            if payload is not None:
+                target.writestr(item, payload)
+        for name, payload in (extra or {}).items():
+            target.writestr(name, payload)
+    return out.getvalue()
+
+
+def test_rejects_a_sheet_with_a_dtd_stored_under_a_name_that_is_not_xml() -> None:
+    # openpyxl finds the sheet through the relationships, so its name does not matter.
+    source = zipfile.ZipFile(io.BytesIO(_xlsx([["seed", 7]])))
+    sheet = source.read("xl/worksheets/sheet1.xml").decode("utf-8")
+    sheet = sheet.replace("<worksheet", '<!DOCTYPE worksheet [<!ENTITY e "777">]><worksheet', 1)
+    types = source.read("[Content_Types].xml").replace(b"sheet1.xml", b"sheet1.dat")
+    rels = source.read("xl/_rels/workbook.xml.rels").replace(b"sheet1.xml", b"sheet1.dat")
+    data = _rewritten(
+        {
+            "xl/worksheets/sheet1.xml": None,
+            "[Content_Types].xml": types,
+            "xl/_rels/workbook.xml.rels": rels,
+        },
+        {"xl/worksheets/sheet1.dat": sheet.encode("utf-8")},
+    )
+    with pytest.raises(UnsafeInputError, match=r"sheet1\.dat declares a DTD"):
+        read_workbook(data, part="ppt/embeddings/evil.xlsx")
+
+
+def test_rejects_a_utf32_member_with_a_dtd() -> None:
+    styles = '<?xml version="1.0" encoding="UTF-32"?><!DOCTYPE s [<!ENTITY e "x">]><s a="&e;"/>'
+    data = _rewritten({}, {"xl/extra.xml": styles.encode("utf-32")})
+    with pytest.raises(UnsafeInputError, match=r"extra\.xml declares a DTD"):
+        read_workbook(data, part="ppt/embeddings/evil.xlsx")
+
+
+def test_binary_members_do_not_stop_a_workbook_from_being_read() -> None:
+    picture = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 4
+    data = _rewritten({}, {"xl/media/image1.png": picture, "xl/printerSettings/p1.bin": bytes(512)})
+    sheet = read_workbook(data, part="ppt/embeddings/plain.xlsx").sheet("Sheet1")
+    assert sheet is not None
+    cell = sheet.cell("B1")
+    assert cell is not None
+    assert cell.number == 7
+
+
 def test_rejects_bytes_that_are_not_a_workbook() -> None:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:

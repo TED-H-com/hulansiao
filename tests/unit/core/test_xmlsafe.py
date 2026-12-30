@@ -70,7 +70,15 @@ def test_declarations_rejected_in_encodings_that_do_not_spell_them_in_ascii(
     assert parse_xml(_PLAIN.format(name).encode(codec)).text == "霧港"
 
 
-@pytest.mark.parametrize(("name", "codec"), [("UTF-16", "utf-16"), ("UTF-16BE", "utf-16-be")])
+@pytest.mark.parametrize(
+    ("name", "codec"),
+    [
+        ("UTF-16", "utf-16"),
+        ("UTF-16BE", "utf-16-be"),
+        ("UTF-32", "utf-32"),
+        ("UTF-32BE", "utf-32-be"),
+    ],
+)
 def test_declares_dtd_reads_the_prolog_in_its_encoding(name: str, codec: str) -> None:
     assert b"<!" not in _DECLARED.format(name).encode(codec)
     assert declares_dtd(_DECLARED.format(name).encode(codec))
@@ -95,3 +103,11 @@ def test_external_entity_rejected_without_file_access(monkeypatch: pytest.Monkey
     data = b'<!DOCTYPE root [<!ENTITY secret SYSTEM "file:///etc/passwd">]><root>&secret;</root>'
     with pytest.raises(UnsafeInputError, match="DTD or entities"):
         parse_xml(data)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [b"", b"\x89PNG\r\n\x1a\n" + bytes(range(256)), bytes.fromhex("d0cf11e0a1b11ae1") + bytes(64)],
+)
+def test_bytes_that_are_not_xml_declare_nothing(data: bytes) -> None:
+    assert not declares_dtd(data)
