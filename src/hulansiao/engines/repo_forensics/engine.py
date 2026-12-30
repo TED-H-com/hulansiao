@@ -116,7 +116,7 @@ class RepoEngine:
 
 
 def title_of(snap: Snapshot) -> str:
-    """The README title (first heading) when it has words, else the target's name."""
+    """The README title (its level-1 heading) when it has words, else the target's name."""
     readme = snap.readme
     if readme is not None:
         title = parse_markdown(readme.lines, rst=readme.suffix == ".rst").title

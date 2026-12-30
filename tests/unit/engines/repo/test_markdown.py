@@ -48,6 +48,16 @@ def test_headings_with_levels_and_sections() -> None:
     assert usage.section == ("Quillmere", "Install")
 
 
+def test_only_a_level_one_heading_is_a_title() -> None:
+    banner = (
+        "<sup>Sponsored by</sup>\n\n### [Brambleford Cloud](https://example.com)\n\n## Features\n"
+    )
+    assert parse_markdown(banner.split("\n")).title is None
+    html = parse_markdown(['<h1 align="center">Quillmere</h1>', "", "## Install"])
+    assert html.title is not None
+    assert html.title.text == "Quillmere"
+
+
 def test_bullets_paragraphs_tables_and_comments() -> None:
     doc = parse_markdown(README.split("\n"))
     bullets = [b for b in doc.blocks if b.kind is BlockKind.BULLET]

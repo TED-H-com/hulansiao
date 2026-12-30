@@ -60,10 +60,9 @@ class MarkdownDoc:
 
     @property
     def title(self) -> Block | None:
-        """The first level-1 heading, or the first heading of any level."""
-        heads = self.headings
-        first = next((h for h in heads if h.level == 1), None)
-        return first or (heads[0] if heads else None)
+        """The first level-1 heading. Lower levels are not titles: READMEs without one often
+        open with a sponsor banner or a section heading."""
+        return next((h for h in self.headings if h.level == 1), None)
 
 
 _ATX = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
