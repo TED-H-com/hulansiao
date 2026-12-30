@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -11,17 +10,12 @@ from pathlib import Path
 from hulansiao import __version__
 from hulansiao.core.models import AuditReport
 from hulansiao_testkit.decks import build_deck, numbered
+from hulansiao_testkit.server import isolated_env
 
 
 def _run(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
-    env = {
-        **os.environ,
-        "NO_COLOR": "1",
-        "COLUMNS": "120",
-        # Never pick up the developer's own ~/.config/hulansiao/.env or audit history.
-        "XDG_CONFIG_HOME": str(cwd / ".xdg-config"),
-        "XDG_DATA_HOME": str(cwd / ".xdg-data"),
-    }
+    # Never pick up the developer's own settings, keys, ~/.config/hulansiao/.env or history.
+    env = isolated_env(cwd, {"COLUMNS": "120"})
     return subprocess.run(
         [sys.executable, "-m", "hulansiao", *args],
         cwd=cwd,
@@ -140,3 +134,16 @@ def test_serve_refuses_a_non_loopback_address_without_opt_in(tmp_path: Path) -> 
     assert result.returncode == 3
     assert "refusing to listen on 0.0.0.0" in result.stderr
     assert "--allow-remote" in result.stderr
+
+
+def test_brackets_in_titles_paths_and_errors_print_verbatim(tmp_path: Path) -> None:
+    deck = build_deck(numbered(20, skip=range(16, 20)), title="[draft] Q3 plan [bold]")
+    (tmp_path / "deck[v2].pptx").write_bytes(deck)
+    result = _run("check", "deck[v2].pptx", "-o", "out[red]", "-f", "json", cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "[draft] Q3 plan [bold]" in result.stdout
+    assert f"wrote {Path('out[red]') / 'hulan-report.json'}" in result.stdout
+    assert "loading deck[v2].pptx" in result.stderr
+    missing = _run("check", "gone[final].pptx", cwd=tmp_path)
+    assert missing.returncode == 2
+    assert "gone[final].pptx" in missing.stderr

@@ -8,6 +8,7 @@ from typing import Annotated, NoReturn
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from hulansiao import __version__
@@ -37,7 +38,7 @@ class ConsoleProgress:
         self.console = console
 
     def emit(self, event: ProgressEvent) -> None:
-        self.console.print(f"[dim]· {event.message}[/dim]")
+        self.console.print(f"[dim]· {escape(event.message)}[/dim]")
 
 
 def _version(value: bool) -> None:
@@ -59,9 +60,9 @@ def root(
 
 def fail(exc: HulansiaoError) -> NoReturn:
     """Print an expected error with its hint and exit with the error's exit code."""
-    err_console.print(f"[red]error[/red] ({exc.code}): {exc.message}")
+    err_console.print(f"[red]error[/red] ({exc.code}): {escape(exc.message)}")
     if exc.hint:
-        err_console.print(f"hint: {exc.hint}")
+        err_console.print(f"hint: {escape(exc.hint)}")
     raise typer.Exit(exc.exit_code) from exc
 
 
@@ -101,8 +102,8 @@ def parse_layout(value: str) -> Layout:
 def print_summary(report: AuditReport, written: list[Path]) -> None:
     band_en, band_zh = BAND_LABELS[report.score.band]
     out_console.print(
-        f"[bold]{report.title}[/bold]\nHulan Score [bold]{report.score.value:.0f}[/bold]/100 · "
-        f"{band_en} ({band_zh}) · {len(report.findings)} findings"
+        f"[bold]{escape(report.title)}[/bold]\nHulan Score [bold]{report.score.value:.0f}[/bold]"
+        f"/100 · {band_en} ({band_zh}) · {len(report.findings)} findings"
     )
     if report.findings:
         table = Table(show_header=True, header_style="bold")
@@ -114,12 +115,12 @@ def print_summary(report: AuditReport, written: list[Path]) -> None:
             where = getattr(anchor, "slide_index", None)
             table.add_row(
                 SEVERITY_LABELS[finding.severity][0],
-                finding.title,
+                escape(finding.title),
                 f"slide {where}" if where is not None else anchor.kind,
             )
         out_console.print(table)
     for path in written:
-        out_console.print(f"wrote {path}")
+        out_console.print(f"wrote {escape(str(path))}")
 
 
 @app.command()
@@ -155,7 +156,7 @@ def check(
     written = report_files.write_reports(report, out, formats, layout=layout, notices=notices)
     if not quiet:
         for notice in notices:
-            err_console.print(f"[yellow]note[/yellow]: {notice}")
+            err_console.print(f"[yellow]note[/yellow]: {escape(notice)}")
         print_summary(report, written)
 
 
@@ -197,7 +198,9 @@ def serve(
             max_workers=jobs,
         )
         shown = f"[{bare}]" if ":" in bare else bare
-        err_console.print(f"hulansiao {__version__}: http://{shown}:{port}/  (Ctrl+C to stop)")
+        err_console.print(
+            escape(f"hulansiao {__version__}: http://{shown}:{port}/  (Ctrl+C to stop)")
+        )
         run_server(config, host=bare, port=port, allow_remote=allow_remote)
     except HulansiaoError as exc:
         fail(exc)
