@@ -7,8 +7,10 @@ import unicodedata
 from dataclasses import dataclass
 
 _WS = re.compile(r"[ \t 　]+")
+# The bullet lookahead stays on its own line ([^\S\n]): scanning on through a run of blank
+# lines from every newline in it would take time quadratic in the length of the run.
 _SENTENCE_END = re.compile(
-    r"(?<=[。！？!?；;])\s*|(?<=[.])\s+(?=[A-Z0-9\"'“(\[])|\n{2,}|\n(?=\s*[-*•●▪◦・])"
+    r"(?<=[。！？!?；;])\s*|(?<=[.])\s+(?=[A-Z0-9\"'“(\[])|\n{2,}|\n(?=[^\S\n]*[-*•●▪◦・])"
 )
 
 
