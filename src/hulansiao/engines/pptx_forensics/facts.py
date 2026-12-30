@@ -198,6 +198,10 @@ class Fact:
     series: str | None = None
     point: int | None = None
     cell: tuple[int, int] | None = None
+    #: False for a chart value whose unit the deck states nowhere: not in the series name, the
+    #: chart or value-axis title, a number format or a unit line on the slide. Its scale is
+    #: unknown (1.2 may mean 1.2億), so it is only set against figures of the same chart.
+    unit_stated: bool = True
 
     @property
     def shown(self) -> bool:
@@ -246,8 +250,10 @@ class Fact:
         return abs(self.value - other.value) <= self.tolerance(other)
 
     def comparable(self, other: Fact) -> bool:
-        """Same unit and no conflicting currency."""
+        """Same unit, no conflicting currency, and a known scale unless both share a chart."""
         if self.unit is not other.unit:
+            return False
+        if not (self.unit_stated and other.unit_stated) and self.block != other.block:
             return False
         return self.currency is None or other.currency is None or self.currency == other.currency
 
@@ -1778,6 +1784,7 @@ class _Extractor:
                     scale_word=reading.word,
                     series=label,
                     point=point.idx,
+                    unit_stated=reading.stated,
                 )
                 self.add(fact)
                 coordinate = cells.get(point.idx)
@@ -1896,6 +1903,7 @@ class _ChartReading:
     word: str | None = None
     currency: str | None = None
     factor: Decimal = Decimal(1)
+    stated: bool = True
 
 
 def _chart_reading(
@@ -1913,11 +1921,14 @@ def _chart_reading(
         return None
     power = hint.power if hint is not None else 0
     word = hint.word if hint is not None else None
+    stated = hint is not None
     if metric in MONEY_METRICS:
         currency = hint.currency if hint is not None else None
-        return _ChartReading(Aspect.LEVEL, QuantityUnit.CURRENCY, power, word, currency)
+        return _ChartReading(
+            Aspect.LEVEL, QuantityUnit.CURRENCY, power, word, currency, stated=stated
+        )
     if metric in _COUNT_METRICS:
-        return _ChartReading(Aspect.LEVEL, QuantityUnit.COUNT, power, word)
+        return _ChartReading(Aspect.LEVEL, QuantityUnit.COUNT, power, word, stated=stated)
     return None
 
 

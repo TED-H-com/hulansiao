@@ -8,7 +8,7 @@ from hulansiao.core.models import Basis, Finding, FindingTag, SlideAnchor, Verdi
 from hulansiao.engines.pptx_forensics.cross_slide import CROSS_SLIDE, cross_slide_findings
 from hulansiao.engines.pptx_forensics.deck import read_deck
 from hulansiao.engines.pptx_forensics.facts import extract_facts
-from hulansiao_testkit.decks import SlideSpec, build_deck
+from hulansiao_testkit.decks import ChartSpec, SlideSpec, build_deck
 
 QUARTERS = SlideSpec(
     "2025 各季營收",
@@ -206,3 +206,39 @@ def test_a_zero_level_does_not_break_the_growth_arithmetic() -> None:
     )
     assert finding.title.endswith("the stated levels give -100%")
     assert finding.trace["computed_growth"] == -100.0
+
+
+# A chart that states its unit nowhere (series, titles, number formats, a unit line) is drawn
+# at a scale the reader cannot know: 1.2 next to "1.2 億元" is the same figure, not a conflict.
+UNITLESS = SlideSpec("營收趨勢", chart_spec=ChartSpec("營收", ("2024", "2025"), (1.2, 3.8)))
+STATED = SlideSpec("營運成果", body="2024 年營收 1.2 億元，2025 年營收 3.8 億元")
+
+
+def test_a_chart_without_a_unit_is_not_set_against_stated_figures() -> None:
+    assert not _audit(STATED, UNITLESS)
+    assert not _audit(SlideSpec("Results", body="Revenue was NT$1.2 億 in 2024."), UNITLESS)
+
+
+def test_a_chart_with_its_unit_in_the_series_name_is_still_compared() -> None:
+    chart = SlideSpec("營收趨勢", chart_spec=ChartSpec("營收（億元）", ("2024", "2025"), (2, 3.8)))
+    (finding,) = _audit(STATED, chart)
+    assert finding.title == "Slides 1 and 2 give different revenue for 2024: 1.2億 vs 2億"
+
+
+def test_growth_is_not_computed_across_a_chart_without_a_unit() -> None:
+    chart = SlideSpec("營收趨勢", chart_spec=ChartSpec("營收", ("2025",), (1.68,)))
+    assert not _audit(
+        SlideSpec("營運成果", body="2024 年營收 1.2 億元\n2025 年營收年增 40%"), chart
+    )
+
+
+def test_a_chart_without_a_unit_still_checks_growth_against_its_own_levels() -> None:
+    (finding,) = _audit(UNITLESS, SlideSpec("成長", body="2025 年營收年增 40%"))
+    assert finding.title.endswith("the stated levels give 216.7%")
+
+
+def test_quarters_of_a_chart_without_a_unit_are_not_summed_against_the_year() -> None:
+    chart = SlideSpec(
+        "2025 各季營收", chart_spec=ChartSpec("營收", ("Q1", "Q2", "Q3", "Q4"), (0.3,) * 4)
+    )
+    assert not _audit(chart, SlideSpec("年度", body="2025 年營收 1.2 億元"))

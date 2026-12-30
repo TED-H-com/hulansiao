@@ -292,7 +292,9 @@ def _period_sums(deck: Deck, shown: Sequence[Fact]) -> list[Finding]:
         period, year = fact.period, _year_key(fact)
         if period is None or year is None or period.days is not None:
             continue
-        subject = (fact.metric, fact.entity, fact.qualifiers, year, fact.unit)
+        # A chart value of unknown scale is summed only with figures of its own chart.
+        scale = None if fact.unit_stated else fact.block
+        subject = (fact.metric, fact.entity, fact.qualifiers, year, fact.unit, scale)
         if not period.window:
             years[subject].append(fact)
         elif period.start_month is not None and period.end_month is not None:
