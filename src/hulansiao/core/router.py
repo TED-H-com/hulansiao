@@ -306,7 +306,9 @@ def _video_type(head: bytes) -> str | None:
 def _is_post_json(path: Path) -> bool:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
+        # ValueError covers JSONDecodeError, UnicodeDecodeError and Python's limit on the
+        # digits of an integer; RecursionError is nesting deeper than the parser allows.
         return False
     return isinstance(data, dict) and isinstance(data.get("post"), str)
 

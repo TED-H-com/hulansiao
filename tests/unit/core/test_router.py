@@ -151,6 +151,25 @@ def test_json_requires_a_string_post(tmp_path: Path, data: bytes) -> None:
         route(str(path))
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param(
+            b'{"post": "Fresh rye at Example Bakery today", "likes": ' + b"7" * 5000 + b"}",
+            id="5000-digit-number",
+        ),
+        pytest.param(b"[" * 100_000, id="nested-100000-deep"),
+        pytest.param(b'{"post": "\xff\xfe"}', id="not-utf8"),
+    ],
+)
+def test_json_python_cannot_parse_is_not_routed_as_a_post(tmp_path: Path, data: bytes) -> None:
+    """Python's int-digit and nesting limits raise ValueError and RecursionError, not a crash."""
+    path = tmp_path / "post.json"
+    path.write_bytes(data)
+    with pytest.raises(UnsupportedTargetError, match="unsupported file type"):
+        route(str(path))
+
+
 def test_legacy_presentation_suggests_conversion(tmp_path: Path) -> None:
     path = tmp_path / "old.ppt"
     path.write_bytes(b"\xd0\xcf\x11\xe0")
