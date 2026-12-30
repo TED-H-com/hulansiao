@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import codecs
+import io
 import json
+import os
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -272,7 +275,27 @@ def doctor(
     raise typer.Exit(1 if failed else 0)
 
 
+def _utf8_output() -> None:
+    """Let stdout and stderr print the Chinese labels on every platform.
+
+    Windows pipes and redirects default to the ANSI code page (often cp1252), where printing
+    中文 raises UnicodeEncodeError. Such streams switch to UTF-8; if the user chose an encoding
+    with PYTHONIOENCODING, it is kept and characters it cannot encode are replaced.
+    """
+    chosen = bool(os.environ.get("PYTHONIOENCODING"))
+    for stream in (sys.stdout, sys.stderr):
+        if not isinstance(stream, io.TextIOWrapper):
+            continue
+        if codecs.lookup(stream.encoding).name == "utf-8":
+            continue
+        if chosen:
+            stream.reconfigure(errors="replace")
+        else:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main() -> None:
+    _utf8_output()
     try:
         app()
     except KeyboardInterrupt:

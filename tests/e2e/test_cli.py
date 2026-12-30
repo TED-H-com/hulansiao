@@ -168,3 +168,34 @@ def test_timeout_option(tmp_path: Path) -> None:
     assert unlimited.returncode == 0, unlimited.stderr
     negative = _run("check", "deck.pptx", "--timeout", "-1", cwd=tmp_path)
     assert negative.returncode == 2
+
+
+def test_non_utf8_output_streams_still_print_chinese_labels(tmp_path: Path) -> None:
+    # A C locale without UTF-8 mode stands in for a Windows pipe in the ANSI code page.
+    (tmp_path / "deck.pptx").write_bytes(build_deck(numbered(20, skip=range(16, 20))))
+    env = isolated_env(
+        tmp_path, {"LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0", "COLUMNS": "120"}
+    )
+    env.pop("PYTHONIOENCODING", None)
+    result = subprocess.run(
+        [sys.executable, "-m", "hulansiao", "check", "deck.pptx", "-f", "json"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+    assert "過度炒作" in result.stdout.decode("utf-8")
+
+    env["PYTHONIOENCODING"] = "latin-1"
+    kept = subprocess.run(
+        [sys.executable, "-m", "hulansiao", "check", "deck.pptx", "-f", "json"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        timeout=120,
+        check=False,
+    )
+    assert kept.returncode == 0, kept.stderr.decode("latin-1")
+    assert "Hype (????)" in kept.stdout.decode("latin-1")
