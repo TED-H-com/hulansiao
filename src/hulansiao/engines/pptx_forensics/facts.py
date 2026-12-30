@@ -508,6 +508,68 @@ _NAME_LEADS: Final = tuple(
 )
 #: Leading words with which a store word stands for many stores: 全台門市, 各分店, 所有門市.
 _COLLECTIVE: Final = ("全", "各", "所有", "其他", "其餘", "實體", "自有")
+#: Store words that name one store without a proper name: 旗艦店 2025 年營收, 首店.
+_SINGLE_STORES: Final = frozenset({"旗艦店", "旗艦門市", "首店"})
+#: An English noun for one store or site; not a plural or part of a longer word (stores,
+#: in-store, storefront). A possessive 's may follow.
+_EN_STORE_NOUN: Final = re.compile(
+    r"(?<![\w'’-])(?:store|shop|branch|outlet|location|boutique)(?=['’]s\b|[^\w'’-]|$)",
+    re.IGNORECASE,
+)
+#: The word that ends right before a position, and the spaces after it.
+_EN_WORD_BEFORE: Final = re.compile(r"(?<![\w'’&.-])([A-Za-z][\w'’&.-]*) +$")
+#: Determiners before an English store name that point at one store: our flagship store.
+_EN_DEFINITE: Final = frozenset(
+    {"the", "our", "its", "their", "this", "that", "my", "his", "her", "your"}
+)
+#: Words with which an English store noun stands for any store, not one: "a store", "each
+#: store", "the average store"; a name read backwards that reaches one names no store.
+_EN_ANY_STORE: Final = frozenset(
+    {
+        *("a", "an", "any", "each", "every", "per", "one", "another", "some", "no", "same"),
+        *("average", "typical", "median", "single", "individual", "model", "standard"),
+        *("sample", "hypothetical", "mature", "existing", "other"),
+    }
+)
+#: Words that join store names into one figure: "our flagship store and airport outlet".
+_EN_JOINERS: Final = frozenset({"and", "or", "plus", "nor", "&"})
+#: Other words at which an English store name read backwards ends: prepositions, pronouns,
+#: verbs and the like ("revenue at the Riverside branch", "after opening our first store").
+_EN_NAME_STOPS: Final = (
+    _EN_DEFINITE
+    | _EN_ANY_STORE
+    | _EN_JOINERS
+    | {"of", "at", "in", "on", "for", "from", "by", "with", "to", "into", "across", "within"}
+    | {"we", "us", "it", "they", "is", "are", "was", "were", "be", "been", "has", "had", "have"}
+    | {"opened", "opening", "open", "opens", "after", "since", "before", "until", "than"}
+)
+#: An English store name followed by another one: "our flagship store and airport outlet".
+_EN_JOINED: Final = re.compile(r"(?:['’]s)?\s+(?:and|or|plus|nor|&)(?![\w'’-])", re.IGNORECASE)
+#: What comes before an English store name that opens its sentence, after masking dates: a
+#: sentence, list or clause boundary, then perhaps a date phrase ("In 2025 our flagship ...").
+_EN_OPENING: Final = re.compile(
+    r"(?:^|(?P<mark>[.:;!?•·*–—]|(?<![\w'’-])(?:and|but|while|whereas)(?![\w'’-])))"
+    r"[\W_]*(?:(?:in|during|for|by|through|throughout|as\s+of)(?![\w'’-])[\W_]*)?$",
+    re.IGNORECASE,
+)
+#: What may stand between an English store name and the metric name or figure that follows
+#: it for the figure to be the store's own: "Our flagship store had 2025 revenue of NT$ 20M",
+#: "the airport outlet posted", "Our Taipei location: 2025 revenue".
+_EN_STORE_VERB: Final = re.compile(
+    r"(?:['’]s)?[\s:–—-]*(?:(?:alone|itself|had|has|have|generated|generates|posted|posts"
+    r"|reached|reaches|recorded|records|made|makes|earned|earns|booked|books|grossed|grosses"
+    r"|achieved|achieves|delivered|delivers|did|does|saw|sees|logged|logs|registered"
+    r"|registers|produced|produces|hit|hits|topped|tops|totaled|totalled|totals"
+    r"|(?:brought|brings|took|takes|pulled|pulls)\s+in)(?![\w'’-])[\s:–—-]*){0,2}",
+    re.IGNORECASE,
+)
+#: What may stand between a metric name or figure and the English store name after it:
+#: "revenue at the Riverside branch", "NT$ 20M in 2025 from our airport outlet".
+_EN_STORE_PREP: Final = re.compile(
+    r"\s*(?:(?:of|at|from|for|in)\s+)+(?:(?:the|our|its|their|this|that)\s+)?", re.IGNORECASE
+)
+#: Modifier words read before an English store noun: flagship store, Taipei Main Station branch.
+_EN_NAME_WORDS: Final = 3
 _HINT_BODY: Final = re.compile(
     r"[(\[]\s*(?:單位\s*[:：]\s*)?(?P<a>[^()\[\]\n]{1,24}?)\s*[)\]]"
     r"|單位\s*[:：]?\s*(?P<b>[^,，;；\n)）]{1,24})"
@@ -629,6 +691,14 @@ class _Analysis:
     entities: list[tuple[str, int, int]]
     texts: dict[int, str] = field(default_factory=dict)
     masks: dict[bool, str] = field(default_factory=dict)
+    nouns: list[tuple[int, int]] | None = None
+
+    def store_nouns(self) -> list[tuple[int, int]]:
+        """Spans of the singular English store nouns (store, branch, outlet) in the text."""
+        if self.nouns is None:
+            found = _EN_STORE_NOUN.finditer(normalize_width(self.text))
+            self.nouns = [(match.start(), match.end()) for match in found]
+        return self.nouns
 
     def masked(self, *, stores: bool) -> str:
         """The text with dates and terms blanked, to read what stands between them.
@@ -1154,6 +1224,8 @@ def _store_name(analysis: _Analysis, end: int) -> str | None:
         lead = next((w for w in _NAME_LEADS if name.startswith(w) and len(name) > len(w)), None)
     if name.startswith(_COLLECTIVE) or CUES.find(name):
         return None
+    if name in _SINGLE_STORES:
+        return name
     return _clean_entity(name)
 
 
@@ -1161,8 +1233,9 @@ def _named_store(analysis: _Analysis, quantity: Quantity, metric_hit: TermHit | 
     """A store named in prose for its figure: 松丘旗艦店 2025 年營收 2,000 萬元.
 
     The name must stand right before the metric name or the figure, with only dates, cues and
-    function words between. A generic store word (旗艦店, 門市), one for many stores (全台門市,
-    各分店) or a store listed with others names no single store.
+    function words between. 旗艦店 and 首店 name one store on their own; another generic store
+    word (門市, 分店), one for many stores (全台門市, 各分店) or a store listed with others
+    names no single store.
     """
     masked = analysis.masked(stores=True)
     targets = [quantity.start]
@@ -1178,6 +1251,85 @@ def _named_store(analysis: _Analysis, quantity: Quantity, metric_hit: TermHit | 
         name = _store_name(analysis, end) if target - end <= _REACH else None
         if name is not None:
             return name
+    return None
+
+
+def _free_word(analysis: _Analysis, start: int, end: int) -> bool:
+    """No date, figure, cue or metric name in text[start:end]; a segment word is free."""
+    masked = analysis.masked(stores=True)
+    if masked[start:end] == normalize_width(analysis.text[start:end]):
+        return True
+    return any(s.start == start and s.end == end for s in analysis.segments)
+
+
+def _english_name(analysis: _Analysis, text: str, noun: int) -> tuple[int, int] | None:
+    """(start of the name, start of it or of its determiner) for the English store noun at
+    `noun`, read backwards over at most three words: "our flagship store", "Riverside branch".
+
+    None when no word names the store, when more words run on before it, or when the store
+    stands for any store ("a store", "each store", "the average store") or is joined to
+    another one ("the flagship store and Riverside branch").
+    """
+    start, words, word = noun, 0, ""
+    match: re.Match[str] | None = None
+    while True:
+        match = _EN_WORD_BEFORE.search(text, max(0, start - 64), start)
+        word = match.group(1).casefold() if match is not None else ""
+        if match is None or word in _EN_NAME_STOPS or not _free_word(analysis, *match.span(1)):
+            break
+        if words == _EN_NAME_WORDS:
+            return None
+        start, words = match.start(1), words + 1
+    if words == 0 or word in _EN_ANY_STORE or word in _EN_JOINERS:
+        return None
+    lead = match.start(1) if match is not None and word in _EN_DEFINITE else start
+    return start, lead
+
+
+def _opens_sentence(masked: str, clause_start: int, lead: int) -> bool:
+    """Only a boundary (and perhaps a date phrase) stands before `lead` in its clause."""
+    start = max(clause_start, lead - 2 * _REACH)
+    match = _EN_OPENING.search(masked[start:lead])
+    return match is not None and (match["mark"] is not None or start == clause_start)
+
+
+def _english_store(
+    analysis: _Analysis, quantity: Quantity, metric_hit: TermHit | None
+) -> str | None:
+    """One store named in English for its figure: "Our flagship store had 2025 revenue of
+    NT$ 20M", "revenue at the Riverside branch", "NT$ 20M in 2025 from our airport outlet".
+
+    The name is one to three words before a singular store noun (store, shop, branch, outlet,
+    location, boutique) in the figure's clause. The figure is the store's when the name opens
+    its sentence and only a verb of having or earning (had, generated, posted) stands between
+    it and the metric name or the figure, or when it follows either with only prepositions
+    between (of, at, from). Stores in the plural, a noun for any store ("a store", "each
+    store", "new store") and names joined by "and" name no single store.
+    """
+    clause = analysis.clause(quantity.start)
+    text = normalize_width(analysis.text)
+    masked = analysis.masked(stores=True)
+    before, after = [quantity.start], [quantity.end]
+    if metric_hit is not None:
+        after.append(metric_hit.end)
+        if metric_hit.start < quantity.start:
+            before.append(metric_hit.start)
+    low, high = min(before) - 2 * _REACH, max(after) + 2 * _REACH
+    for noun, end in analysis.store_nouns():
+        if not low <= noun <= high or analysis.clause(noun) != clause:
+            continue
+        found = _english_name(analysis, text, noun)
+        if found is None or _EN_JOINED.match(masked, end):
+            continue
+        start, lead = found
+        owns = any(
+            end <= target and _EN_STORE_VERB.fullmatch(masked, end, target) for target in before
+        ) and _opens_sentence(masked, analysis.clauses[clause].start, lead)
+        follows = any(
+            target <= start and _EN_STORE_PREP.fullmatch(masked, target, start) for target in after
+        )
+        if owns or follows:
+            return analysis.text[start:end]
     return None
 
 
@@ -1405,7 +1557,9 @@ class _Extractor:
             context = f"{labels.describe()}: {context}"
         entity = labels.entity or _entity_for(analysis, quantity)
         if entity is None and metric is not Metric.STORES:
-            entity = _named_store(analysis, quantity, segment_hit)
+            entity = _named_store(analysis, quantity, segment_hit) or _english_store(
+                analysis, quantity, segment_hit
+            )
         qualifiers = _qualifiers(
             analysis, segment_hit, quantity, cues, annualized=annualized, entity=entity
         )

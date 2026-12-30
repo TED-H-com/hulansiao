@@ -282,6 +282,76 @@ def test_stores_parts_and_segments_named_in_prose_narrow_the_figure(
     assert (last.entity, last.qualifiers) == (entity, frozenset(qualifiers))
 
 
+@pytest.mark.parametrize(
+    ("text", "entity"),
+    [
+        ("旗艦店 2025 年營收 2,000 萬元，坪效全台第一", "旗艦店"),
+        ("首店 2025 年營收 2,000 萬元", "首店"),
+        ("Our flagship store had 2025 revenue of NT$ 20M", "flagship store"),
+        ("Our first store generated NT$ 20M in revenue in 2025", "first store"),
+        ("The Riverside branch reached 2025 revenue of NT$ 20M", "Riverside branch"),
+        ("Our Taipei location: 2025 revenue NT$ 20M", "Taipei location"),
+        ("The airport outlet's 2025 revenue was NT$ 20M", "airport outlet"),
+        ("Revenue at the Riverside branch reached NT$ 20M in 2025", "Riverside branch"),
+        ("2025 revenue of NT$ 20M at our airport outlet", "airport outlet"),
+        ("In 2025 our online store had revenue of NT$ 12M", "online store"),
+        # The company, its stores together, any one store, or a store behind the company figure.
+        ("The company had 2025 revenue of NT$ 20M", None),
+        ("Our stores had 2025 revenue of NT$ 20M", None),
+        ("Our store had 2025 revenue of NT$ 20M", None),
+        ("Each store generated NT$ 5M in 2025 revenue", None),
+        ("The average store had 2025 revenue of NT$ 5M", None),
+        ("Our flagship store drove 2025 revenue to NT$ 38M", None),
+        ("After opening our flagship store revenue grew to NT$ 38M in 2025", None),
+        ("Our flagship store and airport outlet had 2025 revenue of NT$ 30M", None),
+        ("2025 revenue reached NT$ 38M, led by our flagship store", None),
+    ],
+)
+def test_one_store_named_in_english_or_by_a_single_store_word_narrows_the_figure(
+    text: str, entity: str | None
+) -> None:
+    _, table = _read(SlideSpec("2025 results", body=text))
+    last = [f for f in table.facts if f.metric is Metric.REVENUE][-1]
+    assert last.entity == entity
+
+
+def _engine_findings(tmp_path: Path, *specs: SlideSpec) -> list[str]:
+    clock = FixedClock(datetime(2026, 12, 30, 12, tzinfo=UTC))
+    result = PptxEngine().analyze_bytes(
+        build_deck(list(specs)), "deck.pptx", EngineContext(tmp_path, clock=clock)
+    )
+    return [f"{f.detector}: {f.title}" for f in result.findings]
+
+
+COMPANY_ZH = SlideSpec("2025 年營運成果", body="2025 年營收 3,800 萬元")
+COMPANY_EN = SlideSpec("2025 results", body="2025 revenue NT$ 38M")
+
+
+@pytest.mark.parametrize(
+    ("company", "store"),
+    [
+        pytest.param(COMPANY_ZH, "松丘旗艦店 2025 年營收 2,000 萬元，坪效全台第一", id="named-zh"),
+        pytest.param(COMPANY_ZH, "旗艦店 2025 年營收 2,000 萬元，坪效全台第一", id="flagship-zh"),
+        pytest.param(
+            COMPANY_EN, "Our flagship store had 2025 revenue of NT$ 20M", id="flagship-en"
+        ),
+        pytest.param(
+            COMPANY_EN, "Revenue at the Riverside branch reached NT$ 20M in 2025", id="branch-en"
+        ),
+    ],
+)
+def test_a_store_figure_is_not_compared_with_the_company_figure_on_another_slide(
+    company: SlideSpec, store: str, tmp_path: Path
+) -> None:
+    assert not _engine_findings(tmp_path, company, SlideSpec("Flagship", body=store))
+
+
+def test_a_company_figure_on_another_slide_is_still_compared(tmp_path: Path) -> None:
+    summary = SlideSpec("Summary", body="The company had 2025 revenue of NT$ 20M")
+    findings = _engine_findings(tmp_path, COMPANY_EN, summary)
+    assert [f for f in findings if f.startswith("pptx.cross_slide: ")], findings
+
+
 def test_short_samples_and_annualized_figures() -> None:
     _, table = _read(SlideSpec("快閃店", body="8 天快閃活動營收 96 萬元，年化 4,380 萬元"))
     sample = _one(table, Metric.REVENUE, value=Decimal(960_000))
