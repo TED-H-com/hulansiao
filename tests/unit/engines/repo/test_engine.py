@@ -73,7 +73,7 @@ def test_local_directory(tmp_path: Path) -> None:
     assert result.stages[2].detail == "2 source files parsed"
     assert [e.stage for e in progress.events] == stages
     assert result.material is not None
-    assert result.material.persona == "staff_engineer"
+    assert result.material.persona == "code_auditor"
     assert [d.doc_id for d in result.material.documents] == ["readme", "listing"]
     assert all(f.engine is EngineId.REPO for f in result.findings)
 

@@ -19,6 +19,7 @@ from hulansiao.service.audit import Adapters, AuditService
 from hulansiao_testkit.decks import build_deck, numbered
 from hulansiao_testkit.news import FIXTURE as NEWS_FIXTURE
 from hulansiao_testkit.pdfs import FIXTURE_PATH as PAPER_FIXTURE
+from hulansiao_testkit.repos import git_available, ozzlewick_repo
 
 GURU_FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "guru_25d_office"
 
@@ -46,6 +47,13 @@ def deck(tmp_path: Path) -> Path:
     return path
 
 
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    if not git_available():
+        pytest.skip("git is not installed")
+    return ozzlewick_repo(tmp_path / "ozzlewick")
+
+
 @pytest.mark.parametrize(
     ("target", "persona"),
     [
@@ -53,12 +61,14 @@ def deck(tmp_path: Path) -> Path:
         ("news", "investigative_journalist"),
         ("paper", "peer_reviewer"),
         ("guru", "social_guru_skeptic"),
+        ("repo", "code_auditor"),
     ],
 )
-def test_each_engine_is_reviewed_by_its_own_persona(target: str, persona: str, deck: Path) -> None:
-    path = {"deck": deck, "news": NEWS_FIXTURE, "paper": PAPER_FIXTURE, "guru": GURU_FIXTURE}[
-        target
-    ]
+def test_each_engine_is_reviewed_by_its_own_persona(
+    target: str, persona: str, request: pytest.FixtureRequest
+) -> None:
+    fixed = {"news": NEWS_FIXTURE, "paper": PAPER_FIXTURE, "guru": GURU_FIXTURE}
+    path = fixed[target] if target in fixed else request.getfixturevalue(target)
     llm = Recorder()
     report = AuditService(adapters=Adapters(llm=llm)).audit(str(path))
     (stage,) = [record for record in report.stages if record.name == STAGE]

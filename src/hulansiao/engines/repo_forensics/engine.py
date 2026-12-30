@@ -226,7 +226,7 @@ def material(snap: Snapshot) -> AuditMaterial:
     if snap.git_log:
         documents.append(AuditDocument("git-log", GIT_LOG_DOCUMENT, snap.git_log))
     return AuditMaterial(
-        persona="staff_engineer",
+        persona="code_auditor",
         documents=tuple(documents),
         focus=(
             "Check whether the README's capability claims are implemented in code that an "
