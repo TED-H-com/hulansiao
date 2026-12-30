@@ -23,11 +23,14 @@ from hulansiao.engines.base import (
     read_target_bytes,
 )
 from hulansiao.engines.pptx_forensics.benchmark import benchmark_findings
+from hulansiao.engines.pptx_forensics.cross_slide import cross_slide_findings
 from hulansiao.engines.pptx_forensics.deck import Deck, read_deck
 from hulansiao.engines.pptx_forensics.dual_track import dual_track_findings
 from hulansiao.engines.pptx_forensics.facts import FactTable, extract_facts
+from hulansiao.engines.pptx_forensics.metric_switch import metric_switch_findings
 from hulansiao.engines.pptx_forensics.pagination import hidden_slide_findings, pagination_findings
 from hulansiao.engines.pptx_forensics.same_store import same_store_findings
+from hulansiao.engines.pptx_forensics.status import status_findings
 from hulansiao.engines.pptx_forensics.windows import short_sample_findings, window_findings
 
 Detector = Callable[[Deck, FactTable], list[Finding]]
@@ -51,6 +54,9 @@ DETECTORS: Final[tuple[tuple[str, str, Detector], ...]] = (
     ("pptx.short_sample", "checking short samples stretched to a year", short_sample_findings),
     ("pptx.same_store", "separating new-store growth from same-store sales", same_store_findings),
     ("pptx.benchmark", "comparing targets with cited benchmarks", benchmark_findings),
+    ("pptx.cross_slide", "reconciling figures across slides", cross_slide_findings),
+    ("pptx.status", "checking store statuses", status_findings),
+    ("pptx.metric_switch", "checking revenue and GMV labels", metric_switch_findings),
 )
 
 FINANCIAL_TERMS: Final = tuple(
