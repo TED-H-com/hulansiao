@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from hulansiao.engines.paper_forensics.pdftext import PaperText
+from hulansiao.engines.base import EngineContext
+from hulansiao.engines.paper_forensics import references
+from hulansiao.engines.paper_forensics.pdftext import PaperText, read_pdf
 from hulansiao.engines.paper_forensics.references import (
     Kind,
+    Reference,
     Style,
     clean_doi,
     extract_arxiv,
@@ -18,7 +21,36 @@ from hulansiao.engines.paper_forensics.references import (
     surnames,
 )
 from hulansiao.engines.paper_forensics.structure import sections
-from hulansiao_testkit.pdfs import HALLUCINATED_DOI, PaperFactory
+from hulansiao_testkit.pdfs import HALLUCINATED_DOI, Block, Heading, PaperFactory, text_pdf
+
+VOLUME = "Fictional Proceedings of Invented Studies"
+
+
+def _entry(number: int) -> str:
+    return (
+        f"[{number}] I. Marrowfield and T. Quennell. Gated recurrence for invented language pair "
+        f"{number}. Journal of Imaginary Results, {number % 9 + 1}:1-9, 2019."
+    )
+
+
+def _volume(chapters: int, ctx: EngineContext) -> PaperText:
+    """One page per chapter, each closing with a "References" head and four entries.
+
+    A running head and a footer frame every page, as in a printed volume, so the heads and the
+    entries stay clear of the page edges, where repeated lines are dropped.
+    """
+    pages: list[list[Block]] = [
+        [
+            VOLUME,
+            f"Chapter {chapter} closes with the invented sources it cites.",
+            Heading("References"),
+            *[_entry(number) for number in range(4 * chapter - 3, 4 * chapter + 1)],
+            VOLUME,
+            str(chapter),
+        ]
+        for chapter in range(1, chapters + 1)
+    ]
+    return read_pdf(text_pdf(pages, wrap=200), "volume.pdf", ctx)
 
 
 def test_fixture_reference_list(fixture_paper: PaperText) -> None:
@@ -115,6 +147,57 @@ def test_author_year_entries(make_paper: PaperFactory) -> None:
 def test_no_reference_section(make_paper: PaperFactory) -> None:
     paper = make_paper(["A body sentence without any reference list."])
     assert find_reference_list(paper, sections(paper)) is None
+
+
+def test_repeated_reference_heads_cost_linear_work(
+    offline_ctx: EngineContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each "References" head is a candidate list running to the end of the text; trying and
+    # parsing every one of them made the work grow with the square of the volume's length.
+    paper = _volume(40, offline_ctx)
+    split_chars = 0
+    parsed = 0
+    split_entries, parse_entry = references.split_entries, references.parse_entry
+
+    def counting_split(
+        text: str, start: int, end: int
+    ) -> tuple[Style, list[tuple[int, int, str | None]]]:
+        nonlocal split_chars
+        split_chars += end - start
+        return split_entries(text, start, end)
+
+    def counting_parse(
+        paper: PaperText, index: int, label: str | None, start: int, end: int
+    ) -> Reference:
+        nonlocal parsed
+        parsed += 1
+        return parse_entry(paper, index, label, start, end)
+
+    monkeypatch.setattr(references, "split_entries", counting_split)
+    monkeypatch.setattr(references, "parse_entry", counting_parse)
+    found = find_reference_list(paper, sections(paper))
+    assert found is not None
+    assert found.style is Style.BRACKET
+    assert [ref.label for ref in found.references] == [str(n) for n in range(1, 161)]
+    assert parsed == len(found.references)
+    assert split_chars <= references.MAX_LIST_HEADINGS * len(paper.text)
+
+
+def test_a_list_continued_under_a_repeated_head_stays_whole(offline_ctx: EngineContext) -> None:
+    # Page 3 repeats "References" as its running head and goes on at [13]. Cut at that head,
+    # the list would end at [12] and the citations of [13] to [24] would read as dangling.
+    cited = " ".join(f"Gated units were tried on invented corpus {n} [{n}]." for n in range(1, 25))
+    pages: list[list[Block]] = [
+        [Heading("Abstract"), "We study gated recurrence for invented language pairs.", cited],
+        [Heading("References"), *[_entry(n) for n in range(1, 13)]],
+        ["References", *[_entry(n) for n in range(13, 25)]],
+    ]
+    paper = read_pdf(text_pdf(pages, wrap=200), "thesis.pdf", offline_ctx)
+    assert [h.text for h in paper.headings] == ["Abstract", "References", "References"]
+    found = find_reference_list(paper, sections(paper))
+    assert found is not None
+    assert found.style is Style.BRACKET
+    assert [ref.label for ref in found.references] == [str(n) for n in range(1, 25)]
 
 
 @pytest.mark.parametrize(

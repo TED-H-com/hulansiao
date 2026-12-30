@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import itertools
 import re
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -48,6 +49,11 @@ END_SECTIONS: Final = frozenset(
 )
 MAX_ENTRY_CHARS: Final = 2000
 MIN_SEARCH_WORDS: Final = 3
+#: Reference headings tried before one end section. Each try reads the text from its heading to
+#: that end, so trying every heading of a file that repeats "References" on each page would take
+#: time quadratic in its length. The first headings span the most text, so a list continued
+#: under repeated heads is still found whole.
+MAX_LIST_HEADINGS: Final = 8
 
 _BRACKET = re.compile(r"(?m)^[ \t]*\[(\d{1,4})\][ \t]*")
 _NUMBERED = re.compile(r"(?m)^[ \t]*(\d{1,4})\.[ \t]+(?=\S)")
@@ -164,25 +170,41 @@ class ReferenceList:
 
 
 def find_reference_list(paper: PaperText, found: Sequence[Section]) -> ReferenceList | None:
-    """The reference section with the most entries (the last one on a tie)."""
-    best: ReferenceList | None = None
-    for position, section in enumerate(found):
-        if section.name not in REFERENCE_SECTIONS:
+    """The reference section with the most entries (the last one on a tie).
+
+    A reference section runs to the next end section (appendix, acknowledgments, checklist and
+    the like) or to the end of the text, so a list continued under a repeated "References" head
+    stays whole. Of the reference headings before the same end, the first MAX_LIST_HEADINGS are
+    tried, and only the chosen list is parsed.
+    """
+    tried: Counter[int] = Counter()
+    best: tuple[Section, int, Style, list[tuple[int, int, str | None]]] | None = None
+    for section, end in zip(found, _list_ends(paper, found), strict=True):
+        if section.name not in REFERENCE_SECTIONS or tried[end] == MAX_LIST_HEADINGS:
             continue
-        end = len(paper.text)
-        for later in found[position + 1 :]:
-            if later.name in END_SECTIONS or "checklist" in later.name:
-                end = later.heading.start
-                break
+        tried[end] += 1
         style, bounds = split_entries(paper.text, section.start, end)
-        references = tuple(
-            parse_entry(paper, index, label, start, stop)
-            for index, (start, stop, label) in enumerate(bounds, start=1)
-        )
-        candidate = ReferenceList(section.heading, section.start, end, style, references)
-        if best is None or len(references) >= len(best.references):
-            best = candidate
-    return best
+        if best is None or len(bounds) >= len(best[3]):
+            best = (section, end, style, bounds)
+    if best is None:
+        return None
+    section, end, style, bounds = best
+    references = tuple(
+        parse_entry(paper, index, label, start, stop)
+        for index, (start, stop, label) in enumerate(bounds, start=1)
+    )
+    return ReferenceList(section.heading, section.start, end, style, references)
+
+
+def _list_ends(paper: PaperText, found: Sequence[Section]) -> list[int]:
+    """Per section, the start of the next end section, or the end of the text."""
+    ends: list[int] = []
+    end = len(paper.text)
+    for section in reversed(found):
+        ends.append(end)
+        if section.name in END_SECTIONS or "checklist" in section.name:
+            end = section.heading.start
+    return ends[::-1]
 
 
 def split_entries(
