@@ -20,7 +20,7 @@ from hulansiao import __version__
 from hulansiao.core.errors import BusyError, ConfigError, HulansiaoError
 from hulansiao.report.card import find_font
 from hulansiao.service.adapters import build_capturer, usable_provider
-from hulansiao.service.config import Settings
+from hulansiao.service.config import Settings, dotenv_present
 from hulansiao.store.audits import AuditStore
 
 Status = Literal["ok", "warn", "fail"]
@@ -48,7 +48,8 @@ def _python() -> Check:
 
 
 def _settings(env_file: Path, error: HulansiaoError | None) -> Check:
-    source = f"{env_file}" if env_file.is_file() else f"environment only ({env_file} not found)"
+    found = dotenv_present(env_file)
+    source = f"{env_file}" if found else f"environment only ({env_file} not found)"
     if error is not None:
         return Check("settings", "fail", f"{error.message} [{source}]", hint=error.hint)
     return Check("settings", "ok", f"loaded from {source}")

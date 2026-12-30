@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 from hulansiao_testkit.server import isolated_env
 
@@ -52,6 +55,46 @@ def test_key_from_env_file_is_never_printed(tmp_path: Path) -> None:
         assert result.returncode == 0, result.stdout
         assert "API key set" in result.stdout
         assert SECRET not in result.stdout + result.stderr
+
+
+def test_an_env_file_that_is_not_utf8_is_the_settings_failure(tmp_path: Path) -> None:
+    env_file = tmp_path / "hulansiao.env"
+    env_file.write_bytes("# Clé fictive pour Zorblax\nHULANSIAO_LLM=none\n".encode("latin-1"))
+    table = doctor(tmp_path, "--env-file", str(env_file))
+    assert table.returncode == 1, table.stdout + table.stderr
+    assert table.stderr == ""
+    assert "settings: Save it as UTF-8" in table.stdout
+    result = doctor(tmp_path, "--json", "--env-file", str(env_file))
+    assert result.returncode == 1, result.stdout + result.stderr
+    checks = {check["name"]: check for check in json.loads(result.stdout)["checks"]}
+    assert checks["settings"]["status"] == "fail"
+    assert checks["settings"]["detail"].startswith(f"{env_file} is not UTF-8 text (line 1)")
+    assert checks["settings"]["hint"].startswith("Save it as UTF-8")
+    assert "share card font" in checks
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root searches every directory")
+def test_an_env_file_that_cannot_be_read_is_the_settings_failure(tmp_path: Path) -> None:
+    config_home = tmp_path / ".xdg-config"  # $XDG_CONFIG_HOME in isolated_env
+    per_user = config_home / "hulansiao" / ".env"
+    per_user.parent.mkdir(parents=True)
+    per_user.write_text("HULANSIAO_LLM=none\n", encoding="utf-8")
+    config_home.chmod(0)
+    try:
+        runs = [doctor(tmp_path, "--json"), doctor(tmp_path, "--json", "--env-file", str(per_user))]
+    finally:
+        config_home.chmod(0o755)
+    for result in runs:
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert result.stderr == ""
+        checks = {check["name"]: check for check in json.loads(result.stdout)["checks"]}
+        assert checks["settings"] == {
+            "name": "settings",
+            "status": "fail",
+            "detail": f"cannot read {per_user}: permission denied [{per_user}]",
+            "hint": "Make it readable for your user, or point --env-file at another file.",
+        }
+        assert "share card font" in checks
 
 
 def test_broken_settings_fail_but_still_report(tmp_path: Path) -> None:

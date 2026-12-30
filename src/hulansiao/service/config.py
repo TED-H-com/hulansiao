@@ -202,12 +202,47 @@ def engine_options(settings: Settings) -> dict[str, str]:
     return options
 
 
+def dotenv_present(path: Path) -> bool:
+    """Whether there is a .env at `path` to read.
+
+    A path that cannot be looked up (in a directory you cannot search) counts as present, so
+    that read_dotenv reports why it cannot be read instead of treating it as missing.
+    """
+    try:
+        return path.is_file()
+    except OSError:
+        return True
+
+
 def read_dotenv(path: Path) -> dict[str, str]:
-    """Parse KEY=VALUE lines (quotes stripped, comments and blank lines ignored)."""
+    """Parse KEY=VALUE lines (quotes stripped, comments and blank lines ignored).
+
+    The file is UTF-8, with or without a byte order mark. One that cannot be read, or is in
+    another encoding (Latin-1, Big5, the UTF-16 that Windows PowerShell 5.1 writes with `>`),
+    is a ConfigError naming the file.
+    """
     values: dict[str, str] = {}
-    if not path.is_file():
+    if not dotenv_present(path):
         return values
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        reason = exc.strerror or str(exc)
+        raise ConfigError(
+            f"cannot read {path}: {reason[:1].lower()}{reason[1:]}",
+            hint="Make it readable for your user, or point --env-file at another file.",
+        ) from exc
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        # exc.object is what follows the byte order mark, if there is one.
+        bad_line = exc.object.count(b"\n", 0, exc.start) + 1
+        raise ConfigError(
+            f"{path} is not UTF-8 text (line {bad_line})",
+            hint="Save it as UTF-8; in Windows PowerShell 5.1 write it with "
+            "Set-Content -Encoding utf8 rather than >.",
+        ) from exc
+    for number, line in enumerate(text.splitlines(), start=1):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue

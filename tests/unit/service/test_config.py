@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import codecs
+import os
 import re
 from pathlib import Path
 
@@ -12,6 +14,7 @@ from hulansiao.service.config import (
     DEFAULT_MODELS,
     LLM_PROVIDERS,
     choose_llm,
+    dotenv_present,
     load_settings,
     read_dotenv,
 )
@@ -159,6 +162,76 @@ def test_dotenv_rejects_garbage(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="line 1 is not KEY=VALUE"):
         read_dotenv(dotenv)
     assert read_dotenv(tmp_path / "missing.env") == {}
+
+
+def test_dotenv_is_utf8_with_or_without_a_byte_order_mark(tmp_path: Path) -> None:
+    text = "# 虛構的設定，只給 Zorblax 測試用\r\nHULANSIAO_LLM=none\r\nCOFACTS_APP_ID=app-1\r\n"
+    for name, data in (
+        ("plain.env", text.encode("utf-8")),
+        ("bom.env", codecs.BOM_UTF8 + text.encode("utf-8")),
+    ):
+        dotenv = tmp_path / name
+        dotenv.write_bytes(data)
+        assert read_dotenv(dotenv) == {"HULANSIAO_LLM": "none", "COFACTS_APP_ID": "app-1"}
+
+
+@pytest.mark.parametrize(
+    ("data", "line"),
+    [
+        ("HULANSIAO_LLM=none\n# Clé fictive pour Zorblax\n".encode("latin-1"), 2),
+        ("HULANSIAO_LLM=none\n# 虛構測試設定\n".encode("big5"), 2),
+        # What `"HULANSIAO_LLM=none" > .env` writes in Windows PowerShell 5.1.
+        ("HULANSIAO_LLM=none\r\n".encode("utf-16"), 1),
+        # Latin-1 after a UTF-8 byte order mark: the third byte of line 2 is the bad one.
+        (
+            codecs.BOM_UTF8
+            + "HULANSIAO_LLM=none\n# Étape fictive pour Zorblax\n".encode("latin-1"),
+            2,
+        ),
+    ],
+    ids=["latin-1", "big5", "utf-16", "utf-8-bom-then-latin-1"],
+)
+def test_dotenv_that_is_not_utf8_is_a_config_error(tmp_path: Path, data: bytes, line: int) -> None:
+    dotenv = tmp_path / ".env"
+    dotenv.write_bytes(data)
+    with pytest.raises(ConfigError) as caught:
+        read_dotenv(dotenv)
+    assert caught.value.message == f"{dotenv} is not UTF-8 text (line {line})"
+    assert caught.value.exit_code == 3
+    assert caught.value.hint.startswith("Save it as UTF-8")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads unreadable files")
+def test_an_unreadable_dotenv_is_a_config_error(tmp_path: Path) -> None:
+    dotenv = tmp_path / ".env"
+    dotenv.write_text("HULANSIAO_LLM=none\n", encoding="utf-8")
+    dotenv.chmod(0)
+    try:
+        with pytest.raises(ConfigError) as caught:
+            read_dotenv(dotenv)
+    finally:
+        dotenv.chmod(0o600)
+    assert caught.value.message == f"cannot read {dotenv}: permission denied"
+    assert caught.value.exit_code == 3
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root searches every directory")
+def test_a_dotenv_in_a_directory_you_cannot_search_is_a_config_error(tmp_path: Path) -> None:
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    dotenv = locked / ".env"
+    dotenv.write_text("HULANSIAO_LLM=none\n", encoding="utf-8")
+    locked.chmod(0)
+    try:
+        present = dotenv_present(dotenv)
+        with pytest.raises(ConfigError) as caught:
+            read_dotenv(dotenv)
+    finally:
+        locked.chmod(0o755)
+    assert present  # it may be there, so read_dotenv says why it cannot be read
+    assert caught.value.message == f"cannot read {dotenv}: permission denied"
+    assert not dotenv_present(tmp_path / "missing.env")
+    assert not dotenv_present(locked)  # a directory is not a .env
 
 
 def test_engine_options_carry_service_urls_and_user_ids(tmp_path: Path) -> None:

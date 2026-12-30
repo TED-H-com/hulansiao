@@ -26,7 +26,13 @@ from hulansiao.report.anchors import short_citation
 from hulansiao.report.card import Layout
 from hulansiao.report.labels import BAND_LABELS, SEVERITY_LABELS
 from hulansiao.service.compose import open_runtime, open_store
-from hulansiao.service.config import Settings, choose_llm, default_env_file, load_settings
+from hulansiao.service.config import (
+    Settings,
+    choose_llm,
+    default_env_file,
+    dotenv_present,
+    load_settings,
+)
 from hulansiao.store.audits import MAX_LIST_LIMIT, AuditStore
 
 if TYPE_CHECKING:
@@ -130,7 +136,7 @@ def settings_from(
     """Environment variables, filled in by --env-file or the per-user .env when present, with
     the LLM provider and model chosen by --llm and --model."""
     dotenv = env_file if env_file is not None else default_env_file()
-    if env_file is not None and not env_file.is_file():
+    if env_file is not None and not dotenv_present(env_file):
         raise ConfigError(f"--env-file {env_file} does not exist")
     return choose_llm(load_settings(dotenv=dotenv), llm=llm, model=model)
 

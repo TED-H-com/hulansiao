@@ -168,6 +168,46 @@ def test_a_read_only_working_directory_ends_in_a_clean_error(tmp_path: Path) -> 
     assert "Traceback" not in result.stderr
 
 
+def test_a_per_user_env_file_that_is_not_utf8_stops_every_command_cleanly(
+    tmp_path: Path,
+) -> None:
+    deck = tmp_path / "deck.pptx"
+    deck.write_bytes(build_deck(numbered(3)))
+    dotenv = tmp_path / ".xdg-config" / "hulansiao" / ".env"
+    dotenv.parent.mkdir(parents=True)
+    # What `"HULANSIAO_LLM=none" > .env` writes in Windows PowerShell 5.1: UTF-16 with a BOM.
+    dotenv.write_bytes("HULANSIAO_LLM=none\r\n".encode("utf-16"))
+    runs = (("check", str(deck), "-q"), ("history", "list"), ("serve", "--port", "1"), ("mcp",))
+    for args in runs:
+        result = _run(*args, cwd=tmp_path)
+        assert result.returncode == 3, (args, result.stderr)
+        assert f"error (config_error): {dotenv} is not UTF-8 text (line 1)\n" in result.stderr
+        assert "hint: Save it as UTF-8" in result.stderr
+        assert "Traceback" not in result.stderr
+    assert not (tmp_path / "hulansiao-out").exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root searches every directory")
+def test_an_env_file_in_a_directory_you_cannot_search_is_a_config_error(tmp_path: Path) -> None:
+    (tmp_path / "deck.pptx").write_bytes(build_deck(numbered(3)))
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    (locked / "fictional.env").write_text("HULANSIAO_LLM=none\n", encoding="utf-8")
+    locked.chmod(0)
+    try:
+        result = _run(
+            "check", "deck.pptx", "-q", "--env-file", "locked/fictional.env", cwd=tmp_path
+        )
+    finally:
+        locked.chmod(0o755)
+    assert result.returncode == 3, result.stderr
+    assert result.stderr == (
+        "error (config_error): cannot read locked/fictional.env: permission denied\n"
+        "hint: Make it readable for your user, or point --env-file at another file.\n"
+    )
+    assert not (tmp_path / "hulansiao-out").exists()
+
+
 def test_dotenv_in_working_directory_is_ignored(tmp_path: Path) -> None:
     deck = tmp_path / "deck.pptx"
     deck.write_bytes(build_deck(numbered(3)))
