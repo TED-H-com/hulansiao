@@ -3,8 +3,8 @@
 "營收年增 85%" next to a store count that went from 1 to 2 and a same-store figure of -48%
 means the headline growth is the added store, not the business getting better. The detector
 needs all three from the deck itself: a positive growth claim, a store count that changed, and
-a negative same-store figure; when the revenue levels are stated too it recomputes how much of
-the latest year comes from the comparable store and from the added ones.
+a negative same-store figure for the claim's year; when the revenue levels are stated too it
+recomputes how much of the latest year comes from the comparable store and from the added ones.
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ from hulansiao.engines.pptx_forensics.facts import (
     Fact,
     FactTable,
     Modality,
+    PeriodKey,
     decimal_text,
     format_value,
     plain_number,
@@ -58,14 +59,22 @@ def _plain(fact: Fact) -> bool:
     return fact.entity is None and not fact.qualifiers
 
 
+def _when(fact: Fact) -> PeriodKey:
+    """The period a figure is stated for: a window as written (Q3, 2022 年第一季), else its year."""
+    period = fact.period
+    if period is None:
+        return (None, None, None, None, None)
+    if period.window:
+        return period.key
+    return (period.year, period.relative, None, None, None)
+
+
 def same_store_findings(deck: Deck, facts: FactTable) -> list[Finding]:
     actual = [f for f in facts.facts if f.modality is Modality.ACTUAL]
-    declines = [
-        f
-        for f in actual
-        if f.metric is Metric.SAME_STORE_SALES and f.aspect is Aspect.CHANGE and f.value < 0
+    same_store = [
+        f for f in actual if f.metric is Metric.SAME_STORE_SALES and f.aspect is Aspect.CHANGE
     ]
-    if not declines:
+    if not any(f.value < 0 for f in same_store):
         return []
     growth = [
         f
@@ -97,11 +106,32 @@ def same_store_findings(deck: Deck, facts: FactTable) -> list[Finding]:
         year = _year(claim) or _year(after)
         if (claim.metric, year) in reported:
             continue
+        decline = _decline(same_store, claim, year)
+        if decline is None:
+            continue
         reported.add((claim.metric, year))
-        decline = next((d for d in declines if _year(d) == year), declines[0])
         stated = _levels(levels, claim, year)
         findings.append(_finding(deck, claim, (before, after), decline, stated))
     return findings
+
+
+def _decline(figures: Sequence[Fact], claim: Fact, year: int | None) -> Fact | None:
+    """The same-store decline stated for the claim's year, or None when the deck states none.
+
+    Only figures for that year count; a claim without a year is matched only with figures stated
+    for the same span (今年, Q3, or no year at all), so a decline from another year or a past
+    quarter is never set against this year's growth. A company-wide figure speaks for the
+    comparable base before per-store ones; a figure of zero or more among them means the base
+    did not shrink.
+    """
+    if year is not None:
+        stated = [f for f in figures if _year(f) == year]
+    else:
+        stated = [f for f in figures if _when(f) == _when(claim)]
+    base = [f for f in stated if f.entity is None] or stated
+    if not base or any(f.value >= 0 for f in base):
+        return None
+    return base[0]
 
 
 def _store_change(claim: Fact, stores: Sequence[Fact]) -> tuple[Fact, Fact] | None:
