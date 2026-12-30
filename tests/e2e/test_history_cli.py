@@ -132,3 +132,31 @@ def test_check_flags_reach_the_runtime(workdir: Path, monkeypatch: pytest.Monkey
         (False, True),
         (True, False),
     ]
+
+
+def test_parallel_checks_share_one_new_store(workdir: Path) -> None:
+    """Six processes create, migrate and write the same brand-new store at once."""
+    env = isolated_env(workdir, {"COLUMNS": "160"})
+    command = [sys.executable, "-m", "hulansiao", "check", "deck.pptx", "-q", "-f", "json"]
+    processes = [
+        subprocess.Popen(
+            [*command, "-o", f"out-{n}"],
+            cwd=workdir,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for n in range(6)
+    ]
+    for process in processes:
+        _, stderr = process.communicate(timeout=120)
+        assert process.returncode == 0, stderr
+        assert stderr == ""
+    listed = json.loads(_run("history", "list", "--json", cwd=workdir).stdout)
+    written = {
+        AuditReport.model_validate_json((workdir / f"out-{n}" / "hulan-report.json").read_text()).id
+        for n in range(6)
+    }
+    assert {entry["id"] for entry in listed} == written
+    assert len(written) == 6
