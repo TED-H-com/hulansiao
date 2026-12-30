@@ -94,6 +94,30 @@ def test_rejects_members_with_a_dtd() -> None:
         read_workbook(out.getvalue(), part="ppt/embeddings/evil.xlsx")
 
 
+def test_rejects_a_utf16_sheet_with_entities() -> None:
+    # The byte check alone missed this: UTF-16 does not spell <!ENTITY in ASCII, and openpyxl's
+    # parser then expanded the entities into a 300,000-character cell.
+    entities = ['<!ENTITY l0 "lollollollollollollollollollol">'] + [
+        f'<!ENTITY l{i} "{f"&l{i - 1};" * 10}">' for i in range(1, 5)
+    ]
+    source = zipfile.ZipFile(io.BytesIO(_xlsx([["seed"]])))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as target:
+        for item in source.infolist():
+            payload = source.read(item.filename)
+            if item.filename == "xl/worksheets/sheet1.xml":
+                text = payload.decode("utf-8")
+                assert ">seed<" in text
+                text = text.replace(
+                    "<worksheet", f"<!DOCTYPE worksheet [{''.join(entities)}]><worksheet", 1
+                )
+                text = text.replace(">seed<", ">&l4;<", 1)
+                payload = ('<?xml version="1.0" encoding="UTF-16"?>' + text).encode("utf-16")
+            target.writestr(item, payload)
+    with pytest.raises(UnsafeInputError, match="DTD"):
+        read_workbook(out.getvalue(), part="ppt/embeddings/evil.xlsx")
+
+
 def test_rejects_bytes_that_are_not_a_workbook() -> None:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:

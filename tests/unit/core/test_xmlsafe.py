@@ -6,7 +6,7 @@ import pytest
 from lxml import etree
 
 from hulansiao.core.errors import LimitExceededError, UnsafeInputError
-from hulansiao.core.xmlsafe import parse_xml
+from hulansiao.core.xmlsafe import declares_dtd, parse_xml
 
 
 def test_parse_xml_at_exact_byte_limit() -> None:
@@ -47,6 +47,35 @@ def _billion_laughs() -> bytes:
 def test_declarations_rejected(data: bytes) -> None:
     with pytest.raises(UnsafeInputError, match="DTD or entities"):
         parse_xml(data)
+
+
+_DECLARED = '<?xml version="1.0" encoding="{0}"?><!DOCTYPE r [<!ENTITY e "x">]><r>&e;</r>'
+_PLAIN = '<?xml version="1.0" encoding="{0}"?><r a="1">霧港</r>'
+
+
+@pytest.mark.parametrize(
+    ("name", "codec"),
+    [
+        ("UTF-16", "utf-16"),
+        ("UTF-16BE", "utf-16-be"),
+        ("UTF-16LE", "utf-16-le"),
+        ("UTF-32", "utf-32"),
+    ],
+)
+def test_declarations_rejected_in_encodings_that_do_not_spell_them_in_ascii(
+    name: str, codec: str
+) -> None:
+    with pytest.raises(UnsafeInputError, match="DTD or entities"):
+        parse_xml(_DECLARED.format(name).encode(codec))
+    assert parse_xml(_PLAIN.format(name).encode(codec)).text == "霧港"
+
+
+@pytest.mark.parametrize(("name", "codec"), [("UTF-16", "utf-16"), ("UTF-16BE", "utf-16-be")])
+def test_declares_dtd_reads_the_prolog_in_its_encoding(name: str, codec: str) -> None:
+    assert b"<!" not in _DECLARED.format(name).encode(codec)
+    assert declares_dtd(_DECLARED.format(name).encode(codec))
+    assert not declares_dtd(_PLAIN.format(name).encode(codec))
+    assert not declares_dtd(b"<r><unclosed></r>")
 
 
 class _RejectExternalReads(etree.Resolver):

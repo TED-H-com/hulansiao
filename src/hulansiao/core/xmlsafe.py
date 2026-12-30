@@ -2,12 +2,17 @@
 
 OOXML never needs a DTD or entity declarations, so any document that declares them is refused
 outright (billion-laughs and XXE defence), and the parser itself never resolves entities,
-loads DTDs or touches the network.
+loads DTDs or touches the network. The declaration is found in the bytes; in an encoding that
+does not spell it in ASCII (UTF-16, Shift_JIS) by reading the prolog with expat, the parser the
+standard library and openpyxl use; and in an encoding expat cannot read (UTF-32) in the parsed
+tree, where lxml has left its entities unexpanded.
 """
 
 from __future__ import annotations
 
 import re
+from typing import NoReturn
+from xml.parsers import expat
 
 from lxml import etree
 
@@ -15,6 +20,43 @@ from hulansiao.core.errors import LimitExceededError, UnsafeInputError
 from hulansiao.core.limits import DEFAULT_LIMITS
 
 _DOCTYPE = re.compile(rb"<!DOCTYPE|<!ENTITY", re.IGNORECASE)
+
+
+class _DeclaredError(Exception):
+    """The prolog declares a DTD or an entity."""
+
+
+class _UndeclaredError(Exception):
+    """The root element starts with no DTD before it."""
+
+
+def _declared(*_args: object) -> NoReturn:
+    raise _DeclaredError
+
+
+def _undeclared(*_args: object) -> NoReturn:
+    raise _UndeclaredError
+
+
+def declares_dtd(data: bytes) -> bool:
+    """True when the document declares a DTD or entities, in whatever encoding it is written.
+
+    Only the prolog is read: a DTD must come before the root element. A document expat cannot
+    read is left to the real parser, which reports it.
+    """
+    if _DOCTYPE.search(data):
+        return True
+    parser = expat.ParserCreate()
+    parser.StartDoctypeDeclHandler = _declared
+    parser.EntityDeclHandler = _declared
+    parser.StartElementHandler = _undeclared
+    try:
+        parser.Parse(data, True)
+    except _DeclaredError:
+        return True
+    except (_UndeclaredError, expat.ExpatError, ValueError, LookupError):
+        return False
+    return False
 
 
 def _parser() -> etree.XMLParser:
@@ -33,12 +75,18 @@ def parse_xml(data: bytes, *, part: str = "<xml>", max_bytes: int | None = None)
     limit = DEFAULT_LIMITS.xml_max_bytes if max_bytes is None else max_bytes
     if len(data) > limit:
         raise LimitExceededError(f"XML part {part} is {len(data)} bytes, limit is {limit}")
-    if _DOCTYPE.search(data):
-        raise UnsafeInputError(
-            f"XML part {part} declares a DTD or entities, which OOXML never needs",
-            hint="It may be crafted to exhaust memory or read local files; it was not parsed.",
-        )
+    refused = UnsafeInputError(
+        f"XML part {part} declares a DTD or entities, which OOXML never needs",
+        hint="It may be crafted to exhaust memory or read local files; it was not parsed.",
+    )
+    if declares_dtd(data):
+        raise refused
     try:
-        return etree.fromstring(data, parser=_parser())
+        root = etree.fromstring(data, parser=_parser())
     except etree.XMLSyntaxError as exc:
         raise UnsafeInputError(f"XML part {part} is not well-formed: {exc}") from exc
+    # An encoding expat cannot read (UTF-32) can still hide a DTD from declares_dtd; the parser
+    # has kept its entities unexpanded, and the part is refused all the same.
+    if root.getroottree().docinfo.internalDTD is not None:
+        raise refused
+    return root

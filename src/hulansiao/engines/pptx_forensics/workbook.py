@@ -2,14 +2,14 @@
 
 The workbook is untrusted input nested inside untrusted input, so it passes the same boundary
 as the deck: SafeZip validates entry counts, sizes and compression ratios, every XML member is
-refused if it declares a DTD or entities, and only then does openpyxl read it, in read-only and
+refused if it declares a DTD or entities (core.xmlsafe.declares_dtd, in every encoding expat
+reads; openpyxl cannot read the others), and only then does openpyxl read it, in read-only and
 data-only mode (cached formula results, never recalculation), within row and column caps.
 """
 
 from __future__ import annotations
 
 import io
-import re
 import warnings
 import zipfile
 from collections.abc import Mapping
@@ -24,6 +24,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 from hulansiao.core.errors import InputError, UnsafeInputError
 from hulansiao.core.limits import DEFAULT_LIMITS, Limits
+from hulansiao.core.xmlsafe import declares_dtd
 from hulansiao.core.zipsafe import SafeZip
 from hulansiao.engines.pptx_forensics.charts import readable_number
 
@@ -33,7 +34,6 @@ MAX_COLS: Final = 200
 MAX_CELLS: Final = 200_000
 WORKBOOK_SUFFIXES: Final = (".xlsx", ".xlsm")
 
-_DTD: Final = re.compile(rb"<!DOCTYPE|<!ENTITY", re.IGNORECASE)
 _XML_MEMBER: Final = (".xml", ".rels", ".vml")
 # openpyxl raises a wide range of exception types on malformed packages.
 _READ_ERRORS: Final = (
@@ -114,7 +114,7 @@ def read_workbook(data: bytes, *, part: str, limits: Limits = DEFAULT_LIMITS) ->
     """Cached values of every worksheet, or InputError when the workbook cannot be read."""
     with SafeZip(data, limits=limits, label=part) as archive:
         for name in archive.names:
-            if name.lower().endswith(_XML_MEMBER) and _DTD.search(archive.read(name)):
+            if name.lower().endswith(_XML_MEMBER) and declares_dtd(archive.read(name)):
                 raise UnsafeInputError(
                     f"{part} member {name} declares a DTD or entities, which OOXML never needs",
                     hint="The embedded workbook was not parsed.",
