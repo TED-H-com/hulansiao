@@ -1,0 +1,132 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 3 0 R >>
+endobj
+2 0 obj
+<< /Producer (hulansiao testkit) /Title (SparseGate: Gated Recurrence for Low-Resource Machine Translation) /Author (Ilse Marrowfield and Tobias Quennell) >>
+endobj
+3 0 obj
+<< /Type /Pages /Kids [6 0 R 8 0 R] /Count 2 >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Type /Page /Parent 3 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 946 >>
+stream
+BT
+/F1 10 Tf
+13 TL
+72 720 Td
+/F2 12 Tf
+(SparseGate: Gated Recurrence for Low-Resource Machine Translation) Tj
+/F1 10 Tf
+T*
+T*
+(Ilse Marrowfield and Tobias Quennell. Northfold Institute for Language Systems \(fictional\).) Tj
+T*
+T*
+/F2 12 Tf
+(Abstract) Tj
+/F1 10 Tf
+T*
+T*
+(We introduce SparseGate, a gated recurrent translation model for low-resource language) Tj
+T*
+(pairs. SparseGate achieves state-of-the-art accuracy on four low-resource benchmarks and) Tj
+T*
+(significantly outperforms attention-only models.) Tj
+T*
+T*
+/F2 12 Tf
+(1 Introduction) Tj
+/F1 10 Tf
+T*
+T*
+(Transformer models rely on recurrence and convolutions to capture long-range dependencies) Tj
+T*
+([2]. Recurrent attention has been shown to be necessary for long-range sequence transduction) Tj
+T*
+([1]. Gated recurrent units remain competitive with attention-based models on small) Tj
+T*
+(translation corpora [3]. We therefore build SparseGate on gated recurrence.) Tj
+T*
+ET
+
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 3 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 9 0 R >>
+endobj
+9 0 obj
+<< /Length 1069 >>
+stream
+BT
+/F1 10 Tf
+13 TL
+72 720 Td
+/F2 12 Tf
+(2 Results) Tj
+/F1 10 Tf
+T*
+T*
+(SparseGate reaches 31.2 BLEU on our held-out test set, the best result reported to date for) Tj
+T*
+(this language pair. All numbers come from a single training run. The improvement is) Tj
+T*
+(significant \(p < 0.05\).) Tj
+T*
+T*
+/F2 12 Tf
+(References) Tj
+/F1 10 Tf
+T*
+T*
+([1] M. Lindqvist and R. Okafor, ìRecurrent attention is necessary for long-range sequence) Tj
+T*
+(transduction,î Journal of Neural Sequence Modeling, vol. 12, no. 3, pp. 211-229, 2019,) Tj
+T*
+(doi:10.99999/jnsm.2019.0312.) Tj
+T*
+T*
+([2] A. Vaswani, N. Shazeer, N. Parmar, J. Uszkoreit, L. Jones, A. N. Gomez, L. Kaiser, and) Tj
+T*
+(I. Polosukhin, ìAttention is all you need,î in Advances in Neural Information Processing) Tj
+T*
+(Systems 30, 2017, arXiv:1706.03762.) Tj
+T*
+T*
+([3] I. Marrowfield and T. Quennell, ìGated recurrent units remain competitive on small) Tj
+T*
+(translation corpora,î in Proceedings of the Fictional Workshop on Low-Resource Translation,) Tj
+T*
+(2021, pp. 14-22, doi:10.99999/flrt.2021.0014.) Tj
+T*
+ET
+
+endstream
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000237 00000 n 
+0000000300 00000 n 
+0000000397 00000 n 
+0000000499 00000 n 
+0000000635 00000 n 
+0000001632 00000 n 
+0000001768 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R /Info 2 0 R >>
+startxref
+2889
+%%EOF
