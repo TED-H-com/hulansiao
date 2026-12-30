@@ -47,6 +47,7 @@ from hulansiao.core.ports import (
     ProgressEvent,
     ProgressSink,
 )
+from hulansiao.core.text import NOT_PAGE_CODECS
 from hulansiao.engines.social_guru.registry import Registry, ToolEntry
 from hulansiao.engines.social_guru.registry_facts import FactRef, sourced_facts
 
@@ -100,13 +101,6 @@ _CONTROL: Final = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 #: Characters no text may contain (lxml refuses them): C0 controls other than tab, line feed
 #: and carriage return, lone surrogates and the noncharacters U+FFFE and U+FFFF.
 _NOT_TEXT: Final = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
-#: Python text codecs no page is written in: idna refuses to replace bad bytes, undefined
-#: decodes nothing, punycode takes time that grows with the square of the page's length, and
-#: UTF-7 and Python's string escapes can give lone surrogates. Python itself refuses to decode
-#: text with its codecs for bytes (base64, zlib, ...) and with rot13.
-_NOT_PAGE_CODECS: Final = frozenset(
-    {"idna", "undefined", "punycode", "utf-7", "unicode-escape", "raw-unicode-escape"}
-)
 _UNREADABLE: Final = "the page could not be read as text; compare it by hand"
 _BOMS: Final = (
     (codecs.BOM_UTF8, "utf-8"),
@@ -179,7 +173,7 @@ def decode(result: FetchResult) -> str:
     the page's own <meta charset>, else UTF-8 (undecodable bytes replaced).
 
     Raises LookupError when that charset names a Python codec no page is written in: one for
-    bytes, rot13, or one of _NOT_PAGE_CODECS.
+    bytes, rot13, or one of core.text.NOT_PAGE_CODECS.
     """
     body = result.body
     for bom, codec in _BOMS:
@@ -206,7 +200,7 @@ def _codec(name: str | None) -> str:
         codec = codecs.lookup(name).name if name else "utf-8"
     except LookupError:
         return "utf-8"
-    if codec in _NOT_PAGE_CODECS:
+    if codec in NOT_PAGE_CODECS:
         raise LookupError(f"{codec} is a Python codec, not a charset pages are written in")
     return codec
 

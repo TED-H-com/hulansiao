@@ -24,7 +24,7 @@ import lxml.html
 from lxml import etree
 
 from hulansiao.core.errors import InputError
-from hulansiao.core.text import fold, split_sentences
+from hulansiao.core.text import fold, page_codec, split_sentences
 from hulansiao.engines.news_forensics.lexicon import SPEECH_EN, SPEECH_ZH, TITLES_EN, TITLES_ZH
 from hulansiao.engines.news_forensics.similarity import cjk_ratio
 
@@ -179,13 +179,6 @@ _META_CHARSET: Final = re.compile(
     rb"""<meta[^>]+charset\s*=\s*["']?\s*([A-Za-z0-9_.:-]+)""", re.IGNORECASE
 )
 _CODEC_ALIASES: Final = {"big5": "cp950", "gb2312": "gb18030", "gbk": "gb18030"}
-#: Python text codecs no page is written in: idna refuses to replace bad bytes, undefined
-#: decodes nothing, punycode takes time that grows with the square of the page's length, and
-#: UTF-7 and Python's string escapes can give lone surrogates. Codecs for bytes (base64, zlib,
-#: ...) and rot13 are refused by bytes.decode itself.
-_NOT_PAGE_CODECS: Final = frozenset(
-    {"idna", "undefined", "punycode", "utf-7", "unicode-escape", "raw-unicode-escape"}
-)
 _SEPARATORS: Final = ("|", "｜", " - ", " – ", " — ", "－", " :: ", "_")
 _BYLINE_ZH: Final = re.compile(
     r"(?:記者|編輯|撰文|作者|文[／/]|圖文[／/])\s*([一-鿿]{2,4}(?:[、，,]\s*[一-鿿]{2,4})*)"
@@ -288,24 +281,16 @@ def decode_html(data: bytes, content_type: str | None = None) -> str:
     meta = _META_CHARSET.search(data[:4096])
     for candidate in (header, meta.group(1).decode("ascii", "ignore") if meta else None):
         codec = _codec(candidate)
-        if codec is None:
-            continue
-        try:
+        if codec is not None:
             return data.decode(codec, errors="replace")
-        except LookupError:  # a codec for bytes (base64, zlib, ...) or rot13
-            continue
     return data.decode("utf-8", errors="replace")
 
 
 def _codec(name: str | None) -> str | None:
     if not name:
         return None
-    name = _CODEC_ALIASES.get(name.strip().lower(), name.strip().lower())
-    try:
-        codec = codecs.lookup(name).name
-    except LookupError:
-        return None
-    return None if codec in _NOT_PAGE_CODECS else codec
+    name = name.strip().lower()
+    return page_codec(_CODEC_ALIASES.get(name, name))
 
 
 def looks_like_html(text: str) -> bool:

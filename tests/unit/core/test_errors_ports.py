@@ -79,6 +79,16 @@ def test_fetch_result_text(content_type: str | None, encoding: str) -> None:
     assert result.text() == "繁體中文"
 
 
+@pytest.mark.parametrize(
+    "charset", ["base64", "rot13", "idna", "undefined", "punycode", "utf-7", "unicode_escape"]
+)
+def test_fetch_result_text_reads_a_codec_no_page_is_written_in_as_utf8(charset: str) -> None:
+    body = "<p>繁體中文 +ADw-b+AD4- \\ud800</p>".encode()
+    headers = {"content-type": f"text/html; charset={charset}"}
+    result = FetchResult("https://example.org", 200, headers, body, INSTANT)
+    assert result.text() == body.decode("utf-8")
+
+
 def test_cancel_token_raises_with_reason() -> None:
     token = CancelToken()
     initially_cancelled = token.cancelled

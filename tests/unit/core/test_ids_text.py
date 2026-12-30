@@ -8,7 +8,7 @@ import pytest
 
 from hulansiao.core.ids import finding_id, report_id, sha256_hex
 from hulansiao.core.ports import FixedClock
-from hulansiao.core.text import fold, split_sentences, truncate
+from hulansiao.core.text import fold, page_codec, split_sentences, truncate
 
 CLOCK = FixedClock(datetime(2026, 1, 1, tzinfo=UTC))
 
@@ -97,3 +97,30 @@ def test_blank_line_runs_split_in_linear_time(gap: str) -> None:
 )
 def test_truncate_only_when_needed(text: str, expected: str) -> None:
     assert truncate(text, limit=4) == expected
+
+
+@pytest.mark.parametrize(
+    ("charset", "codec"),
+    [
+        ("UTF-8", "utf-8"),
+        (' "big5" ', "big5"),
+        ("Shift_JIS", "shift_jis"),
+        ("latin1", "iso8859-1"),
+        (None, None),
+        ("", None),
+        ("nonsense", None),
+        ("base64", None),
+        ("zlib", None),
+        ("rot13", None),
+        ("idna", None),
+        ("undefined", None),
+        ("punycode", None),
+        ("utf-7", None),
+        ("unicode_escape", None),
+        ("raw_unicode_escape", None),
+    ],
+)
+def test_page_codec_accepts_only_charsets_pages_are_written_in(
+    charset: str | None, codec: str | None
+) -> None:
+    assert page_codec(charset) == codec

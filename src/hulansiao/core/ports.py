@@ -15,6 +15,7 @@ from typing import Literal, Protocol, runtime_checkable
 
 from hulansiao.core.errors import AuditCancelledError
 from hulansiao.core.models import AuditReport
+from hulansiao.core.text import page_codec
 
 # --------------------------------------------------------------------------- clock
 
@@ -104,16 +105,17 @@ class FetchResult:
         return 200 <= self.status < 300
 
     def text(self) -> str:
-        charset = "utf-8"
+        """The body in the charset the server names, else UTF-8; undecodable bytes replaced.
+
+        A charset no page is written in (see core.text.page_codec) counts as none.
+        """
+        declared = None
         content_type = self.headers.get("content-type", "")
         for part in content_type.split(";"):
             key, _, value = part.strip().partition("=")
             if key.lower() == "charset" and value:
-                charset = value.strip("\"'")
-        try:
-            return self.body.decode(charset, errors="replace")
-        except LookupError:
-            return self.body.decode("utf-8", errors="replace")
+                declared = value
+        return self.body.decode(page_codec(declared) or "utf-8", errors="replace")
 
 
 @runtime_checkable

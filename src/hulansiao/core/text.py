@@ -2,9 +2,18 @@
 
 from __future__ import annotations
 
+import codecs
 import re
 import unicodedata
 from dataclasses import dataclass
+from typing import Final
+
+#: Python text codecs no web page is written in: idna refuses to replace bad bytes, undefined
+#: decodes nothing, punycode takes time that grows with the square of the input's length, and
+#: UTF-7 and Python's string escapes rewrite what a page says and can give lone surrogates.
+NOT_PAGE_CODECS: Final = frozenset(
+    {"idna", "undefined", "punycode", "utf-7", "unicode-escape", "raw-unicode-escape"}
+)
 
 # The bullet lookahead stays on its own line ([^\S\n]): scanning on through a run of blank
 # lines from every newline in it would take time quadratic in the length of the run.
@@ -60,3 +69,22 @@ def agree(n: int, singular: str, plural: str) -> str:
 def truncate(text: str, limit: int = 240) -> str:
     text = text.strip()
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def page_codec(charset: str | None) -> str | None:
+    """The Python codec for a charset a page or a server declares; None when it declares none,
+    one Python does not know, a codec for bytes (base64, zlib, ...), rot13, or one of
+    NOT_PAGE_CODECS. Callers then read the page as UTF-8 or refuse it."""
+    name = (charset or "").strip().strip("\"'").strip()
+    if not name:
+        return None
+    try:
+        codec = codecs.lookup(name).name
+        if codec in NOT_PAGE_CODECS:
+            return None
+        # LookupError for a codec that does not turn bytes into text (empty input skips the
+        # check, so one byte is decoded).
+        b"a".decode(codec, errors="replace")
+    except (LookupError, UnicodeError):
+        return None
+    return codec
