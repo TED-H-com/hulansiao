@@ -23,9 +23,11 @@ from hulansiao.engines.base import (
     read_target_bytes,
 )
 from hulansiao.engines.pptx_forensics.benchmark import benchmark_findings
+from hulansiao.engines.pptx_forensics.crops import crop_findings
 from hulansiao.engines.pptx_forensics.cross_slide import cross_slide_findings
 from hulansiao.engines.pptx_forensics.deck import Deck, read_deck
 from hulansiao.engines.pptx_forensics.dual_track import dual_track_findings
+from hulansiao.engines.pptx_forensics.embedded import embedded_findings
 from hulansiao.engines.pptx_forensics.facts import FactTable, extract_facts
 from hulansiao.engines.pptx_forensics.metric_switch import metric_switch_findings
 from hulansiao.engines.pptx_forensics.pagination import hidden_slide_findings, pagination_findings
@@ -57,6 +59,8 @@ DETECTORS: Final[tuple[tuple[str, str, Detector], ...]] = (
     ("pptx.cross_slide", "reconciling figures across slides", cross_slide_findings),
     ("pptx.status", "checking store statuses", status_findings),
     ("pptx.metric_switch", "checking revenue and GMV labels", metric_switch_findings),
+    ("pptx.embedded", "comparing charts with their embedded workbooks", embedded_findings),
+    ("pptx.crop", "checking cropped pictures", crop_findings),
 )
 
 FINANCIAL_TERMS: Final = tuple(
