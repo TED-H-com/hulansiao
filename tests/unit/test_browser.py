@@ -42,6 +42,9 @@ _BROWSER_LIKE = """
 import importlib.abc, json, sys
 from datetime import UTC, datetime
 
+# What the interpreter loaded before this script ran is not the facade's: site, and the
+# sitecustomize some systems install (Ubuntu's own Python has one).
+STARTUP = set(sys.modules)
 ALLOWED = set(json.loads(sys.argv[1]))
 
 class NotShipped(importlib.abc.MetaPathFinder):
@@ -60,7 +63,8 @@ with open(sys.argv[2], "rb") as handle:
     data = handle.read()
 out = audit_pptx(data, "deck.pptx", clock=FixedClock(datetime(2026, 12, 30, 12, tzinfo=UTC)))
 # Cython-compiled extensions (lxml) register "cython_runtime" and "_cython_*" themselves.
-modules = {n.partition(".")[0] for n in sys.modules if not n.startswith("_")} - {"cython_runtime"}
+loaded = set(sys.modules) - STARTUP
+modules = {n.partition(".")[0] for n in loaded if not n.startswith("_")} - {"cython_runtime"}
 print(json.dumps({
     "status": out["status"],
     "score": json.loads(out["json"])["score"]["value"] if out["status"] == "ok" else None,

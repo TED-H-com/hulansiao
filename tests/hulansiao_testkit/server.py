@@ -11,6 +11,7 @@ import time
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 import httpx
 
@@ -30,12 +31,22 @@ class RunningServer:
     log_path: Path
 
 
+#: Variables that make typer or rich style output that is not going to a terminal: typer
+#: forces a terminal under GitHub Actions, and the escape codes then split words in stderr.
+TERMINAL_FORCING: Final = frozenset(
+    {"GITHUB_ACTIONS", "FORCE_COLOR", "PY_COLORS", "TTY_COMPATIBLE", "TTY_INTERACTIVE"}
+)
+
+
 def isolated_env(workdir: Path, extra: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The current environment minus the developer's own hulansiao config and history."""
+    """The current environment minus the developer's own hulansiao config and history, and
+    minus what would style the output, so a subprocess prints what a user's pipe receives."""
     env = {
         key: value
         for key, value in os.environ.items()
-        if not key.startswith("HULANSIAO_") and not key.endswith("_API_KEY")
+        if not key.startswith("HULANSIAO_")
+        and not key.endswith("_API_KEY")
+        and key not in TERMINAL_FORCING
     }
     env.update(
         {
