@@ -79,9 +79,11 @@ def data_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return home
 
 
-def client_for(runner: Runner | None = None, *, limits: Limits = DEFAULT_LIMITS) -> TestClient:
+def client_for(
+    runner: Runner | None = None, *, limits: Limits = DEFAULT_LIMITS, history: bool = True
+) -> TestClient:
     settings = load_settings(env={"HULANSIAO_HOME": str(_DATA_HOME["path"])})
-    config = WebConfig(settings=settings, limits=limits)
+    config = WebConfig(settings=settings, limits=limits, history=history)
     return TestClient(create_app(config, runner=runner), base_url=BASE)
 
 
@@ -437,3 +439,104 @@ def test_whitespace_only_input_is_refused() -> None:
         response = client.post("/api/audits", data={"target": "   \n"}, headers=CSRF)
         assert response.status_code == 400
         assert response.json()["error"]["hint"].startswith("Paste a URL")
+
+
+# ------------------------------------------------------------------------------ history
+
+
+def audit_upload(client: TestClient, deck_bytes: bytes, name: str) -> dict[str, Any]:
+    response = client.post(
+        "/api/audits", files={"file": (name, deck_bytes, "application/octet-stream")}, headers=CSRF
+    )
+    assert response.status_code == 202, response.text
+    job: dict[str, Any] = response.json()
+    assert read_sse(client, job["links"]["events"])[-1][1] == "done"
+    finished: dict[str, Any] = client.get(job["links"]["self"]).json()
+    return finished
+
+
+def test_finished_audits_are_kept_in_the_history(deck_bytes: bytes, data_home: Path) -> None:
+    with client_for() as client:
+        assert client.get("/api/health").json()["history"] == "on"
+        first = audit_upload(client, deck_bytes, "Q3 deck.pptx")
+        second = audit_upload(client, deck_bytes, "Q4 deck.pptx")
+        listed = client.get("/api/history").json()["reports"]
+        assert [r["id"] for r in listed] == [second["report_id"], first["report_id"]]
+        entry = listed[1]
+        assert entry["display_name"] == "Q3_deck.pptx"
+        assert (entry["score"], entry["band"], entry["finding_count"]) == (75.0, "HYPE", 1)
+        assert entry["links"]["view"] == f"/api/history/{first['report_id']}/view"
+        found = client.get("/api/history", params={"query": "q3"}).json()["reports"]
+        assert [r["id"] for r in found] == [first["report_id"]]
+        page = client.get("/api/history", params={"limit": "1", "offset": "1"}).json()
+        assert [r["id"] for r in page["reports"]] == [first["report_id"]]
+
+        saved = AuditReport.model_validate_json(client.get(entry["links"]["json"]).text)
+        assert saved.id == first["report_id"]
+        assert [f.detector for f in saved.findings] == ["pptx.pagination"]
+        html = client.get(entry["links"]["html"])
+        assert html.headers["content-security-policy"] == REPORT_CSP
+        assert client.get(entry["links"]["md"]).text.startswith("# hulansiao report")
+        assert client.get(entry["links"]["view"]).json()["score"] == 75.0
+        card = client.get(entry["links"]["png"], params={"layout": "portrait"})
+        assert Image.open(BytesIO(card.content)).size[0] < Image.open(BytesIO(card.content)).size[1]
+        assert client.get(f"/api/history/{first['report_id']}/report.pdf").status_code == 400
+
+        deleted = client.delete(entry["links"]["self"], headers=CSRF)
+        assert deleted.json() == {"id": first["report_id"], "deleted": True}
+        assert client.delete(entry["links"]["self"], headers=CSRF).status_code == 404
+        assert client.delete(f"/api/history/{second['report_id']}").status_code == 403
+        assert client.get(entry["links"]["json"]).json()["error"]["code"] == "not_found"
+        assert [r["id"] for r in client.get("/api/history").json()["reports"]] == [
+            second["report_id"]
+        ]
+    assert (data_home / "hulansiao.sqlite3").is_file()
+
+
+@pytest.mark.parametrize(
+    ("params", "message"),
+    [
+        ({"limit": "0"}, "limit must be between 1 and 500"),
+        ({"limit": "501"}, "limit must be between 1 and 500"),
+        ({"offset": "-1"}, "offset must not be negative"),
+        ({"query": "x" * 201}, "the search text is longer than 200 characters"),
+    ],
+)
+def test_history_paging_is_validated(params: dict[str, str], message: str) -> None:
+    with client_for() as client:
+        response = client.get("/api/history", params=params)
+        assert response.status_code == 400
+        assert response.json()["error"]["message"] == message
+
+
+def test_history_off_answers_not_found(deck_bytes: bytes, data_home: Path) -> None:
+    with client_for(history=False) as client:
+        assert client.get("/api/health").json()["history"] == "off"
+        job = audit_upload(client, deck_bytes, "deck.pptx")
+        response = client.get("/api/history")
+        assert response.status_code == 404
+        assert "without --no-history" in response.json()["error"]["hint"]
+        assert client.get(f"/api/history/{job['report_id']}/view").status_code == 404
+    with client_for() as client:
+        assert client.get("/api/history").json() == {"reports": []}
+
+
+def test_unopenable_store_keeps_audits_running(deck_bytes: bytes, data_home: Path) -> None:
+    data_home.mkdir()
+    (data_home / "hulansiao.sqlite3").write_bytes(b"fictional bytes that are not SQLite " * 8)
+    with client_for() as client:
+        assert client.get("/api/health").json()["history"] == "unavailable"
+        job = audit_upload(client, deck_bytes, "deck.pptx")
+        assert job["status"] == "done"
+        response = client.get("/api/history")
+        assert response.status_code == 500
+        error = response.json()["error"]
+        assert error["code"] == "store_error"
+        assert "is damaged" in error["message"]
+        assert "HULANSIAO_HOME" in error["hint"]
+
+
+def test_custom_runners_keep_no_history(report: AuditReport) -> None:
+    with client_for(quick(report)) as client:
+        assert client.get("/api/health").json()["history"] == "off"
+        assert client.get("/api/history").status_code == 404

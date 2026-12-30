@@ -48,6 +48,7 @@ from hulansiao.report.html import render_html
 from hulansiao.report.markdown import render_markdown
 from hulansiao.service.compose import Runtime, open_runtime
 from hulansiao.service.config import LLM_PROVIDERS, Settings
+from hulansiao.store.audits import AuditStore
 from hulansiao.web.jobs import (
     TERMINAL_EVENTS,
     Job,
@@ -337,6 +338,7 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
             "status": "closing" if jobs.closed else "ok",
             "version": __version__,
             "offline": config.settings.offline,
+            "history": history_state(),
             "jobs": {
                 "running": sum(1 for j in listed if j.status is JobStatus.RUNNING),
                 "queued": sum(1 for j in listed if j.status is JobStatus.QUEUED),
@@ -487,6 +489,78 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
         chosen = _layout(layout)
         card = render_card(finished_report(job_id), layout=chosen)
         return Response(card.png, media_type="image/png")
+
+    # --------------------------------------------------------------- audit history
+
+    def history_state() -> str:
+        """on, off (--no-history or a custom runner) or unavailable (the store did not open)."""
+        runtime = service_runner.runtime
+        if runtime is None or not config.history:
+            return "off"
+        return "unavailable" if runtime.service.history is None else "on"
+
+    def history() -> AuditStore:
+        runtime = service_runner.runtime
+        if runtime is not None and runtime.store_error is not None and config.history:
+            raise runtime.store_error
+        if runtime is None or runtime.store is None or runtime.service.history is None:
+            raise NotFoundError(
+                "this server keeps no audit history",
+                hint="Start hulansiao serve without --no-history to keep finished reports.",
+            )
+        return runtime.store
+
+    def saved_report(report_id: str) -> AuditReport:
+        report = history().get_report(report_id)
+        if report is None:
+            raise NotFoundError(f"no saved report with id {report_id}")
+        return report
+
+    def history_links(report_id: str) -> dict[str, str]:
+        base = f"/api/history/{report_id}"
+        return {
+            "self": base,
+            "html": f"{base}/report.html",
+            "json": f"{base}/report.json",
+            "md": f"{base}/report.md",
+            "png": f"{base}/card.png",
+            "view": f"{base}/view",
+        }
+
+    @app.get("/api/history")
+    def list_history(
+        query: str | None = None, limit: str | None = None, offset: str | None = None
+    ) -> dict[str, object]:
+        summaries = history().list_reports(
+            limit=_int_or(limit, 50), offset=_int_or(offset, 0), query=query or None
+        )
+        return {
+            "reports": [
+                {**summary.model_dump(mode="json"), "links": history_links(summary.id)}
+                for summary in summaries
+            ]
+        }
+
+    @app.get("/api/history/{report_id}/report.{fmt}")
+    def history_report(report_id: str, fmt: str) -> Response:
+        if fmt not in REPORT_FORMATS:
+            raise InputError(f"unknown report format {fmt!r}", hint="Use html, json or md.")
+        return _render(saved_report(report_id), fmt)
+
+    @app.get("/api/history/{report_id}/view")
+    def history_view(report_id: str) -> JSONResponse:
+        return JSONResponse(report_view(saved_report(report_id)))
+
+    @app.get("/api/history/{report_id}/card.png")
+    def history_card(report_id: str, layout: str = "landscape") -> Response:
+        card = render_card(saved_report(report_id), layout=_layout(layout))
+        return Response(card.png, media_type="image/png")
+
+    @app.delete("/api/history/{report_id}")
+    def delete_history(report_id: str) -> dict[str, object]:
+        if not history().delete_report(report_id):
+            raise NotFoundError(f"no saved report with id {report_id}")
+        return {"id": report_id, "deleted": True}
 
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
 

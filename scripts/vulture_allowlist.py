@@ -38,8 +38,5 @@ numbers.ratio
 options.service_url
 from hulansiao.store import audits as store_audits  # noqa: E402
 
-store_audits.AuditStore.get_report
-store_audits.AuditStore.list_reports
-store_audits.AuditStore.delete_report
 store_audits.AuditStore.purge_cache
 store_audits.AuditStore.stats
