@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import stat
 import sys
 from pathlib import Path
@@ -10,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from hulansiao.engines.repo_forensics.gitinfo import (
+    GitInfo,
     GitMetadataError,
     _failure,
     blob_oid,
@@ -145,6 +147,177 @@ def test_gitfile_inside_root_and_linked_worktree_are_followed(tmp_path: Path) ->
     (inner / ".git").rename(inner / "store")
     (inner / ".git").write_text("gitdir: store\n", encoding="utf-8")
     assert locate_git_dir(inner) == (inner / "store").resolve()
+
+
+#: A commit of another repository on the auditor's disk, which no audit of a folder may read.
+PRIVATE_SUBJECT = "Confidential: Larkspan merger draft v2"
+OTHER_REPOSITORY_NOTE = (
+    "the .git directory refers to another repository, so git history was not inspected"
+)
+BORROWED_NOTE = (
+    "the .git directory borrows objects from another repository, so git history was not inspected"
+)
+LINKS_NOTE = (
+    "the .git directory holds symbolic links or folders that cannot be listed, so git history "
+    "was not inspected"
+)
+
+
+def _private_repo(root: Path) -> str:
+    return make_repo(root, {"terms.md": "Larkspan merger notes\n"}, message=PRIVATE_SUBJECT)
+
+
+def _head_only_git_dir(git_dir: Path) -> None:
+    """A git directory that holds HEAD and nothing else of its own."""
+    git_dir.mkdir(parents=True)
+    (git_dir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+
+
+def _nothing_read(info: GitInfo, tmp_path: Path) -> None:
+    assert not info.available
+    assert info.head is None
+    assert info.commits == ()
+    assert dict(info.blobs) == {}
+    assert str(tmp_path) not in info.note
+
+
+@pytest.mark.parametrize("layout", ["absolute", "relative", "worktree-shaped"])
+def test_commondir_naming_another_repository_is_not_followed(tmp_path: Path, layout: str) -> None:
+    """git reads objects and refs from the directory a commondir file names."""
+    private = tmp_path / "private"
+    _private_repo(private)
+    if layout == "absolute":
+        root = tmp_path / "audited"
+        git_dir = root / ".git"
+        pointer = str(private / ".git")
+    elif layout == "relative":  # the folder was unpacked inside one of the auditor's repositories
+        root = private / "inbox" / "audited"
+        git_dir = root / ".git"
+        pointer = "../../../.git"
+    else:  # a gitfile naming <common>/worktrees/<name> inside the folder, but another common dir
+        root = tmp_path / "audited"
+        git_dir = root / "meta" / "worktrees" / "drop"
+        write_files(root, {".git": "gitdir: meta/worktrees/drop\n"})
+        pointer = str(private / ".git")
+    write_files(root, {"app.py": "def main():\n    return 1\n"})
+    _head_only_git_dir(git_dir)
+    (git_dir / "commondir").write_text(f"{pointer}\n", encoding="utf-8")
+    info = read_git_info(root)
+    _nothing_read(info, tmp_path)
+    assert info.note == OTHER_REPOSITORY_NOTE
+
+
+@pytest.mark.parametrize("name", ["alternates", "http-alternates"])
+def test_objects_borrowed_from_another_repository_are_not_read(tmp_path: Path, name: str) -> None:
+    """An alternates file adds another repository's objects; a ref then names its commit."""
+    private = tmp_path / "private"
+    private_head = _private_repo(private)
+    root = tmp_path / "audited"
+    make_repo(root, {"app.py": "def main():\n    return 1\n"}, message="Add the app")
+    info_dir = root / ".git" / "objects" / "info"
+    info_dir.mkdir(parents=True, exist_ok=True)
+    (info_dir / name).write_text(f"{private / '.git' / 'objects'}\n", encoding="utf-8")
+    (root / ".git" / "refs" / "heads" / "main").write_text(f"{private_head}\n", encoding="utf-8")
+    info = read_git_info(root)
+    _nothing_read(info, tmp_path)
+    assert info.note == BORROWED_NOTE
+
+
+def _replace_with_link(path: Path, target: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+    path.symlink_to(target)
+
+
+@pytest.mark.parametrize(
+    "links",
+    [
+        ("objects", "refs"),
+        ("objects", "packed-refs"),
+        ("objects/pack", "refs/heads/main"),
+    ],
+)
+def test_symbolic_links_inside_the_git_directory_are_not_followed(
+    tmp_path: Path, links: tuple[str, ...]
+) -> None:
+    """Links to another repository's objects and refs would make git read its history."""
+    private = tmp_path / "private"
+    _private_repo(private)
+    git(private, "repack", "-a", "-d", "-q")
+    if "packed-refs" in links:
+        git(private, "pack-refs", "--all")
+    root = tmp_path / "audited"
+    make_repo(root, {"app.py": "def main():\n    return 1\n"}, message="Add the app")
+    if "packed-refs" in links:  # the loose ref would win over packed-refs
+        (root / ".git" / "refs" / "heads" / "main").unlink()
+    for name in links:
+        _replace_with_link(root / ".git" / name, private / ".git" / name)
+    info = read_git_info(root)
+    _nothing_read(info, tmp_path)
+    assert info.note == LINKS_NOTE
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0, reason="needs POSIX permissions that bind"
+)
+def test_links_in_folders_that_cannot_be_listed_are_not_trusted(tmp_path: Path) -> None:
+    """git opens a loose object by name, so it follows a link that a listing cannot see."""
+    private = tmp_path / "private"
+    private_head = _private_repo(private)
+    root = tmp_path / "audited"
+    make_repo(root, {"app.py": "def main():\n    return 1\n"}, message="Add the app")
+    objects = root / ".git" / "objects"
+    fanout = sorted({p.parent.name for p in (private / ".git" / "objects").glob("??/*")})
+    for name in fanout:
+        (objects / name).mkdir(exist_ok=True)
+        for loose in (private / ".git" / "objects" / name).iterdir():
+            (objects / name / loose.name).symlink_to(loose)
+    (root / ".git" / "refs" / "heads" / "main").write_text(f"{private_head}\n", encoding="utf-8")
+    for name in fanout:
+        (objects / name).chmod(0o111)
+    try:
+        info = read_git_info(root)
+    finally:
+        for name in fanout:
+            (objects / name).chmod(0o755)
+    _nothing_read(info, tmp_path)
+    assert info.note == LINKS_NOTE
+
+
+@pytest.mark.parametrize("pointer", [b"../\x00/x\n", b"../../missing\n", b"x" * 5000, None])
+def test_commondir_garbage_is_refused(tmp_path: Path, pointer: bytes | None) -> None:
+    root = tmp_path / "audited"
+    make_repo(root, {"app.py": "def main():\n    return 1\n"})
+    entry = root / ".git" / "commondir"
+    if pointer is None:
+        os.mkfifo(entry)  # never opened for reading: a FIFO would block it
+    else:
+        entry.write_bytes(pointer)
+    info = read_git_info(root)
+    _nothing_read(info, tmp_path)
+    assert info.note == OTHER_REPOSITORY_NOTE
+
+
+def test_gitfile_into_the_folder_and_its_own_worktree_layout_keep_their_history(
+    tmp_path: Path,
+) -> None:
+    inner = tmp_path / "inner"
+    head = make_repo(inner, {"a.txt": "y\n"})
+    (inner / ".git").rename(inner / "store")
+    (inner / ".git").write_text("gitdir: store\n", encoding="utf-8")
+    info = read_git_info(inner)
+    assert info.available
+    assert info.head == head
+
+    nested = tmp_path / "nested"
+    main_head = make_repo(nested / "main", {"a.txt": "z\n"})
+    git(nested / "main", "worktree", "add", "--quiet", "--detach", str(nested / "side"))
+    (nested / ".git").write_text("gitdir: main/.git/worktrees/side\n", encoding="utf-8")
+    info = read_git_info(nested)
+    assert info.available
+    assert info.head == main_head
 
 
 def test_gitfile_garbage_is_rejected(tmp_path: Path) -> None:

@@ -147,6 +147,29 @@ def test_service_audits_a_git_repository(tmp_path: Path) -> None:
     assert report.findings
 
 
+@pytest.mark.skipif(not git_available(), reason="git is not installed")
+def test_another_repository_named_by_the_git_directory_stays_out_of_the_report(
+    tmp_path: Path,
+) -> None:
+    """A folder unpacked inside the auditor's own repository names it through .git/commondir."""
+    own = tmp_path / "own-work"
+    make_repo(own, {"pay.md": "bands\n"}, message="Private: Larkspan salary bands 2027")
+    root = own / "inbox" / "ledgerly"
+    write_files(root, FILES)
+    (root / ".git").mkdir()
+    (root / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (root / ".git" / "commondir").write_text("../../../.git\n", encoding="utf-8")
+    outcome = AuditService(clock=CLOCK).audit_outcome(route(str(root)))
+    assert "Larkspan" not in outcome.report.model_dump_json()
+    assert outcome.material is not None
+    assert [d.doc_id for d in outcome.material.documents] == ["readme", "listing"]
+    assert "git HEAD" not in outcome.report.notices[0]
+    assert (
+        "Git metadata: the .git directory refers to another repository, so git history was not "
+        "inspected." in outcome.report.notices
+    )
+
+
 def test_service_passes_the_cloner_adapter(tmp_path: Path) -> None:
     source = tmp_path / "source"
     write_files(source, FILES)

@@ -7,7 +7,12 @@ which overrides the repository's own config. The environment is rebuilt from scr
 temporary HOME, no system or global config, no pager, no prompts, no replace refs and no
 lazy fetch. The .git entry must be a directory inside the audited root, or a linked-worktree
 gitfile whose back-pointer names this root; a symlink or a gitfile that points anywhere else
-is not followed, so an audited folder cannot make the audit read another repository.
+is not followed, so an audited folder cannot make the audit read another repository. The
+same holds inside the git directory: git is told the one common directory to read objects and
+refs from (GIT_COMMON_DIR), so a commondir file cannot name another one, and a git directory
+that borrows objects through objects/info/alternates, or holds a symbolic link (or a folder
+that cannot be listed) at HEAD, packed-refs or anywhere under objects/, refs/ or reftable/, is
+not read at all.
 """
 
 from __future__ import annotations
@@ -48,6 +53,13 @@ HARDENING: Final = (
 )
 _REGULAR_MODES: Final = frozenset({"100644", "100755"})
 _FIELD = "\x1f"
+#: Files that add another repository's objects to this one's.
+_ALTERNATES: Final = ("objects/info/alternates", "objects/info/http-alternates")
+#: Where git looks up HEAD, refs and objects; none of them may be or hold a symbolic link.
+_LINK_FREE: Final = ("HEAD", "packed-refs", "objects", "refs", "reftable")
+_OTHER_REPOSITORY: Final = (
+    "the .git directory refers to another repository, so git history was not inspected"
+)
 
 
 @dataclass(frozen=True)
@@ -136,14 +148,72 @@ def _linked_git_dir(root: Path, gitfile: Path) -> Path:
     )
 
 
+def _common_dir(root: Path, git_dir: Path) -> Path:
+    """The directory git reads objects and refs from for git_dir, or GitMetadataError.
+
+    That is git_dir itself, or for a linked worktree (<common>/worktrees/<name>) the <common>
+    its commondir file names; a git directory inside root must keep it inside root too. Objects
+    borrowed through alternates, and symbolic links where git looks up HEAD, refs and objects,
+    are refused, since either one would make git read another repository.
+    """
+    common = git_dir
+    entry = git_dir / "commondir"
+    if os.path.lexists(entry):
+        data = read_regular(entry, GITFILE_MAX_BYTES)
+        if data is None:
+            raise GitMetadataError(_OTHER_REPOSITORY)
+        pointer = Path(data.decode("utf-8", "replace").rstrip("\r\n"))
+        try:
+            common = (git_dir / pointer).resolve(strict=True)
+        except (OSError, RuntimeError, ValueError) as exc:  # ValueError: a NUL byte
+            raise GitMetadataError(_OTHER_REPOSITORY) from exc
+        worktrees = git_dir.parent
+        linked = worktrees.name == "worktrees" and common == worktrees.parent
+        inside = common.is_relative_to(root) or not git_dir.is_relative_to(root)
+        if common != git_dir and not (linked and inside):
+            raise GitMetadataError(_OTHER_REPOSITORY)
+    if any(os.path.lexists(common / name) for name in _ALTERNATES):
+        raise GitMetadataError(
+            "the .git directory borrows objects from another repository, so git history was "
+            "not inspected"
+        )
+    if any(_holds_link(folder / name) for folder in {git_dir, common} for name in _LINK_FREE):
+        raise GitMetadataError(
+            "the .git directory holds symbolic links or folders that cannot be listed, so git "
+            "history was not inspected"
+        )
+    return common
+
+
+def _holds_link(top: Path) -> bool:
+    """Whether top, or anything in the directory tree under it, is a symbolic link. A folder
+    that cannot be listed counts as one, since git may still open files in it by name."""
+    if os.path.islink(top):
+        return True
+    pending = [os.fspath(top)] if os.path.isdir(top) else []
+    while pending:
+        try:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    if entry.is_symlink():
+                        return True
+                    if entry.is_dir(follow_symlinks=False):
+                        pending.append(entry.path)
+        except OSError:
+            return True
+    return False
+
+
 def read_git_info(root: Path, *, git: str = "git", timeout: float = GIT_TIMEOUT_S) -> GitInfo:
     """Collect HEAD, history depth, tags and blob ids; never raises for git problems."""
+    root = Path(os.path.realpath(root))
     try:
         git_dir = locate_git_dir(root)
+        common_dir = _common_dir(root, git_dir)
     except GitMetadataError as exc:
         return GitInfo(available=False, note=str(exc))
     with tempfile.TemporaryDirectory(prefix="hulansiao-git-") as home:
-        runner = _Runner(git, git_dir, home, timeout)
+        runner = _Runner(git, git_dir, common_dir, home, timeout)
         try:
             return _collect(runner)
         except GitMetadataError as exc:
@@ -214,6 +284,7 @@ def _blobs(listing: bytes) -> dict[str, str]:
 class _Runner:
     git: str
     git_dir: Path
+    common_dir: Path
     home: str
     timeout: float
 
@@ -224,7 +295,7 @@ class _Runner:
         try:
             done = subprocess.run(
                 [*argv, *args],
-                env=_env(self.home),
+                env=_env(self.home, self.common_dir),
                 cwd=self.home,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
@@ -261,13 +332,14 @@ def _failure(stderr: bytes) -> str:
     return "git could not read the repository history"
 
 
-def _env(home: str) -> dict[str, str]:
+def _env(home: str, common_dir: Path) -> dict[str, str]:
     return {
         "PATH": os.environ.get("PATH", os.defpath),
         "HOME": home,
         "XDG_CONFIG_HOME": home,
         "LC_ALL": "C",
         "LANG": "C",
+        "GIT_COMMON_DIR": str(common_dir),
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_ATTR_NOSYSTEM": "1",
