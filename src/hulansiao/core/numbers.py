@@ -132,6 +132,7 @@ _PERIOD = re.compile(
       | 全年
       | (?<![a-z])(?P<en_start>{_EN_MONTH}){_TO}(?P<en_end>{_EN_MONTH})(?![a-z])
         (?:\s+(?P<en_year>{_YEAR})(?![0-9年/]))?
+      | (?<![a-z])(?P<en_month>{_EN_MONTH})\.?,?\s+(?P<month_year>{_YEAR})(?![0-9年/])
       | (?<![a-z])(?:(?P<q_year>{_YEAR})\s*)?
         (?:Q(?P<quarter>[1-4])(?:{_TO}Q(?P<last_quarter>[1-4]))?|H(?P<half>[12]))
         (?![0-9a-z])(?:\s+(?P<after_year>{_YEAR})(?![0-9年/]))?
@@ -147,6 +148,7 @@ def _period(text: str, match: re.Match[str]) -> Period | None:
         groups["year"]
         or groups["slash_year"]
         or groups["en_year"]
+        or groups["month_year"]
         or groups["q_year"]
         or groups["after_year"]
     )
@@ -178,6 +180,8 @@ def _period(text: str, match: re.Match[str]) -> Period | None:
     elif groups["en_start"]:
         start_month = _MONTH_NUMBERS[groups["en_start"][:3].lower()]
         end_month = _MONTH_NUMBERS[groups["en_end"][:3].lower()]
+    elif groups["en_month"]:
+        start_month = end_month = _MONTH_NUMBERS[groups["en_month"][:3].lower()]
     elif groups["quarter"]:
         start_month = 3 * int(groups["quarter"]) - 2
         end_month = 3 * int(groups["last_quarter"] or groups["quarter"])
@@ -188,11 +192,26 @@ def _period(text: str, match: re.Match[str]) -> Period | None:
     return Period(year, start_month, end_month, start_day, end_day, text[start:end], start, end)
 
 
+_LONE_EN_MONTH = re.compile(rf"{_EN_MONTH}\.?", re.IGNORECASE | re.ASCII)
+
+
 def parse_periods(text: str) -> list[Period]:
-    """Return reporting periods in source order."""
+    """Return reporting periods in source order.
+
+    A text that is nothing but an English month name ("Sep", "September") is that month,
+    as in a table's column header. Inside prose a month name needs a year ("Sep 2025"),
+    because words such as "may" and "march" are ambiguous there.
+    """
+    normalized = normalize_width(text)
+    lone = normalized.strip()
+    if _LONE_EN_MONTH.fullmatch(lone):
+        month = _MONTH_NUMBERS[lone[:3].lower()]
+        start = len(normalized) - len(normalized.lstrip())
+        end = start + len(lone)
+        return [Period(None, month, month, None, None, text[start:end], start, end)]
     return [
         period
-        for match in _PERIOD.finditer(normalize_width(text))
+        for match in _PERIOD.finditer(normalized)
         if (period := _period(text, match)) is not None
     ]
 

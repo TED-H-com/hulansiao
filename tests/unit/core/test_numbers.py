@@ -418,6 +418,10 @@ def test_date_next_to_quantity(date: str) -> None:
         ("Q2 2026", 2026, 4, 6, 3),
         ("9月", None, 9, 9, 1),
         ("2026年9月", 2026, 9, 9, 1),
+        ("Sep 2025", 2025, 9, 9, 1),
+        ("Sept. 2025", 2025, 9, 9, 1),
+        ("September, 2026", 2026, 9, 9, 1),
+        ("MAY 2026", 2026, 5, 5, 1),
         ("全年", None, 1, 12, 12),
         ("2026年全年", 2026, 1, 12, 12),
     ],
@@ -461,9 +465,26 @@ def test_days(
     assert parse_quantities(text) == []
 
 
-@pytest.mark.parametrize("text", ["", "1H26", "13月", "0月", "Q5", "H3", "2026年", "12 stores"])
+@pytest.mark.parametrize(
+    "text",
+    ["", "1H26", "13月", "0月", "Q5", "H3", "2026年", "12 stores", "Sep sales", "may 2x by 2026"],
+)
 def test_no_period(text: str) -> None:
     assert parse_periods(text) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "month"), [("Sep", 9), (" Sept. ", 9), ("MAY", 5), ("december", 12)]
+)
+def test_a_text_that_is_only_an_english_month_is_that_month(text: str, month: int) -> None:
+    (period,) = parse_periods(text)
+    assert (period.year, period.start_month, period.end_month, period.months) == (
+        None,
+        month,
+        month,
+        1,
+    )
+    assert text[period.start : period.end] == period.raw == text.strip()
 
 
 def test_mixed_text() -> None:
