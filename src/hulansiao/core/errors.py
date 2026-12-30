@@ -44,6 +44,20 @@ class LimitExceededError(InputError):
     http_status = 413
 
 
+class NotFoundError(InputError):
+    """A referenced record (audit, report, job) does not exist or has expired."""
+
+    code = "not_found"
+    http_status = 404
+
+
+class NotReadyError(InputError):
+    """The record exists but is not in a state that allows the request yet."""
+
+    code = "not_ready"
+    http_status = 409
+
+
 class UnsafeInputError(InputError):
     """The input uses a construct that is never legitimate here (XML entities, path escapes)."""
 
@@ -78,6 +92,13 @@ class UpstreamError(NetworkError):
 
 class LLMError(UpstreamError):
     code = "llm_error"
+
+
+class BusyError(HulansiaoError):
+    """The service is shutting down or already has as much queued work as it accepts."""
+
+    code = "busy"
+    http_status = 503
 
 
 class AuditCancelledError(HulansiaoError):

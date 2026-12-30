@@ -1,0 +1,475 @@
+"""Local web app: REST + Server-Sent Events + WebSocket over the audit service, and the UI.
+
+Loopback by default. Every request must carry an allowed Host header (DNS-rebinding guard);
+state-changing requests must be same-origin and carry `X-Hulansiao: 1` (CSRF guard: the
+custom header forces a CORS preflight that this server never approves) and declare a
+Content-Length within the upload limit. Uploaded files are written to a private temporary
+directory; text input never names a server-side path.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import re
+import shutil
+import tempfile
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from importlib.resources import files
+from pathlib import Path
+from typing import Annotated, Final
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, File, Form, Header, Request, UploadFile, WebSocket
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+from starlette.websockets import WebSocketDisconnect
+
+from hulansiao import __version__
+from hulansiao.core.errors import (
+    HulansiaoError,
+    InputError,
+    LimitExceededError,
+    NotFoundError,
+    NotReadyError,
+)
+from hulansiao.core.limits import DEFAULT_LIMITS, Limits
+from hulansiao.core.models import AuditReport
+from hulansiao.core.router import Target, route
+from hulansiao.report.card import Layout, render_card
+from hulansiao.report.html import render_html
+from hulansiao.report.markdown import render_markdown
+from hulansiao.service.audit import AuditService
+from hulansiao.service.config import LLM_PROVIDERS, Settings, engine_options
+from hulansiao.web.jobs import (
+    TERMINAL_EVENTS,
+    Job,
+    JobManager,
+    JobProgress,
+    JobStatus,
+    Runner,
+)
+from hulansiao.web.view import report_view
+
+DEFAULT_ALLOWED_HOSTS: Final = ("127.0.0.1", "localhost", "::1")
+UNSAFE_METHODS: Final = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+CSRF_HEADER: Final = "x-hulansiao"
+UI_CSP: Final = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
+    "connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; "
+    "form-action 'self'; frame-ancestors 'self'"
+)
+REPORT_CSP: Final = (
+    "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; "
+    "form-action 'none'; frame-ancestors 'self'; sandbox"
+)
+SECURITY_HEADERS: Final = (
+    ("x-content-type-options", "nosniff"),
+    ("referrer-policy", "no-referrer"),
+    ("content-security-policy", UI_CSP),
+    ("cache-control", "no-store"),
+)
+#: Room for multipart framing and the small text fields around an uploaded file.
+FORM_OVERHEAD_BYTES: Final = 1024 * 1024
+REPORT_FORMATS: Final = ("html", "json", "md")
+_SAFE_NAME = re.compile(r"[^A-Za-z0-9._\-一-鿿]+")
+_URL_PATH = re.compile(r"^https?:/", re.IGNORECASE)
+POLL_S: Final = 0.2
+KEEPALIVE_S: Final = 15.0
+
+
+@dataclass(frozen=True)
+class WebConfig:
+    settings: Settings
+    allowed_hosts: tuple[str, ...] = DEFAULT_ALLOWED_HOSTS
+    max_workers: int = 2
+    limits: Limits = DEFAULT_LIMITS
+
+
+def host_of(header: str) -> str:
+    """Host without port; handles bracketed IPv6 ("[::1]:8790" -> "::1")."""
+    value = header.strip().lower()
+    if value.startswith("["):
+        return value[1 : value.find("]")] if "]" in value else value
+    return value.rsplit(":", 1)[0] if value.count(":") == 1 else value
+
+
+def _refuse(message: str, status: int = 403, code: str = "forbidden") -> JSONResponse:
+    return JSONResponse({"error": {"code": code, "message": message, "hint": ""}}, status)
+
+
+class SecurityMiddleware:
+    """Host allowlist, same-origin + custom header for unsafe requests, a declared request
+    size cap, and security headers on every response.
+
+    Pure ASGI (not BaseHTTPMiddleware) so streamed responses such as SSE pass straight
+    through and client disconnects stay visible to the endpoint.
+    """
+
+    def __init__(self, app: ASGIApp, allowed_hosts: Sequence[str], max_body: int) -> None:
+        self.app = app
+        self.allowed = frozenset(h.lower().strip("[]") for h in allowed_hosts)
+        self.max_body = max_body
+
+    def refusal(self, scope: Scope, headers: Headers) -> JSONResponse | None:
+        host_header = headers.get("host", "")
+        if host_of(host_header) not in self.allowed:
+            return _refuse("invalid Host header")
+        websocket = scope["type"] == "websocket"
+        if not websocket and scope.get("method") not in UNSAFE_METHODS:
+            return None
+        origin = headers.get("origin")
+        if origin is not None and urlsplit(origin).netloc.lower() != host_header.lower():
+            return _refuse("cross-origin request refused")
+        if websocket:
+            return None
+        if headers.get(CSRF_HEADER) != "1":
+            return _refuse(f"missing {CSRF_HEADER}: 1 header")
+        length = headers.get("content-length")
+        if length is None:
+            if "transfer-encoding" in headers:
+                return _refuse("request bodies must declare Content-Length", 411, "length_required")
+            return None
+        if not length.isdigit():
+            return _refuse("invalid Content-Length", 400, "input_error")
+        if int(length) > self.max_body:
+            mb = self.max_body // (1024 * 1024)
+            return _refuse(f"request is larger than {mb} MB", 413, "limit_exceeded")
+        return None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        refusal = self.refusal(scope, Headers(scope=scope))
+        if refusal is not None:
+            if scope["type"] == "websocket":
+                await send({"type": "websocket.close", "code": 1008, "reason": "forbidden"})
+                return
+            await refusal(scope, receive, send)
+            return
+        if scope["type"] == "websocket":
+            await self.app(scope, receive, send)
+            return
+
+        async def secured_send(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for name, value in SECURITY_HEADERS:
+                    if name not in headers:
+                        headers[name] = value
+            await send(message)
+
+        await self.app(scope, receive, secured_send)
+
+
+def safe_filename(name: str) -> str:
+    """A plain file name for an upload: no directories, no leading dots, no odd characters."""
+    base = Path(name.replace("\\", "/")).name.strip().lstrip(".")
+    cleaned = _SAFE_NAME.sub("_", base)[:120].strip("_")
+    return cleaned or "upload.bin"
+
+
+async def _copy_upload(upload: UploadFile, path: Path, limit: int) -> int:
+    size = 0
+    with path.open("wb") as handle:
+        while chunk := await upload.read(1024 * 1024):
+            size += len(chunk)
+            if size > limit:
+                raise LimitExceededError(
+                    f"upload is larger than {limit // (1024 * 1024)} MB",
+                    hint="Audit a smaller file, or run `hulansiao check` locally.",
+                )
+            handle.write(chunk)
+    return size
+
+
+async def save_upload(upload: UploadFile, limit: int) -> tuple[Path, Path]:
+    """Stream an upload into a fresh private directory; returns (directory, file path)."""
+    directory = Path(tempfile.mkdtemp(prefix="hulansiao-upload-"))
+    path = directory / safe_filename(upload.filename or "upload.bin")
+    try:
+        size = await _copy_upload(upload, path, limit)
+    except BaseException:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise
+    if size == 0:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise InputError("the uploaded file is empty")
+    return directory, path
+
+
+def default_runner(settings: Settings, limits: Limits) -> Runner:
+    """Run each job through one shared, stateless AuditService built from the settings."""
+    service = AuditService(limits=limits, options=engine_options(settings))
+
+    def run(job: Job) -> AuditReport:
+        return service.audit_target(job.target, progress=JobProgress(job), cancel=job.cancel)
+
+    return run
+
+
+def _layout(value: str) -> Layout:
+    if value == "landscape":
+        return "landscape"
+    if value == "portrait":
+        return "portrait"
+    raise InputError(f"unknown card layout {value!r}", hint="Use landscape or portrait.")
+
+
+def _render(report: AuditReport, fmt: str) -> Response:
+    if fmt == "html":
+        return Response(
+            render_html(report),
+            media_type="text/html; charset=utf-8",
+            headers={"Content-Security-Policy": REPORT_CSP},
+        )
+    if fmt == "json":
+        return Response(report.model_dump_json(indent=2), media_type="application/json")
+    return Response(render_markdown(report), media_type="text/markdown; charset=utf-8")
+
+
+def _int_or(value: str | None, default: int) -> int:
+    if value is None:
+        return default
+    text = value.strip()
+    return int(text) if text.lstrip("-").isdigit() else default
+
+
+def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
+    """Build the ASGI app. `runner` turns one job into a report (default: the service)."""
+    jobs = JobManager(
+        runner or default_runner(config.settings, config.limits), max_workers=config.max_workers
+    )
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        await asyncio.to_thread(jobs.shutdown, 10.0)
+
+    app = FastAPI(
+        title="hulansiao",
+        version=__version__,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url="/api/openapi.json",
+        lifespan=lifespan,
+    )
+    app.state.jobs = jobs
+    app.add_middleware(
+        SecurityMiddleware,
+        allowed_hosts=config.allowed_hosts,
+        max_body=config.limits.max_input_bytes + FORM_OVERHEAD_BYTES,
+    )
+    static_dir = Path(str(files("hulansiao.web") / "static"))
+    index_html = (static_dir / "index.html").read_text(encoding="utf-8")
+
+    @app.exception_handler(HulansiaoError)
+    async def hulansiao_error(_: Request, exc: HulansiaoError) -> JSONResponse:
+        return JSONResponse({"error": exc.to_dict()}, status_code=exc.http_status)
+
+    def job_or_404(job_id: str) -> Job:
+        job = jobs.get(job_id)
+        if job is None:
+            raise NotFoundError(f"no audit with id {job_id}", hint="It may have expired.")
+        return job
+
+    def finished_report(job_id: str) -> AuditReport:
+        job = job_or_404(job_id)
+        if job.report is None:
+            raise NotReadyError(
+                f"audit {job_id} is {job.status.value}, not done",
+                hint="Wait for the done event.",
+            )
+        return job.report
+
+    def links(job: Job) -> dict[str, str]:
+        base = f"/api/audits/{job.id}"
+        return {
+            "self": base,
+            "events": f"{base}/events",
+            "ws": f"{base}/ws",
+            "html": f"{base}/report.html",
+            "json": f"{base}/report.json",
+            "md": f"{base}/report.md",
+            "png": f"{base}/card.png",
+            "view": f"{base}/view",
+        }
+
+    @app.get("/api/health")
+    def health() -> dict[str, object]:
+        listed = jobs.recent()
+        return {
+            "status": "closing" if jobs.closed else "ok",
+            "version": __version__,
+            "offline": config.settings.offline,
+            "jobs": {
+                "running": sum(1 for j in listed if j.status is JobStatus.RUNNING),
+                "queued": sum(1 for j in listed if j.status is JobStatus.QUEUED),
+            },
+        }
+
+    @app.get("/api/config")
+    def ui_config() -> dict[str, object]:
+        settings = config.settings
+        return {
+            "version": __version__,
+            "offline": settings.offline,
+            "server_llm": settings.llm_provider,
+            "providers": [
+                {
+                    "name": name,
+                    "model": settings.providers[name].model,
+                    "server_key": settings.providers[name].configured,
+                }
+                for name in LLM_PROVIDERS
+                if name in settings.providers
+            ],
+            "max_upload_mb": config.limits.max_input_bytes // (1024 * 1024),
+        }
+
+    @app.post("/api/audits", status_code=202)
+    async def create_audit(
+        target: Annotated[str | None, Form()] = None,
+        file: Annotated[UploadFile | None, File()] = None,
+    ) -> JSONResponse:
+        if file is not None and file.filename:
+            upload_dir, saved = await save_upload(file, config.limits.max_input_bytes)
+            try:
+                routed: Target = route(str(saved))
+                job = jobs.submit(routed, display=saved.name, upload_dir=upload_dir)
+            except HulansiaoError:
+                shutil.rmtree(upload_dir, ignore_errors=True)
+                raise
+        elif target and target.strip():
+            routed = route(target, allow_local=False)
+            job = jobs.submit(routed, display=routed.display_name)
+        else:
+            raise InputError(
+                "nothing to audit", hint="Paste a URL, DOI, arXiv id or text, or drop a file."
+            )
+        return JSONResponse({**job.summary(), "links": links(job)}, status_code=202)
+
+    @app.get("/api/audits")
+    def list_audits() -> dict[str, object]:
+        return {"audits": [{**job.summary(), "links": links(job)} for job in jobs.recent()]}
+
+    @app.get("/api/audits/{job_id}")
+    def get_audit(job_id: str) -> dict[str, object]:
+        job = job_or_404(job_id)
+        return {**job.summary(), "links": links(job)}
+
+    @app.delete("/api/audits/{job_id}")
+    def cancel_audit(job_id: str) -> dict[str, object]:
+        job = job_or_404(job_id)
+        cancelled = jobs.cancel(job_id)
+        return {"id": job.id, "cancelled": cancelled, "status": job.status.value}
+
+    @app.get("/api/audits/{job_id}/events")
+    async def audit_events(
+        job_id: str,
+        request: Request,
+        last_event_id: Annotated[str | None, Header()] = None,
+    ) -> StreamingResponse:
+        job = job_or_404(job_id)
+        after = _int_or(last_event_id, -1)
+
+        async def stream() -> AsyncIterator[str]:
+            last = after
+            idle = 0.0
+            yield "retry: 3000\n\n"
+            while True:
+                for event in job.events_after(last):
+                    last = event.seq
+                    payload = json.dumps(event.data, ensure_ascii=False)
+                    yield f"id: {event.seq}\nevent: {event.type}\ndata: {payload}\n\n"
+                    if event.type in TERMINAL_EVENTS:
+                        return
+                if await request.is_disconnected():
+                    return
+                await asyncio.sleep(POLL_S)
+                idle += POLL_S
+                if idle >= KEEPALIVE_S:
+                    idle = 0.0
+                    yield ": keepalive\n\n"
+
+        return StreamingResponse(
+            stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
+
+    @app.websocket("/api/audits/{job_id}/ws")
+    async def audit_socket(websocket: WebSocket, job_id: str) -> None:
+        job = jobs.get(job_id)
+        await websocket.accept()
+        if job is None:
+            missing = NotFoundError(f"no audit with id {job_id}")
+            await websocket.send_json({"seq": -1, "type": "error", "data": missing.to_dict()})
+            await websocket.close(code=1008)
+            return
+
+        async def reader() -> None:
+            while True:
+                try:
+                    message = await websocket.receive_json()
+                except WebSocketDisconnect:
+                    return
+                except (ValueError, KeyError, TypeError):
+                    continue
+                if isinstance(message, dict) and message.get("action") == "cancel":
+                    jobs.cancel(job.id, "cancelled by user")
+
+        reader_task = asyncio.create_task(reader())
+        last = _int_or(websocket.query_params.get("after"), -1)
+        try:
+            while not reader_task.done():
+                for event in job.events_after(last):
+                    last = event.seq
+                    await websocket.send_json(event.as_dict())
+                    if event.type in TERMINAL_EVENTS:
+                        await websocket.close(code=1000)
+                        return
+                await asyncio.sleep(POLL_S)
+        except WebSocketDisconnect:
+            return
+        finally:
+            reader_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await reader_task
+
+    @app.get("/api/audits/{job_id}/report.{fmt}")
+    def audit_report(job_id: str, fmt: str) -> Response:
+        if fmt not in REPORT_FORMATS:
+            raise InputError(f"unknown report format {fmt!r}", hint="Use html, json or md.")
+        return _render(finished_report(job_id), fmt)
+
+    @app.get("/api/audits/{job_id}/view")
+    def audit_view(job_id: str) -> JSONResponse:
+        return JSONResponse(report_view(finished_report(job_id)))
+
+    @app.get("/api/audits/{job_id}/card.png")
+    def audit_card(job_id: str, layout: str = "landscape") -> Response:
+        chosen = _layout(layout)
+        card = render_card(finished_report(job_id), layout=chosen)
+        return Response(card.png, media_type="image/png")
+
+    app.mount("/static", StaticFiles(directory=static_dir), name="static")
+
+    @app.get("/")
+    def index() -> Response:
+        return Response(index_html, media_type="text/html; charset=utf-8")
+
+    @app.get("/{target_path:path}")
+    def target_route(target_path: str) -> Response:
+        """`/<target_url>`: open the UI, which audits the URL found in its own path."""
+        if _URL_PATH.match(target_path):
+            return Response(index_html, media_type="text/html; charset=utf-8")
+        return _refuse(f"no route /{target_path}", 404, "not_found")
+
+    return app

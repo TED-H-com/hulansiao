@@ -5,7 +5,6 @@ engines and Wave 3 entry points; every entry must be gone before the Phase 4 ter
 (scripts/check.sh is run with an empty section 2 there).
 """
 
-from hulansiao.cli import app
 from hulansiao.core import errors, models, numbers, options, ports, text
 from hulansiao.engines import base
 from hulansiao.service import config
@@ -16,18 +15,15 @@ models.TextSpanAnchor._ordered  # pydantic model validator
 models.ImageRegionAnchor._positive  # pydantic field validator
 models.Finding._proof_required  # pydantic model validator
 models.AuditReport._unique_ids  # pydantic model validator
-app.check  # typer command
 ports.FixedClock  # deterministic clock for tests and reproducible fixture reports
 
 # --- Section 2: contracts awaiting Wave 2 / Wave 3 callers (must be empty at Phase 4) -----
 base.EngineContext.online
-errors.HulansiaoError.to_dict
 errors.LLMError
 errors.BlockedDestinationError
 errors.AuditTimeoutError
 errors.OptionalDependencyError
 ports.SystemClock.today
-ports.CancelToken.cancelled
 ports.Fetcher.post
 text.clean_whitespace
 text.split_sentences
@@ -43,5 +39,4 @@ numbers.parse_quantities
 numbers.ratio
 config.Settings.db_path
 config.Settings.provider
-config.ProviderSettings.configured
 options.service_url

@@ -1,0 +1,293 @@
+"""Background audit jobs for the web app: bounded worker pool, event log, cancellation.
+
+Each job owns an append-only event log. Worker threads append progress events; SSE and
+WebSocket handlers read the log by sequence number, so a client that reconnects resumes
+where it left off. Finished jobs are kept (bounded) so their reports can still be fetched.
+"""
+
+from __future__ import annotations
+
+import secrets
+import shutil
+import threading
+import time
+from collections import OrderedDict
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from dataclasses import dataclass, field
+from enum import StrEnum
+from pathlib import Path
+from typing import Final
+
+from pydantic import JsonValue
+
+from hulansiao.core.errors import AuditCancelledError, BusyError, HulansiaoError
+from hulansiao.core.models import AuditReport
+from hulansiao.core.ports import CancelToken, ProgressEvent
+from hulansiao.core.router import Target
+from hulansiao.report.labels import BAND_LABELS
+
+#: Event types sent to clients; "done", "error" and "cancelled" are terminal.
+TERMINAL_EVENTS: Final = frozenset({"done", "error", "cancelled"})
+
+
+class JobStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+FINISHED: Final = frozenset({JobStatus.DONE, JobStatus.FAILED, JobStatus.CANCELLED})
+
+
+@dataclass(frozen=True)
+class JobEvent:
+    seq: int
+    type: str
+    data: dict[str, JsonValue]
+
+    def as_dict(self) -> dict[str, JsonValue]:
+        return {"seq": self.seq, "type": self.type, "data": self.data}
+
+
+@dataclass
+class Job:
+    id: str
+    target: Target
+    display: str
+    created_at: float
+    upload_dir: Path | None = None
+    status: JobStatus = JobStatus.QUEUED
+    report: AuditReport | None = None
+    error: dict[str, str] | None = None
+    cancel: CancelToken = field(default_factory=CancelToken)
+    events: list[JobEvent] = field(default_factory=list)
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def emit(self, type_: str, data: dict[str, JsonValue]) -> JobEvent:
+        with self._lock:
+            event = JobEvent(seq=len(self.events), type=type_, data=data)
+            self.events.append(event)
+            return event
+
+    def events_after(self, seq: int) -> list[JobEvent]:
+        """Events with a sequence number greater than `seq` (-1 for all)."""
+        with self._lock:
+            return self.events[seq + 1 :]
+
+    @property
+    def finished(self) -> bool:
+        return self.status in FINISHED
+
+    def begin(self) -> bool:
+        """QUEUED -> RUNNING; False when the job was settled (cancelled) before it started."""
+        with self._lock:
+            if self.status is not JobStatus.QUEUED:
+                return False
+            self.status = JobStatus.RUNNING
+            return True
+
+    def settle(self, status: JobStatus) -> bool:
+        """Move to a final status once; False when the job had already finished."""
+        with self._lock:
+            if self.status in FINISHED:
+                return False
+            self.status = status
+            return True
+
+    def summary(self) -> dict[str, JsonValue]:
+        data: dict[str, JsonValue] = {
+            "id": self.id,
+            "status": self.status.value,
+            "display": self.display,
+            "kind": self.target.kind.value,
+            "created_at": self.created_at,
+        }
+        if self.report is not None:
+            data["report_id"] = self.report.id
+            data["score"] = self.report.score.value
+            data["band"] = self.report.score.band.value
+            data["band_label"] = list(BAND_LABELS[self.report.score.band])
+            data["findings"] = len(self.report.findings)
+            data["title"] = self.report.title
+        if self.error is not None:
+            data["error"] = dict(self.error)
+        return data
+
+
+class JobProgress:
+    """ProgressSink that turns engine progress into job events."""
+
+    def __init__(self, job: Job) -> None:
+        self.job = job
+
+    def emit(self, event: ProgressEvent) -> None:
+        self.job.emit(
+            "progress",
+            {"stage": event.stage, "message": event.message, "fraction": event.fraction},
+        )
+
+
+Runner = Callable[[Job], AuditReport]
+
+
+class JobManager:
+    """Runs audits on a small thread pool and keeps the most recent jobs in memory."""
+
+    def __init__(
+        self,
+        runner: Runner,
+        *,
+        max_workers: int = 2,
+        max_jobs: int = 200,
+        max_queued: int = 32,
+        on_done: Callable[[Job], None] | None = None,
+    ) -> None:
+        self._runner = runner
+        self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="audit")
+        self._jobs: OrderedDict[str, Job] = OrderedDict()
+        self._futures: dict[str, Future[None]] = {}
+        self._lock = threading.Lock()
+        self._max_jobs = max_jobs
+        self._max_queued = max_queued
+        self._on_done = on_done
+        self._closed = False
+
+    def submit(
+        self,
+        target: Target,
+        *,
+        display: str,
+        upload_dir: Path | None = None,
+    ) -> Job:
+        with self._lock:
+            if self._closed:
+                raise BusyError("the server is shutting down", hint="Retry in a moment.")
+            pending = sum(1 for job in self._jobs.values() if not job.finished)
+            if pending >= self._max_queued:
+                raise BusyError(
+                    f"{pending} audits are already queued or running",
+                    hint="Wait for one to finish, or cancel one, then retry.",
+                )
+            job = Job(
+                id=f"job_{secrets.token_urlsafe(12)}",
+                target=target,
+                display=display,
+                created_at=time.time(),
+                upload_dir=upload_dir,
+            )
+            self._jobs[job.id] = job
+            self._evict_locked()
+            job.emit("queued", {"display": display, "kind": target.kind.value})
+            self._futures[job.id] = self._executor.submit(self._run, job)
+        return job
+
+    def get(self, job_id: str) -> Job | None:
+        with self._lock:
+            return self._jobs.get(job_id)
+
+    def recent(self) -> list[Job]:
+        """Jobs newest first."""
+        with self._lock:
+            return list(reversed(self._jobs.values()))
+
+    def cancel(self, job_id: str, reason: str = "cancelled by user") -> bool:
+        job = self.get(job_id)
+        if job is None or job.finished:
+            return False
+        job.cancel.cancel(reason)
+        future = self._futures.get(job_id)
+        if future is not None and future.cancel():
+            self._finish(job, JobStatus.CANCELLED, "cancelled", {"reason": reason})
+            self._cleanup(job)
+        return True
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    def close(self, reason: str = "server shutting down") -> None:
+        """Refuse new jobs and cancel queued and running ones without waiting.
+
+        Called from the signal handler so that open event streams reach a terminal event
+        and the HTTP server can drain its connections quickly.
+        """
+        with self._lock:
+            self._closed = True
+            jobs = list(self._jobs.values())
+        for job in jobs:
+            if not job.finished:
+                self.cancel(job.id, reason)
+
+    def shutdown(self, timeout_s: float = 10.0) -> None:
+        """close(), then wait up to timeout_s for workers and remove upload directories."""
+        self.close()
+        with self._lock:
+            jobs = list(self._jobs.values())
+        wait(list(self._futures.values()), timeout=timeout_s)
+        self._executor.shutdown(wait=False, cancel_futures=True)
+        for job in jobs:
+            self._cleanup(job)
+
+    # ------------------------------------------------------------------ internals
+
+    def _run(self, job: Job) -> None:
+        try:
+            if job.cancel.cancelled or not job.begin():
+                reason = job.cancel.reason or "cancelled"
+                self._finish(job, JobStatus.CANCELLED, "cancelled", {"reason": reason})
+                return
+            job.emit("started", {"display": job.display})
+            try:
+                report = self._runner(job)
+            except AuditCancelledError as exc:
+                self._finish(job, JobStatus.CANCELLED, "cancelled", {"reason": exc.message})
+            except HulansiaoError as exc:
+                job.error = exc.to_dict()
+                self._finish(job, JobStatus.FAILED, "error", dict(job.error))
+            except Exception as exc:  # noqa: BLE001 - a crashed audit must not kill the worker
+                job.error = {
+                    "code": "internal_error",
+                    "message": f"unexpected {type(exc).__name__} while auditing",
+                    "hint": "Run the same target with `hulansiao check` to see the full error.",
+                }
+                self._finish(job, JobStatus.FAILED, "error", dict(job.error))
+            else:
+                job.report = report
+                self._finish(
+                    job,
+                    JobStatus.DONE,
+                    "done",
+                    {
+                        "report_id": report.id,
+                        "score": report.score.value,
+                        "band": report.score.band.value,
+                        "findings": len(report.findings),
+                        "title": report.title,
+                    },
+                )
+        finally:
+            self._cleanup(job)
+
+    def _finish(self, job: Job, status: JobStatus, event: str, data: dict[str, JsonValue]) -> None:
+        if not job.settle(status):
+            return
+        job.emit(event, data)
+        if status is JobStatus.DONE and self._on_done is not None:
+            self._on_done(job)
+
+    def _cleanup(self, job: Job) -> None:
+        if job.upload_dir is not None:
+            shutil.rmtree(job.upload_dir, ignore_errors=True)
+
+    def _evict_locked(self) -> None:
+        while len(self._jobs) > self._max_jobs:
+            for job_id, job in self._jobs.items():
+                if job.finished:
+                    del self._jobs[job_id]
+                    self._futures.pop(job_id, None)
+                    break
+            else:
+                return

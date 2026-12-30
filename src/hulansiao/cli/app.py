@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-from typing import Annotated, Final
+from typing import Annotated, Final, NoReturn
 
 import typer
 from rich.console import Console
@@ -64,6 +64,24 @@ def root(
 ) -> None:
     """Audit pitch decks, guru posts, repositories, papers and news for hype."""
     del version
+
+
+def fail(exc: HulansiaoError) -> NoReturn:
+    """Print an expected error with its hint and exit with the error's exit code."""
+    err_console.print(f"[red]error[/red] ({exc.code}): {exc.message}")
+    if exc.hint:
+        err_console.print(f"hint: {exc.hint}")
+    raise typer.Exit(exc.exit_code) from exc
+
+
+EnvFileOption = Annotated[
+    Path | None,
+    typer.Option(
+        "--env-file",
+        help="Read settings and API keys from this .env file "
+        "(default: ~/.config/hulansiao/.env when it exists).",
+    ),
+]
 
 
 def settings_from(env_file: Path | None) -> Settings:
@@ -164,14 +182,7 @@ def check(
         str,
         typer.Option("--card", help="Share card layout: landscape (1200x630) or portrait."),
     ] = "landscape",
-    env_file: Annotated[
-        Path | None,
-        typer.Option(
-            "--env-file",
-            help="Read settings and API keys from this .env file "
-            "(default: ~/.config/hulansiao/.env when it exists).",
-        ),
-    ] = None,
+    env_file: EnvFileOption = None,
 ) -> None:
     """Audit one target and write hulan-report.{html,json,md} and hulan-card.png."""
     formats = parse_formats(fmt)
@@ -182,16 +193,57 @@ def check(
         service = AuditService(options=engine_options(settings))
         report = service.audit(target, base_dir=Path.cwd(), progress=progress)
     except HulansiaoError as exc:
-        err_console.print(f"[red]error[/red] ({exc.code}): {exc.message}")
-        if exc.hint:
-            err_console.print(f"hint: {exc.hint}")
-        raise typer.Exit(exc.exit_code) from exc
+        fail(exc)
     notices: list[str] = []
     written = write_reports(report, out, formats, layout=layout, notices=notices)
     if not quiet:
         for notice in notices:
             err_console.print(f"[yellow]note[/yellow]: {notice}")
         print_summary(report, written)
+
+
+@app.command()
+def serve(
+    host: Annotated[
+        str, typer.Option(help="Address to listen on; loopback unless --allow-remote.")
+    ] = "127.0.0.1",
+    port: Annotated[int, typer.Option(min=1, max=65535, help="TCP port.")] = 8790,
+    jobs: Annotated[
+        int, typer.Option("--jobs", min=1, max=16, help="Audits that may run at the same time.")
+    ] = 2,
+    allow_host: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--allow-host",
+            help="Extra Host header name to accept, e.g. your reverse proxy's. Repeatable.",
+        ),
+    ] = None,
+    allow_remote: Annotated[
+        bool,
+        typer.Option(
+            "--allow-remote", help="Allow a non-loopback --host. The web app has no login."
+        ),
+    ] = False,
+    env_file: EnvFileOption = None,
+) -> None:
+    """Run the local web app: drop UI, REST API, SSE and WebSocket progress."""
+    from hulansiao.web.app import WebConfig
+    from hulansiao.web.server import allowed_hosts_for, check_bind
+    from hulansiao.web.server import serve as run_server
+
+    bare = host.strip("[]")
+    try:
+        check_bind(bare, allow_remote=allow_remote)
+        config = WebConfig(
+            settings=settings_from(env_file),
+            allowed_hosts=allowed_hosts_for(bare, allow_host or ()),
+            max_workers=jobs,
+        )
+        shown = f"[{bare}]" if ":" in bare else bare
+        err_console.print(f"hulansiao {__version__}: http://{shown}:{port}/  (Ctrl+C to stop)")
+        run_server(config, host=bare, port=port, allow_remote=allow_remote)
+    except HulansiaoError as exc:
+        fail(exc)
 
 
 def main() -> None:

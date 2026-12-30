@@ -43,6 +43,7 @@ dependencies = [
   "tree-sitter-javascript>=0.23",
   "tree-sitter-typescript>=0.23",
   "rapidfuzz>=3.10",
+  "websockets>=14",
 ]
 
 [project.optional-dependencies]
@@ -121,7 +122,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106", "S108", "S310", "PLR2004", "T20", "N802", "DTZ001"]
+"tests/**" = ["S101", "S104", "S105", "S106", "S108", "S310", "PLR2004", "T20", "N802", "DTZ001"]
 "scripts/**" = ["T20", "S310"]
 "scripts/vulture_allowlist.py" = ["B018"]
 # typer commands and FastAPI endpoints declare every option as a parameter.
@@ -184,10 +185,11 @@ root_package = "hulansiao"
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "Layered architecture: apps -> service -> engines | adapters -> core"
+name = "Layered architecture: cli -> web | mcp -> service -> engines | adapters -> core"
 type = "layers"
 layers = [
-  "hulansiao.cli | (hulansiao.web) | (hulansiao.mcp)",
+  "hulansiao.cli",
+  "hulansiao.web | (hulansiao.mcp)",
   "hulansiao.service",
   "hulansiao.engines | hulansiao.llm | hulansiao.report | hulansiao.store | hulansiao.net | hulansiao.vision | hulansiao.mock_upstream",
   "hulansiao.core",

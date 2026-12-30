@@ -12,12 +12,13 @@ src/hulansiao/
                adversarial (LLM second stage); engines see adapters only through core.ports
   llm/ net/ store/ vision/ report/ mock_upstream/   adapters and renderers (independent)
   service/     one audit pipeline + settings; the only place adapters are built and injected
-  cli/ web/ mcp/                                    entry points
+  web/ mcp/    local web app (REST, SSE, WebSocket, UI) and MCP server over the service
+  cli/         process entry point; `serve` and `mcp` launch the web app and MCP server
 tests/         unit/, integration/, e2e/, regression/, fixtures/ (data, not collected),
                hulansiao_testkit/ (shared builders, importable as `hulansiao_testkit`)
 ```
 
-`pyproject.toml` enforces the layering with import-linter: entry points -> service ->
+`pyproject.toml` enforces the layering with import-linter: cli -> (web | mcp) -> service ->
 (engines | adapters) -> core. Engines never import adapters, adapters never import engines,
 and `core`, `engines.base`, `engines.pptx_forensics`, `report.html` and `report.markdown`
 must stay importable in Pyodide (no httpx, fastapi, starlette, uvicorn, typer, rich, mcp).

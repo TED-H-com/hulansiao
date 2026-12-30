@@ -1,0 +1,150 @@
+"""Headless Chromium drives the drop UI against a real `hulansiao serve` process.
+
+Covers upload -> live progress -> score + evidence cards -> downloads, the language toggle,
+drag-and-drop and screenshot paste, the `/<target_url>` route, and no horizontal overflow
+at desktop (1440 px) and phone (390 px) widths.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import httpx
+import pytest
+from playwright.sync_api import Browser, ConsoleMessage, Page, expect, sync_playwright
+
+from hulansiao_testkit.decks import build_deck, numbered
+from hulansiao_testkit.server import RunningServer, running_server
+
+pytestmark = [pytest.mark.browser, pytest.mark.sockets]
+WIDTHS = [(1440, 900), (390, 844)]
+DROP_SCRIPT = """
+([name, type]) => {
+  const transfer = new DataTransfer();
+  transfer.items.add(new File([new Uint8Array([137, 80, 78, 71])], name, { type }));
+  document.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, bubbles: true }));
+}
+"""
+PASTE_SCRIPT = """
+() => {
+  const transfer = new DataTransfer();
+  const png = new Uint8Array([137, 80, 78, 71]);
+  transfer.items.add(new File([png], "image.png", { type: "image/png" }));
+  document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true }));
+}
+"""
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[RunningServer]:
+    with running_server(tmp_path_factory.mktemp("serve")) as running:
+        yield running
+
+
+@pytest.fixture(scope="module")
+def browser() -> Iterator[Browser]:
+    with sync_playwright() as playwright:
+        chromium = playwright.chromium.launch()
+        yield chromium
+        chromium.close()
+
+
+@pytest.fixture(scope="module")
+def deck(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    path = tmp_path_factory.mktemp("deck") / "bakery-deck.pptx"
+    path.write_bytes(build_deck(numbered(20, skip=range(16, 20)), title="Fixture bakery deck"))
+    return path
+
+
+def open_page(browser: Browser, url: str, width: int, height: int) -> tuple[Page, list[str]]:
+    page = browser.new_page(viewport={"width": width, "height": height}, locale="en-US")
+    problems: list[str] = []
+    page.on("pageerror", lambda exc: problems.append(f"pageerror: {exc}"))
+
+    def console(message: ConsoleMessage) -> None:
+        if message.type == "error":
+            problems.append(f"console: {message.text}")
+
+    page.on("console", console)
+    page.goto(url)
+    return page, problems
+
+
+def assert_no_horizontal_overflow(page: Page, width: int) -> None:
+    scroll_width = page.evaluate("document.documentElement.scrollWidth")
+    assert scroll_width <= width, f"page is {scroll_width}px wide in a {width}px viewport"
+
+
+@pytest.mark.parametrize(("width", "height"), WIDTHS)
+def test_upload_shows_score_evidence_and_downloads(
+    browser: Browser, server: RunningServer, deck: Path, width: int, height: int
+) -> None:
+    page, problems = open_page(browser, f"{server.base_url}/", width, height)
+    expect(page.locator("h1")).to_have_text("Drop anything. Get evidence, not vibes.")
+    assert_no_horizontal_overflow(page, width)
+
+    page.set_input_files("#file", str(deck))
+    expect(page.locator("#file-name")).to_contain_text("bakery-deck.pptx")
+    page.click("#submit")
+    expect(page.locator("#result")).to_be_visible(timeout=60_000)
+    expect(page.locator("#result-title")).to_have_text("Fixture bakery deck")
+    expect(page.locator("#result-band")).to_contain_text("Hype")
+    expect(page.locator("#gauge svg text").first).to_have_text("75")
+    cards = page.locator("#cards .card")
+    expect(cards).to_have_count(1)
+    expect(cards.first.locator("h3")).to_contain_text("pages 16–19 missing")
+    expect(cards.first.locator(".evidence li").first).to_be_visible()
+    expect(page.locator("#progress")).to_be_hidden()
+    expect(page.locator("#history-list li").first).to_contain_text("bakery-deck.pptx")
+    assert_no_horizontal_overflow(page, width)
+
+    for link, kind in (("#dl-html", "text/html"), ("#dl-png", "image/png"), ("#dl-json", "json")):
+        href = page.get_attribute(link, "href")
+        assert href is not None
+        response = page.request.get(f"{server.base_url}{href}")
+        assert response.ok, link
+        assert kind in response.headers["content-type"], link
+
+    page.click("#lang-toggle")
+    expect(page.locator("h1")).to_have_text("丟進來就好。給你證據，不給感覺。")
+    expect(page.locator("#lang-toggle")).to_have_text("English")
+    assert_no_horizontal_overflow(page, width)
+    page.click("#lang-toggle")
+    expect(page.locator("h1")).to_have_text("Drop anything. Get evidence, not vibes.")
+    assert problems == []
+    page.close()
+
+
+def test_drop_and_paste_attach_files(browser: Browser, server: RunningServer) -> None:
+    page, problems = open_page(browser, f"{server.base_url}/", 1440, 900)
+    page.evaluate(DROP_SCRIPT, ["dropped-deck.pptx", "application/octet-stream"])
+    expect(page.locator("#file-name")).to_contain_text("dropped-deck.pptx")
+    page.click("#file-clear")
+    expect(page.locator("#file-chip")).to_be_hidden()
+    page.evaluate(PASTE_SCRIPT)
+    expect(page.locator("#file-name")).to_contain_text("screenshot.png")
+    page.click("#submit")
+    expect(page.locator("#form-error, #result, #progress").first).to_be_visible()
+    page.close()
+    assert [p for p in problems if "status of 4" not in p and "status of 5" not in p] == []
+
+
+def test_empty_submit_explains_what_to_do(browser: Browser, server: RunningServer) -> None:
+    page, problems = open_page(browser, f"{server.base_url}/", 390, 844)
+    page.click("#submit")
+    expect(page.locator("#form-error")).to_have_text("Paste something or drop a file first.")
+    assert problems == []
+    page.close()
+
+
+def test_target_url_in_the_path_is_audited(browser: Browser, server: RunningServer) -> None:
+    target = "https://example.com/fictional-guru-post"
+    page, _ = open_page(browser, f"{server.base_url}/{target}", 1440, 900)
+    expect(page.locator("#target")).to_have_value(target)
+    expect(page).to_have_url(f"{server.base_url}/")
+    expect(page.locator("#progress, #form-error, #result").first).to_be_visible()
+    with httpx.Client(base_url=server.base_url, trust_env=False, timeout=10) as http:
+        audits = http.get("/api/audits").json()["audits"]
+    assert any("example.com" in audit["display"] for audit in audits)
+    page.close()

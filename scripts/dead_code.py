@@ -17,10 +17,12 @@ ROOT: Final = Path(__file__).resolve().parent.parent
 CHECKED_TYPES: Final = frozenset(
     {"function", "method", "class", "property", "import", "unreachable_code"}
 )
+#: Functions registered on a typer or FastAPI `app` object are called by the framework.
+FRAMEWORK_DECORATORS: Final = ["@app.*"]
 
 
 def main() -> int:
-    scanner = Vulture(verbose=False)
+    scanner = Vulture(verbose=False, ignore_decorators=FRAMEWORK_DECORATORS)
     scanner.scavenge(
         [str(ROOT / "src" / "hulansiao"), str(ROOT / "scripts" / "vulture_allowlist.py")]
     )

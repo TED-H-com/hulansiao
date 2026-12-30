@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>hulansiao 唬爛洨 · evidence-grounded hype auditor</title>
+<link rel="stylesheet" href="/static/styles.css">
+<link rel="icon" href="data:,">
+</head>
+<body>
+<header class="top">
+  <div class="brand">hulansiao <span>唬爛洨</span></div>
+  <nav class="top-actions">
+    <button type="button" id="lang-toggle" class="ghost" aria-label="Switch language">中文</button>
+  </nav>
+</header>
+<main>
+  <section class="hero">
+    <h1 data-i18n="headline">Drop anything. Get evidence, not vibes.</h1>
+    <p class="lead" data-i18n="lead">Pitch decks, guru posts, repositories, papers and news articles. Every finding points to the slide, line, page or pixel that proves it.</p>
+  </section>
+
+  <form id="drop-form" class="drop" autocomplete="off">
+    <label for="target" class="sr-only" data-i18n="input_label">Target to audit</label>
+    <textarea id="target" name="target" rows="4" data-i18n-placeholder="placeholder"
+      placeholder="Paste a URL, DOI, arXiv id or the post text — or drop a .pptx / .pdf / image / video here, or paste a screenshot."></textarea>
+    <div id="file-chip" class="chip" hidden>
+      <span id="file-name"></span>
+      <button type="button" id="file-clear" class="ghost small" aria-label="Remove file">×</button>
+    </div>
+    <div class="drop-actions">
+      <label class="file-pick ghost">
+        <input type="file" id="file" name="file" accept=".pptx,.pdf,.png,.jpg,.jpeg,.gif,.webp,.mp4,.mov,.webm,.html,.htm,.json,.md,.txt">
+        <span data-i18n="choose_file">Choose file</span>
+      </label>
+      <button type="submit" id="submit" class="primary" data-i18n="audit">Audit</button>
+    </div>
+    <p id="form-error" class="error" role="alert" hidden></p>
+  </form>
+
+  <section id="progress" class="panel" hidden aria-live="polite">
+    <div class="progress-head">
+      <h2 data-i18n="progress">Audit in progress</h2>
+      <button type="button" id="cancel" class="ghost" data-i18n="cancel">Cancel</button>
+    </div>
+    <div class="bar"><div id="bar-fill"></div></div>
+    <ol id="events" class="events"></ol>
+  </section>
+
+  <section id="result" hidden>
+    <div class="summary panel">
+      <div id="gauge" class="gauge" role="img"></div>
+      <div class="summary-text">
+        <h2 id="result-title"></h2>
+        <p id="result-meta" class="muted"></p>
+        <p id="result-band" class="band"></p>
+        <ul id="result-counts" class="counts"></ul>
+        <p id="result-floors" class="muted small"></p>
+        <div class="downloads">
+          <a id="dl-html" class="button ghost" target="_blank" rel="noopener" data-i18n="dl_html">HTML report</a>
+          <a id="dl-json" class="button ghost" download data-i18n="dl_json">JSON</a>
+          <a id="dl-md" class="button ghost" download data-i18n="dl_md">Markdown</a>
+          <a id="dl-png" class="button ghost" download data-i18n="dl_png">Share card</a>
+          <a id="dl-png-portrait" class="button ghost" download data-i18n="dl_png_portrait">Portrait card</a>
+        </div>
+      </div>
+    </div>
+    <div id="notices"></div>
+    <h2 class="section" data-i18n="findings">Findings</h2>
+    <div id="cards"></div>
+  </section>
+
+  <section id="history" class="panel" hidden>
+    <h2 data-i18n="recent">Recent audits (this server session)</h2>
+    <ul id="history-list" class="history"></ul>
+  </section>
+</main>
+<footer class="foot">
+  <p data-i18n="footer">Findings flag claims for human review; they are not legal conclusions. Files are processed on this machine only.</p>
+</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>

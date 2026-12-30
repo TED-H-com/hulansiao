@@ -127,3 +127,10 @@ def test_check_writes_share_card_in_both_layouts(tmp_path: Path) -> None:
         assert portrait_card.size == (1080, 1350)
     bad = _run("check", "deck.pptx", "-q", "-f", "png", "--card", "square", cwd=tmp_path)
     assert bad.returncode == 2
+
+
+def test_serve_refuses_a_non_loopback_address_without_opt_in(tmp_path: Path) -> None:
+    result = _run("serve", "--host", "0.0.0.0", "--port", "1", cwd=tmp_path)
+    assert result.returncode == 3
+    assert "refusing to listen on 0.0.0.0" in result.stderr
+    assert "--allow-remote" in result.stderr
