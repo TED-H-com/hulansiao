@@ -1,0 +1,482 @@
+"""GitCloner: the RepoCloner adapter. Shallow https clones of public repositories, nothing else.
+
+Every rule below is enforced before or around the git process:
+
+* https only. file://, ssh://, git://, ext:: transports, scp-style ``host:path`` and local
+  paths are rejected, and so are credentials, ports, query strings and odd path segments.
+* Host allowlist: github.com, gitlab.com, bitbucket.org and codeberg.org, plus hosts the
+  operator adds explicitly. ``www.`` is folded into the bare host because redirects are off.
+* The host must resolve to public unicast addresses only (no private, loopback, link-local,
+  CGNAT, multicast or IPv4-embedding IPv6 forms of those), and curl is pinned to exactly the
+  checked addresses through ``http.curloptResolve``, so DNS cannot change between the check
+  and the connection.
+* git runs with every transport except https disabled, hooks pointed at /dev/null, symlinks
+  checked out as plain files, no fsmonitor, no submodules, no redirects, no system or global
+  config, no credential prompts, a scrubbed environment with an empty HOME (no ~/.netrc),
+  and a wall-clock deadline that kills the whole process group.
+* Blobs above the per-file limit are never downloaded: the clone is partial
+  (``--filter=blob:limit=<n>``) and unchecked out, the missing blobs are excluded through a
+  sparse-checkout file, and only then is the tree checked out with lazy fetching disabled.
+  The result is measured against the clone size limit and removed when it is too large.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final, Protocol
+from urllib.parse import urlsplit
+
+from hulansiao.core.errors import (
+    BlockedDestinationError,
+    InputError,
+    LimitExceededError,
+    NetworkError,
+    OptionalDependencyError,
+)
+from hulansiao.core.limits import DEFAULT_LIMITS, Limits
+
+DEFAULT_HOSTS: Final = frozenset({"github.com", "gitlab.com", "bitbucket.org", "codeberg.org"})
+
+#: Hosts whose repository is always the first two path segments (the rest is web UI).
+_TWO_SEGMENT_HOSTS: Final = frozenset({"github.com", "bitbucket.org", "codeberg.org"})
+_SEGMENT: Final = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$")
+_LABEL: Final = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_HOSTNAME: Final = re.compile(rf"^(?=.{{1,253}}$){_LABEL}(?:\.{_LABEL})+$")
+_MAX_URL: Final = 2048
+_NAT64: Final = ipaddress.IPv6Network("64:ff9b::/96")
+_NAT64_LOCAL: Final = ipaddress.IPv6Network("64:ff9b:1::/48")
+
+#: `-c` settings applied to every git invocation (clone and the local follow-up commands).
+HARDENING: Final[tuple[str, ...]] = (
+    "protocol.allow=never",
+    "protocol.https.allow=always",
+    "core.hooksPath=/dev/null",
+    "core.symlinks=false",
+    "core.fsmonitor=false",
+    "submodule.recurse=false",
+    "http.followRedirects=false",
+    "transfer.fsckObjects=true",
+    "credential.helper=",
+    "core.askPass=/bin/false",
+    "core.sshCommand=/bin/false",
+)
+#: Environment variables passed through to git (network setup only; everything else is dropped).
+_PASSTHROUGH: Final = (
+    "PATH",
+    "TMPDIR",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
+)
+_AUTH_HINTS: Final = (
+    "repository not found",
+    "could not read username",
+    "authentication failed",
+    "terminal prompts disabled",
+    "access denied",
+    "not found",
+)
+
+
+class GitRunner(Protocol):
+    """Runs one git command; tests substitute a runner that points git at a local bare repo."""
+
+    def __call__(
+        self,
+        argv: Sequence[str],
+        *,
+        env: Mapping[str, str],
+        timeout: float,
+        cwd: Path | None = None,
+    ) -> subprocess.CompletedProcess[bytes]: ...
+
+
+Resolver = Callable[[str], Sequence[str]]
+
+
+@dataclass(frozen=True)
+class RepoUrl:
+    """A validated clone URL: always ``https://<host>/<path>``."""
+
+    url: str
+    host: str
+    path: str
+
+
+def run_git(
+    argv: Sequence[str],
+    *,
+    env: Mapping[str, str],
+    timeout: float,
+    cwd: Path | None = None,
+) -> subprocess.CompletedProcess[bytes]:
+    """Run git in its own session so a timeout kills git-remote-https and friends too."""
+    with subprocess.Popen(
+        list(argv),
+        cwd=cwd,
+        env=dict(env),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    ) as proc:
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_group(proc.pid)
+            proc.communicate()
+            raise
+    return subprocess.CompletedProcess(list(argv), proc.returncode, out, err)
+
+
+def _kill_group(pid: int) -> None:
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        return
+
+
+def resolve_host(host: str) -> list[str]:
+    """All addresses the system resolver returns for host:443."""
+    infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    return sorted({str(info[4][0]) for info in infos})
+
+
+def parse_repo_url(raw: str, allowed_hosts: Collection[str]) -> RepoUrl:
+    """Validate a user-supplied repository URL against the clone policy."""
+    value = raw.strip()
+    if not value or len(value) > _MAX_URL:
+        raise InputError("repository URL is empty or too long")
+    if any(ord(ch) < 0x21 or ord(ch) == 0x7F for ch in value):
+        raise InputError("repository URL contains spaces or control characters")
+    lowered = value.lower()
+    if not lowered.startswith("https://"):
+        raise BlockedDestinationError(
+            f"only https repository URLs are cloned, not {_scheme_of(value)}",
+            hint="Use the https URL shown on the repository page, e.g. https://github.com/owner/repo.",
+        )
+    parts = urlsplit(value)
+    if parts.username is not None or parts.password is not None:
+        raise BlockedDestinationError(
+            "repository URLs with credentials are not cloned",
+            hint="Remove the user name and token; only public repositories are audited.",
+        )
+    try:
+        port = parts.port
+    except ValueError as exc:
+        raise InputError(f"repository URL has an invalid port: {value}") from exc
+    if port not in (None, 443):
+        raise BlockedDestinationError(f"repository URL uses a non-standard port ({port})")
+    host = (parts.hostname or "").rstrip(".").lower()
+    if not _HOSTNAME.match(host):
+        raise InputError(f"repository URL has no valid host name: {value}")
+    allowed = {h.lower() for h in allowed_hosts}
+    if host not in allowed and host.removeprefix("www.") in allowed:
+        host = host.removeprefix("www.")
+    if host not in allowed:
+        raise BlockedDestinationError(
+            f"{host} is not an allowed git host",
+            hint=f"Allowed hosts: {', '.join(sorted(allowed))}. Add other hosts explicitly.",
+        )
+    segments = _repo_segments(host, parts.path)
+    path = "/".join(segments)
+    return RepoUrl(url=f"https://{host}/{path}", host=host, path=path)
+
+
+def _scheme_of(value: str) -> str:
+    head = value.split(":", 1)[0] if ":" in value else ""
+    if not head or "/" in head or "@" in head or len(head) > 12:
+        return "local paths or scp-style addresses"
+    return f"{head}:"
+
+
+def _repo_segments(host: str, raw_path: str) -> list[str]:
+    segments = [s for s in raw_path.split("/") if s]
+    if host in _TWO_SEGMENT_HOSTS:
+        segments = segments[:2]
+    elif "-" in segments:
+        segments = segments[: segments.index("-")]
+    if segments:
+        last = segments[-1]
+        segments[-1] = last[:-4] if last.lower().endswith(".git") else last
+    if len(segments) < 2:
+        raise InputError(
+            f"repository URL must name an owner and a repository: https://{host}{raw_path}",
+            hint="Example: https://github.com/owner/repo",
+        )
+    for segment in segments:
+        if not _SEGMENT.match(segment) or segment in {".", ".."} or ".." in segment:
+            raise InputError(f"repository URL has an unsupported path segment: {segment!r}")
+    return segments
+
+
+def is_public_address(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """True only for globally routable unicast addresses, unwrapping IPv4-in-IPv6 forms."""
+    if isinstance(ip, ipaddress.IPv6Address):
+        embedded: list[ipaddress.IPv4Address] = []
+        if ip.ipv4_mapped is not None:
+            embedded.append(ip.ipv4_mapped)
+        if ip.sixtofour is not None:
+            embedded.append(ip.sixtofour)
+        if ip.teredo is not None:
+            embedded.extend(ip.teredo)
+        if ip in _NAT64 or ip in _NAT64_LOCAL:
+            embedded.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+        if embedded:
+            return all(is_public_address(inner) for inner in embedded)
+    return bool(
+        ip.is_global
+        and not ip.is_multicast
+        and not ip.is_private
+        and not ip.is_loopback
+        and not ip.is_link_local
+        and not ip.is_reserved
+        and not ip.is_unspecified
+    )
+
+
+def resolve_public(host: str, resolver: Resolver) -> tuple[str, ...]:
+    """Resolve host and require every answer to be a public address."""
+    try:
+        answers = list(resolver(host))
+    except (OSError, UnicodeError) as exc:
+        raise NetworkError(
+            f"cannot resolve {host}", hint="Check the network connection and the URL."
+        ) from exc
+    if not answers:
+        raise NetworkError(f"cannot resolve {host}: no addresses")
+    addresses: list[str] = []
+    for answer in answers:
+        try:
+            ip = ipaddress.ip_address(answer.split("%", 1)[0])
+        except ValueError as exc:
+            raise NetworkError(f"resolver returned an invalid address for {host}") from exc
+        if not is_public_address(ip):
+            raise BlockedDestinationError(
+                f"{host} resolves to a non-public address ({ip})",
+                hint="Repositories are only cloned from public internet hosts.",
+            )
+        addresses.append(str(ip))
+    return tuple(sorted(set(addresses)))
+
+
+def _pin(host: str, addresses: Iterable[str]) -> str:
+    rendered = [f"[{a}]" if ":" in a else a for a in addresses]
+    return f"http.curloptResolve={host}:443:{','.join(rendered)}"
+
+
+def _sparse_pattern(path: str) -> str:
+    """A gitignore-syntax pattern that matches exactly this repository path."""
+    if "\n" in path or "\r" in path:
+        raise LimitExceededError(
+            "the repository has an oversized file whose name contains a line break",
+            hint="Clone it yourself and pass the directory instead.",
+        )
+    escaped = re.sub(r"([\\*?\[\]!#])", r"\\\1", path)
+    stripped = escaped.rstrip(" ")
+    escaped = stripped + "\\ " * (len(escaped) - len(stripped))
+    return f"!/{escaped}"
+
+
+class GitCloner:
+    """RepoCloner implementation: hardened, shallow, size-bounded https clones."""
+
+    def __init__(
+        self,
+        *,
+        limits: Limits = DEFAULT_LIMITS,
+        extra_hosts: Iterable[str] = (),
+        resolver: Resolver = resolve_host,
+        runner: GitRunner = run_git,
+        git: str = "git",
+    ) -> None:
+        self.limits = limits
+        self.hosts = DEFAULT_HOSTS | {
+            h.strip().lower().rstrip(".") for h in extra_hosts if h.strip()
+        }
+        self._resolver = resolver
+        self._runner = runner
+        self._git = git
+
+    def clone(self, url: str, dest: Path) -> Path:
+        repo = parse_repo_url(url, self.hosts)
+        addresses = resolve_public(repo.host, self._resolver)
+        if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
+            raise InputError(f"clone destination {dest} already exists and is not empty")
+        deadline = time.monotonic() + self.limits.clone_timeout_s
+        with tempfile.TemporaryDirectory(prefix="hulansiao-git-home-") as home:
+            env = self._env(Path(home))
+            try:
+                self._git_run(
+                    [
+                        "-c",
+                        _pin(repo.host, addresses),
+                        "clone",
+                        "--depth",
+                        "1",
+                        "--single-branch",
+                        "--no-tags",
+                        "--no-checkout",
+                        f"--filter=blob:limit={self.limits.repo_max_file_bytes}",
+                        "--template=",
+                        "--",
+                        repo.url,
+                        str(dest),
+                    ],
+                    env=env,
+                    deadline=deadline,
+                    action=f"git clone {repo.url}",
+                )
+                self._checkout_small_blobs(dest, env=env, deadline=deadline)
+                self._enforce_size(dest)
+            except BaseException:
+                shutil.rmtree(dest, ignore_errors=True)
+                raise
+        return dest
+
+    # ------------------------------------------------------------------ steps
+
+    def _checkout_small_blobs(self, dest: Path, *, env: Mapping[str, str], deadline: float) -> None:
+        listing = self._git_run(
+            ["-C", str(dest), "rev-list", "--objects", "--missing=print", "HEAD"],
+            env=env,
+            deadline=deadline,
+            action="list missing blobs",
+        )
+        missing = {
+            line[1:].strip()
+            for line in listing.stdout.decode("ascii", "replace").splitlines()
+            if line.startswith("?")
+        }
+        patterns: list[str] = []
+        if missing:
+            tree = self._git_run(
+                ["-C", str(dest), "ls-tree", "-r", "-z", "HEAD"],
+                env=env,
+                deadline=deadline,
+                action="list the checked-in tree",
+            )
+            for record in tree.stdout.split(b"\0"):
+                meta, _, raw_path = record.partition(b"\t")
+                fields = meta.split()
+                if len(fields) == 3 and fields[2].decode("ascii", "replace") in missing:
+                    patterns.append(_sparse_pattern(os.fsdecode(raw_path)))
+        if patterns:
+            info = dest / ".git" / "info"
+            info.mkdir(parents=True, exist_ok=True)
+            body = "\n".join(["/*", *sorted(patterns)]) + "\n"
+            (info / "sparse-checkout").write_bytes(os.fsencode(body))
+        self._git_run(
+            [
+                "-c",
+                f"core.sparseCheckout={'true' if patterns else 'false'}",
+                "-C",
+                str(dest),
+                "read-tree",
+                "-mu",
+                "HEAD",
+            ],
+            env=env,
+            deadline=deadline,
+            action="check out the repository",
+        )
+
+    def _enforce_size(self, dest: Path) -> None:
+        limit = self.limits.clone_max_bytes
+        total = 0
+        for folder, _dirs, files in os.walk(dest):
+            for name in files:
+                total += os.lstat(os.path.join(folder, name)).st_size
+                if total > limit:
+                    raise LimitExceededError(
+                        f"the cloned repository is larger than {limit} bytes",
+                        hint="Clone it yourself and audit a smaller directory.",
+                    )
+
+    # ------------------------------------------------------------------ plumbing
+
+    def _env(self, home: Path) -> dict[str, str]:
+        env = {key: os.environ[key] for key in _PASSTHROUGH if key in os.environ}
+        env.setdefault("PATH", os.defpath)
+        env.update(
+            {
+                "HOME": str(home),
+                "XDG_CONFIG_HOME": str(home),
+                "LC_ALL": "C",
+                "LANG": "C",
+                "GIT_TERMINAL_PROMPT": "0",
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": "/dev/null",
+                "GIT_ASKPASS": "/bin/false",
+                "SSH_ASKPASS": "/bin/false",
+                "GCM_INTERACTIVE": "never",
+                "GIT_ALLOW_PROTOCOL": "https",
+                "GIT_PROTOCOL_FROM_USER": "0",
+                "GIT_NO_LAZY_FETCH": "1",
+                "GIT_OPTIONAL_LOCKS": "0",
+            }
+        )
+        return env
+
+    def _git_run(
+        self, args: Sequence[str], *, env: Mapping[str, str], deadline: float, action: str
+    ) -> subprocess.CompletedProcess[bytes]:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise NetworkError(
+                f"{action} timed out after {self.limits.clone_timeout_s:.0f} s",
+                hint="The repository may be very large; clone it yourself and pass the directory.",
+            )
+        argv = [self._git, "--no-pager"]
+        for setting in HARDENING:
+            argv += ["-c", setting]
+        argv += list(args)
+        try:
+            result = self._runner(argv, env=env, timeout=remaining)
+        except FileNotFoundError as exc:
+            raise OptionalDependencyError(
+                "git is not installed", hint="Install git to audit repositories by URL."
+            ) from exc
+        except subprocess.TimeoutExpired as exc:
+            raise NetworkError(
+                f"{action} timed out after {self.limits.clone_timeout_s:.0f} s",
+                hint="The repository may be very large; clone it yourself and pass the directory.",
+            ) from exc
+        if result.returncode != 0:
+            raise _clone_error(action, result.stderr)
+        return result
+
+
+def _clone_error(action: str, stderr: bytes) -> NetworkError:
+    text = stderr.decode("utf-8", "replace")
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    detail = re.sub(r"[\x00-\x1f\x7f]", " ", lines[-1] if lines else "no error output")[:300]
+    lowered = text.lower()
+    if "redirect" in lowered:
+        return NetworkError(
+            f"{action} failed: the server answered with a redirect",
+            hint="The repository may have moved; use its current URL.",
+        )
+    if any(marker in lowered for marker in _AUTH_HINTS):
+        return NetworkError(
+            f"{action} failed: repository not found or not public",
+            hint="Check the URL. Private repositories are not cloned; clone it yourself and "
+            "pass the directory.",
+        )
+    return NetworkError(f"{action} failed: {detail}")

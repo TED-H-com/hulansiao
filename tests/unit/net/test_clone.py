@@ -1,0 +1,355 @@
+"""GitCloner: URL policy, public-address check, hardened git invocation and size limits.
+
+Clones run against a local bare repository. The https URL is validated by the real policy
+first; only then does the test runner below hand git a file:// URL. That override exists in
+this test module only and is never reachable from user input.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import os
+import socket
+import subprocess
+import time
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+import pytest
+
+from hulansiao.core.errors import (
+    BlockedDestinationError,
+    InputError,
+    LimitExceededError,
+    NetworkError,
+    OptionalDependencyError,
+)
+from hulansiao.core.limits import Limits
+from hulansiao.net.clone import (
+    DEFAULT_HOSTS,
+    HARDENING,
+    GitCloner,
+    is_public_address,
+    parse_repo_url,
+    resolve_public,
+    run_git,
+)
+from hulansiao_testkit.repos import bare_clone, git_available, make_repo
+
+URL = "https://github.com/brambleford/ozzlewick"
+PUBLIC = "8.8.8.8"
+needs_git = pytest.mark.skipif(not git_available(), reason="git is not installed")
+
+
+def public_resolver(host: str) -> list[str]:
+    assert host == "github.com"
+    return [PUBLIC]
+
+
+class LocalRemote:
+    """Test-only runner: serve the validated https URL from a local bare repository."""
+
+    def __init__(self, url: str, bare: Path) -> None:
+        self.url = url
+        self.bare = bare
+        self.calls: list[tuple[list[str], dict[str, str]]] = []
+
+    def __call__(
+        self,
+        argv: Sequence[str],
+        *,
+        env: Mapping[str, str],
+        timeout: float,
+        cwd: Path | None = None,
+    ) -> subprocess.CompletedProcess[bytes]:
+        self.calls.append((list(argv), dict(env)))
+        local = [
+            self.bare.as_uri()
+            if arg == self.url
+            else "protocol.file.allow=always"
+            if arg == "protocol.https.allow=always"
+            else arg
+            for arg in argv
+        ]
+        return run_git(local, env={**env, "GIT_ALLOW_PROTOCOL": "file"}, timeout=timeout, cwd=cwd)
+
+
+class Scripted:
+    """Runner that answers every git call with one canned result (or raises)."""
+
+    def __init__(self, returncode: int = 0, stderr: bytes = b"", error: Exception | None = None):
+        self.returncode = returncode
+        self.stderr = stderr
+        self.error = error
+
+    def __call__(
+        self,
+        argv: Sequence[str],
+        *,
+        env: Mapping[str, str],
+        timeout: float,
+        cwd: Path | None = None,
+    ) -> subprocess.CompletedProcess[bytes]:
+        del env, timeout, cwd
+        if self.error is not None:
+            raise self.error
+        return subprocess.CompletedProcess(list(argv), self.returncode, b"", self.stderr)
+
+
+# --------------------------------------------------------------------------- URL policy
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (URL, URL),
+        (URL + ".git", URL),
+        (URL + "/", URL),
+        ("https://www.github.com/brambleford/ozzlewick/tree/main/src?tab=1#top", URL),
+        ("https://github.com:443/brambleford/ozzlewick", URL),
+        ("HTTPS://Codeberg.org/someone/thing.git", "https://codeberg.org/someone/thing"),
+        (
+            "https://gitlab.com/group/subgroup/project/-/tree/main",
+            "https://gitlab.com/group/subgroup/project",
+        ),
+        ("https://bitbucket.org/team/repo/src/main/", "https://bitbucket.org/team/repo"),
+    ],
+)
+def test_policy_accepts_and_normalises_https_urls(raw: str, expected: str) -> None:
+    assert parse_repo_url(raw, DEFAULT_HOSTS).url == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "error", "fragment"),
+    [
+        ("http://github.com/a/b", BlockedDestinationError, "only https"),
+        ("git://github.com/a/b", BlockedDestinationError, "git:"),
+        ("ssh://git@github.com/a/b", BlockedDestinationError, "ssh:"),
+        ("git@github.com:a/b.git", BlockedDestinationError, "scp-style"),
+        ("file:///srv/repo.git", BlockedDestinationError, "file:"),
+        ("ext::sh", BlockedDestinationError, "ext:"),
+        ("/srv/repos/thing", BlockedDestinationError, "local paths"),
+        ("https://token@github.com/a/b", BlockedDestinationError, "credentials"),
+        ("https://user:pw@github.com/a/b", BlockedDestinationError, "credentials"),
+        ("https://github.com:8443/a/b", BlockedDestinationError, "non-standard port"),
+        ("https://git.evil.example/a/b", BlockedDestinationError, "not an allowed git host"),
+        ("https://github.com.evil.example/a/b", BlockedDestinationError, "not an allowed"),
+        ("https://127.0.0.1/a/b", BlockedDestinationError, "not an allowed"),
+        ("https://github.com/onlyowner", InputError, "owner and a repository"),
+        ("https://github.com/a/..", InputError, "unsupported path segment"),
+        ("https://github.com/-upload-pack/x", InputError, "unsupported path segment"),
+        ("https://github.com/a/b c", InputError, "control characters"),
+        ("https://github.com/a/b\nx", InputError, "control characters"),
+        ("", InputError, "empty"),
+        ("https://" + "a" * 3000, InputError, "too long"),
+    ],
+)
+def test_policy_rejects(raw: str, error: type[Exception], fragment: str) -> None:
+    with pytest.raises(error, match=fragment):
+        parse_repo_url(raw, DEFAULT_HOSTS)
+
+
+def test_extra_hosts_are_explicit() -> None:
+    cloner = GitCloner(extra_hosts=["Git.Example.org.", " "])
+    assert "git.example.org" in cloner.hosts
+    accepted = parse_repo_url("https://git.example.org/team/app", cloner.hosts)
+    assert accepted.host == "git.example.org"
+    with pytest.raises(BlockedDestinationError):
+        parse_repo_url("https://git.example.org/team/app", DEFAULT_HOSTS)
+
+
+# --------------------------------------------------------------------------- addresses
+
+
+def _v4(*octets: int) -> ipaddress.IPv4Address:
+    """Build an address from octets (keeps private literals out of the source)."""
+    return ipaddress.IPv4Address(bytes(octets))
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        ipaddress.ip_address("127.0.0.1"),
+        ipaddress.ip_address("169.254.169.254"),
+        ipaddress.ip_address("100.64.0.1"),
+        ipaddress.IPv4Address(0),
+        ipaddress.ip_address("255.255.255.255"),
+        ipaddress.ip_address("224.0.0.1"),
+        _v4(10, 1, 2, 3),
+        _v4(172, 16, 0, 9),
+        _v4(192, 168, 1, 1),
+        ipaddress.ip_address("::1"),
+        ipaddress.ip_address("fe80::1"),
+        ipaddress.ip_address("fd00::1"),
+        ipaddress.ip_address("::ffff:127.0.0.1"),
+        ipaddress.ip_address("2002:7f00:1::"),
+        ipaddress.ip_address("64:ff9b::7f00:1"),
+        ipaddress.ip_address("ff02::1"),
+    ],
+)
+def test_non_public_addresses_are_refused(
+    address: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> None:
+    assert not is_public_address(address)
+
+
+@pytest.mark.parametrize("address", ["8.8.8.8", "2606:4700:4700::1111", "64:ff9b::808:808"])
+def test_public_addresses_pass(address: str) -> None:
+    assert is_public_address(ipaddress.ip_address(address))
+
+
+def test_resolution_must_be_public_everywhere() -> None:
+    assert resolve_public("github.com", lambda _h: ["8.8.4.4", PUBLIC, PUBLIC]) == (
+        "8.8.4.4",
+        PUBLIC,
+    )
+    with pytest.raises(BlockedDestinationError, match="non-public address"):
+        resolve_public("github.com", lambda _h: [PUBLIC, "127.0.0.1"])
+    with pytest.raises(NetworkError, match="no addresses"):
+        resolve_public("github.com", lambda _h: [])
+    with pytest.raises(NetworkError, match="invalid address"):
+        resolve_public("github.com", lambda _h: ["not-an-ip"])
+
+    def failing(_host: str) -> list[str]:
+        raise socket.gaierror("no such host")
+
+    with pytest.raises(NetworkError, match="cannot resolve"):
+        resolve_public("github.com", failing)
+
+
+def test_blocked_host_never_reaches_git(tmp_path: Path) -> None:
+    runner = Scripted(error=AssertionError("git must not run"))
+    cloner = GitCloner(resolver=lambda _h: ["127.0.0.1"], runner=runner)
+    with pytest.raises(BlockedDestinationError):
+        cloner.clone(URL, tmp_path / "dest")
+    assert not (tmp_path / "dest").exists()
+
+
+# --------------------------------------------------------------------------- real clones
+
+
+@needs_git
+def test_clone_skips_oversized_blobs_and_neutralises_symlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    os.symlink("/etc/passwd", source / "escape")
+    make_repo(
+        source,
+        {
+            "README.md": "# Ozzlewick\n",
+            "src/app.py": "print('hi')\n",
+            "data/weights [v1]*.bin": b"\x00" * 5000,
+            "data/big ": b"x" * 5000,
+        },
+    )
+    bare = bare_clone(source, tmp_path / "bare.git")
+    runner = LocalRemote(URL, bare)
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "elsewhere"))
+    cloner = GitCloner(
+        limits=Limits(repo_max_file_bytes=1024), resolver=public_resolver, runner=runner
+    )
+
+    dest = cloner.clone(URL + ".git", tmp_path / "work" / "repo")
+
+    assert dest == tmp_path / "work" / "repo"
+    assert (dest / "README.md").read_text() == "# Ozzlewick\n"
+    assert (dest / "src" / "app.py").is_file()
+    assert not (dest / "data" / "weights [v1]*.bin").exists()
+    assert not (dest / "data" / "big ").exists()
+    escape = dest / "escape"
+    assert escape.is_file()
+    assert not escape.is_symlink()
+    assert escape.read_text() == "/etc/passwd"
+    assert (dest / ".git" / "shallow").is_file()
+
+    clone_argv, clone_env = runner.calls[0]
+    for setting in HARDENING:
+        assert setting in clone_argv
+    assert f"http.curloptResolve=github.com:443:{PUBLIC}" in clone_argv
+    tail = clone_argv[clone_argv.index("clone") :]
+    assert tail[:-3] == [
+        "clone",
+        "--depth",
+        "1",
+        "--single-branch",
+        "--no-tags",
+        "--no-checkout",
+        "--filter=blob:limit=1024",
+        "--template=",
+    ]
+    assert tail[-3:] == ["--", URL, str(dest)]
+    assert clone_env["GIT_TERMINAL_PROMPT"] == "0"
+    assert clone_env["GIT_CONFIG_NOSYSTEM"] == "1"
+    assert clone_env["GIT_CONFIG_GLOBAL"] == "/dev/null"
+    assert clone_env["GIT_ASKPASS"] == "/bin/false"
+    assert clone_env["GIT_ALLOW_PROTOCOL"] == "https"
+    assert "GIT_DIR" not in clone_env
+    assert clone_env["HOME"] != os.environ.get("HOME")
+    assert not Path(clone_env["HOME"]).exists()
+    sparse = (dest / ".git" / "info" / "sparse-checkout").read_text()
+    assert "!/data/weights \\[v1\\]\\*.bin" in sparse
+    assert "!/data/big\\ " in sparse
+
+
+@needs_git
+def test_oversized_clone_is_removed(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    make_repo(source, {"README.md": "# Big\n", "notes.txt": "n" * 4000})
+    runner = LocalRemote(URL, bare_clone(source, tmp_path / "bare.git"))
+    cloner = GitCloner(limits=Limits(clone_max_bytes=2000), resolver=public_resolver, runner=runner)
+    with pytest.raises(LimitExceededError, match="larger than 2000 bytes"):
+        cloner.clone(URL, tmp_path / "dest")
+    assert not (tmp_path / "dest").exists()
+
+
+def test_destination_must_be_empty(tmp_path: Path) -> None:
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    (dest / "keep.txt").write_text("x")
+    cloner = GitCloner(resolver=public_resolver, runner=Scripted())
+    with pytest.raises(InputError, match="not empty"):
+        cloner.clone(URL, dest)
+    assert (dest / "keep.txt").exists()
+
+
+@pytest.mark.parametrize(
+    ("stderr", "fragment", "hint"),
+    [
+        (b"remote: Repository not found.\nfatal: not found", "not found or not public", "Private"),
+        (b"fatal: could not read Username for 'https://github.com'", "not public", "Private"),
+        (b"error: RPC failed; got a redirect\n", "redirect", "moved"),
+        (b"fatal: unable to access: Failed to connect\x1b[0m", "Failed to connect", ""),
+    ],
+)
+def test_git_failures_map_to_network_errors(
+    tmp_path: Path, stderr: bytes, fragment: str, hint: str
+) -> None:
+    cloner = GitCloner(resolver=public_resolver, runner=Scripted(returncode=128, stderr=stderr))
+    with pytest.raises(NetworkError, match=fragment) as caught:
+        cloner.clone(URL, tmp_path / "dest")
+    assert hint in caught.value.hint
+    assert "\x1b" not in caught.value.message
+
+
+def test_missing_git_and_timeouts(tmp_path: Path) -> None:
+    missing = GitCloner(resolver=public_resolver, runner=Scripted(error=FileNotFoundError("git")))
+    with pytest.raises(OptionalDependencyError, match="git is not installed"):
+        missing.clone(URL, tmp_path / "a")
+    slow = GitCloner(
+        resolver=public_resolver,
+        runner=Scripted(error=subprocess.TimeoutExpired(["git"], 1.0)),
+    )
+    with pytest.raises(NetworkError, match="timed out"):
+        slow.clone(URL, tmp_path / "b")
+    expired = GitCloner(limits=Limits(clone_timeout_s=0.0), resolver=public_resolver)
+    with pytest.raises(NetworkError, match="timed out"):
+        expired.clone(URL, tmp_path / "c")
+
+
+def test_runner_kills_the_whole_process_group_on_timeout() -> None:
+    started = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_git(["sh", "-c", "sleep 30 & sleep 30"], env=dict(os.environ), timeout=0.3)
+    assert time.monotonic() - started < 10
