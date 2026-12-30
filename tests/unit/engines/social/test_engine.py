@@ -103,7 +103,7 @@ def test_material_for_the_llm_stage() -> None:
     )
     post = guru.post("貼文內容", captions=["說明文字"], stills=[still], clips=[clip])
     built = material(post, report_media(post, ()))
-    assert built.persona == "social_guru"
+    assert built.persona == "social_guru_skeptic"
     assert [(d.doc_id, d.text) for d in built.documents] == [
         ("post", "貼文內容"),
         ("caption-1", "說明文字"),

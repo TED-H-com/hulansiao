@@ -162,7 +162,7 @@ def material(post: Post, media: tuple[MediaItem, ...]) -> AuditMaterial:
                 )
             )
     return AuditMaterial(
-        persona="social_guru",
+        persona="social_guru_skeptic",
         documents=tuple(documents),
         media=tuple(m for m in media if m.id.startswith("image-")),
         focus=(

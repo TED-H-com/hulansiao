@@ -20,6 +20,8 @@ from hulansiao_testkit.decks import build_deck, numbered
 from hulansiao_testkit.news import FIXTURE as NEWS_FIXTURE
 from hulansiao_testkit.pdfs import FIXTURE_PATH as PAPER_FIXTURE
 
+GURU_FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "guru_25d_office"
+
 
 @dataclass
 class Recorder:
@@ -50,10 +52,13 @@ def deck(tmp_path: Path) -> Path:
         ("deck", "vc_due_diligence"),
         ("news", "investigative_journalist"),
         ("paper", "peer_reviewer"),
+        ("guru", "social_guru_skeptic"),
     ],
 )
 def test_each_engine_is_reviewed_by_its_own_persona(target: str, persona: str, deck: Path) -> None:
-    path = {"deck": deck, "news": NEWS_FIXTURE, "paper": PAPER_FIXTURE}[target]
+    path = {"deck": deck, "news": NEWS_FIXTURE, "paper": PAPER_FIXTURE, "guru": GURU_FIXTURE}[
+        target
+    ]
     llm = Recorder()
     report = AuditService(adapters=Adapters(llm=llm)).audit(str(path))
     (stage,) = [record for record in report.stages if record.name == STAGE]
