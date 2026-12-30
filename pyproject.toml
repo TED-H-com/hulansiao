@@ -84,21 +84,25 @@ build-backend = "hatchling.build"
 packages = ["src/hulansiao"]
 
 [tool.hatch.build.targets.sdist]
+# Anchored with "/": an unanchored pattern such as "tests" also matches nested directories
+# (for example tests/ inside a local git worktree) and would pull them into the sdist.
 include = [
-  "src/hulansiao",
-  "tests",
-  "skills",
-  "docs",
-  "scripts",
-  "README.md",
-  "README.zh-TW.md",
-  "AGENTS.md",
-  "LICENSE",
-  "THIRD_PARTY_NOTICES.md",
-  "CHANGELOG.md",
-  "pyproject.toml",
-  "uv.lock",
-  ".env.example",
+  "/src/hulansiao",
+  "/tests",
+  "/skills",
+  "/docs",
+  "/scripts",
+  "/README.md",
+  "/README.zh-TW.md",
+  "/AGENTS.md",
+  "/CONTRIBUTING.md",
+  "/SECURITY.md",
+  "/LICENSE",
+  "/THIRD_PARTY_NOTICES.md",
+  "/CHANGELOG.md",
+  "/pyproject.toml",
+  "/uv.lock",
+  "/.env.example",
 ]
 exclude = ["tests/**/__pycache__", "**/*.pyc"]
 
