@@ -54,6 +54,7 @@ def test_every_route_module_is_mounted_under_its_own_prefixes() -> None:
         assert prefixes <= served
     assert sum(len(prefixes) for prefixes in owned) == len(set().union(*owned))  # no overlap
     assert {"anthropic", "openai", "openrouter", "gemini", "ollama"} <= served
+    assert {"crossref", "openalex", "semantic_scholar", "arxiv"} <= served
     assert {"cofacts", "tfc", "mygopen", "news"} <= served
 
 

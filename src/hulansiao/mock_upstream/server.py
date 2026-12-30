@@ -1,7 +1,8 @@
 """Local Mock Upstream server: one Starlette app for every mocked third-party API.
 
 Each entry of ROUTE_MODULES contributes routes under its own path prefixes (``/anthropic``,
-``/openai``, ... for the LLM providers, ``/cofacts``, ``/tfc`` and ``/mygopen`` for the
+``/openai``, ... for the LLM providers, ``/crossref``, ``/openalex``, ``/semantic_scholar``
+and ``/arxiv`` for the scholarly indexes, ``/cofacts``, ``/tfc`` and ``/mygopen`` for the
 fact-check services, ``/news`` for synthetic article pages), so
 ``HULANSIAO_MOCK_UPSTREAM=<url>`` points every adapter at one server.
 Route modules read shared settings from ``request.app.state``: ``data_dir`` (a directory of
@@ -28,11 +29,12 @@ from starlette.routing import BaseRoute, Route
 
 from hulansiao import __version__
 from hulansiao.core.errors import ConfigError
-from hulansiao.mock_upstream import factcheck, llm, news
+from hulansiao.mock_upstream import factcheck, llm, news, scholarly
 
 #: Every mocked API, composed here and nowhere else. Each entry returns its routes.
 ROUTE_MODULES: Final[tuple[Callable[[], Sequence[BaseRoute]], ...]] = (
     llm.routes,
+    scholarly.routes,
     factcheck.routes,
     news.routes,
 )
