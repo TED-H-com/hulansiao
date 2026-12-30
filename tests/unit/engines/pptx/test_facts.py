@@ -157,6 +157,37 @@ def test_targets_benchmarks_and_qualifiers() -> None:
     assert future.modality is Modality.TARGET  # 2027 is after the audit date
 
 
+@pytest.mark.parametrize(
+    ("text", "entity", "qualifiers"),
+    [
+        ("其中松丘旗艦店 2025 年營收 2,000 萬元", "松丘旗艦店", set()),
+        ("松丘旗艦店：2025 年營收 2,000 萬元", "松丘旗艦店", set()),
+        ("旗艦店河灣店 2025 年營收 1,500 萬元，占全公司四成", "河灣店", set()),
+        ("我們的河灣門市在 2025 年的營收為 1,500 萬元", "河灣門市", set()),
+        ("營收：松丘旗艦店 2,000 萬元、河灣店 1,500 萬元", "河灣店", set()),
+        ("電商通路在 2025 年的營收為 1,200 萬元", None, {"電商", "通路"}),
+        ("2025 年營收 3,800 萬元，其中電商 1,200 萬元", None, {"電商"}),
+        ("Revenue from the online channel in 2025: NT$ 12M", None, {"online"}),
+        ("Of the 2025 revenue, the online channel contributed NT$ 12M", None, {"online"}),
+        ("其中外銷營收 2025 年為 1,200 萬元", None, {"partial"}),
+        ("Our biggest customer contributed NT$ 12M of 2025 revenue", None, {"partial"}),
+        ("全台門市 2025 年營收 3,800 萬元", None, {"門市"}),
+        # Company-wide figures: a total, a sum over segments or stores, a store that drove it.
+        ("2025 年營收 3,800 萬元", None, set()),
+        ("2025 年門市與電商合計營收 3,800 萬元", None, set()),
+        ("2025 revenue from online and retail: NT$ 38M", None, set()),
+        ("松丘旗艦店開幕帶動 2025 年營收 3,800 萬元", None, set()),
+        ("松丘旗艦店、河灣店 2025 年合計營收 3,500 萬元", None, set()),
+    ],
+)
+def test_stores_parts_and_segments_named_in_prose_narrow_the_figure(
+    text: str, entity: str | None, qualifiers: set[str]
+) -> None:
+    _, table = _read(SlideSpec("2025 年營運成果", body=text))
+    last = [f for f in table.facts if f.metric is Metric.REVENUE][-1]
+    assert (last.entity, last.qualifiers) == (entity, frozenset(qualifiers))
+
+
 def test_short_samples_and_annualized_figures() -> None:
     _, table = _read(SlideSpec("快閃店", body="8 天快閃活動營收 96 萬元，年化 4,380 萬元"))
     sample = _one(table, Metric.REVENUE, value=Decimal(960_000))

@@ -252,6 +252,7 @@ class Cue(StrEnum):
     DOWN = "down"
     SHARE = "share"
     TOTAL = "total"
+    PART = "part"
     CORRECTION = "correction"
     TARGET = "target"
     BENCHMARK = "benchmark"
@@ -334,6 +335,17 @@ CUE_TERMS: Final[dict[Cue, tuple[str, ...]]] = {
         "overall",
         "combined",
         "altogether",
+    ),
+    # A figure that is one part of a larger one: 其中線上 300 萬元, "online contributed NT$3M".
+    Cue.PART: (
+        "其中",
+        "貢獻",
+        "of which",
+        "contributed",
+        "contributes",
+        "contributing",
+        "accounted for",
+        "accounts for",
     ),
     Cue.CORRECTION: (
         "實際上",

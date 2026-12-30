@@ -18,6 +18,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from enum import StrEnum
+from itertools import pairwise
 from typing import Final
 
 from hulansiao.core.models import SlideAnchor, TableCellAnchor
@@ -468,6 +469,40 @@ _GENERIC_STORES: Final = frozenset(
 )
 _LIST_SPLIT: Final = re.compile(r"[、,，/]|以及|及|和|與|\band\b")
 _ENTITY_CHARS: Final = re.compile(r"^[\w㐀-鿿'’&.\- ]{2,24}$")
+#: What may stand between a segment word and the metric name or figure it narrows, besides
+#: dates, other segment words and part-of cues: 電商通路在 2025 年的營收, "revenue from the
+#: online channel", "the online channel contributed NT$ 12M".
+_SEGMENT_FILLER: Final = re.compile(
+    r"(?:\s|:|的|在|之|於|為|是|達|中|管道|渠道|事業部|部門"
+    r"|(?<![a-z])(?:of|the|from|in|for|channels?|segments?|division)(?![a-z]))*",
+    re.IGNORECASE,
+)
+#: Words that join two segments into one figure: 門市與電商, "online and retail".
+_SEGMENT_JOINER: Final = re.compile(
+    r"\s*(?:以及|加上|與|和|及|或|跟|[+&/]|(?<![a-z])(?:and|or|plus)(?![a-z]))\s*", re.IGNORECASE
+)
+#: A segment word or store name further than this from its metric name or figure is not read.
+_REACH: Final = 40
+#: What may stand between a store name and its metric name or figure, besides dates and terms.
+_STORE_GAP: Final = frozenset(" :的在之於([【")
+#: Characters of a store name read backwards from its suffix (松丘旗艦店, SOGO店).
+_NAME_CHAR: Final = re.compile(r"[A-Za-z㐀-鿿]")
+#: Characters at which a store name read backwards ends: 我們的松丘旗艦店, 以河灣店為例.
+_NAME_STOPS: Final = frozenset("的之在於是為由從而以")
+#: A store name read backwards ends within this many characters before its suffix.
+_NAME_REACH: Final = 12
+#: Store suffixes, longest first.
+_SUFFIXES: Final = tuple(sorted(STORE_SUFFIXES, key=len, reverse=True))
+#: Leading words that are not part of a store name: 包括松丘旗艦店, 旗艦店河灣店.
+_NAME_LEADS: Final = tuple(
+    sorted(
+        {"我們", "本公司", "公司", "旗下", "包括", "包含", "例如", "像是", "尤其", "另外", "此外"}
+        | _GENERIC_STORES,
+        key=lambda w: (-len(w), w),
+    )
+)
+#: Leading words with which a store word stands for many stores: 全台門市, 各分店, 所有門市.
+_COLLECTIVE: Final = ("全", "各", "所有", "其他", "其餘", "實體", "自有")
 _HINT_BODY: Final = re.compile(
     r"[(\[]\s*(?:單位\s*[:：]\s*)?(?P<a>[^()\[\]\n]{1,24}?)\s*[)\]]"
     r"|單位\s*[:：]?\s*(?P<b>[^,，;；\n)）]{1,24})"
@@ -574,6 +609,32 @@ class _Analysis:
     assertions: list[TermHit]
     entities: list[tuple[str, int, int]]
     texts: dict[int, str] = field(default_factory=dict)
+    masks: dict[bool, str] = field(default_factory=dict)
+
+    def masked(self, *, stores: bool) -> str:
+        """The text with dates and terms blanked, to read what stands between them.
+
+        For segment words: dates, segment words and part-of cues. For store names: dates,
+        figures, cues, and metric names and segment words other than store words (門市, 分店).
+        """
+        if stores not in self.masks:
+            spans = [(p.start, p.end) for p in self.periods]
+            if stores:
+                spans += [(q.start, q.end) for q in self.quantities]
+                hits = [
+                    h
+                    for h in (*self.metrics, *self.segments)
+                    if not normalize_width(h.term).endswith(_SUFFIXES)
+                ]
+                hits += self.cues
+            else:
+                hits = [*self.segments, *(h for h in self.cues if h.label == Cue.PART.value)]
+            spans += [(h.start, h.end) for h in hits]
+            chars = list(normalize_width(self.text))
+            for start, end in spans:
+                chars[start:end] = " " * (end - start)
+            self.masks[stores] = "".join(chars)
+        return self.masks[stores]
 
     def clause(self, position: int) -> int:
         if not self.owner:
@@ -954,15 +1015,71 @@ def _period_for(analysis: _Analysis, quantity: Quantity) -> FactPeriod | None:
     return period
 
 
+def _bridged(masked: str, segment: TermHit, metric_hit: TermHit, quantity: Quantity) -> bool:
+    """Only dates and filler words between a segment word and the metric name or the figure."""
+    gaps = (
+        (segment.end, metric_hit.start),
+        (metric_hit.end, segment.start),
+        (segment.end, quantity.start),
+    )
+    return any(
+        0 <= end - start <= _REACH and _SEGMENT_FILLER.fullmatch(masked[start:end]) is not None
+        for start, end in gaps
+    )
+
+
+def _segments_of(
+    analysis: _Analysis, metric_hit: TermHit, quantity: Quantity, entity: str | None
+) -> list[TermHit]:
+    """Segment words that narrow a figure to part of the business.
+
+    A segment word joined to the metric name (電商營收) always does. One in the figure's own
+    clause does when only dates and filler words stand between it and the metric name or the
+    figure (電商通路在 2025 年的營收, "revenue from the online channel", 其中電商 1,200 萬元),
+    unless the clause joins two segments into one figure (門市與電商). The end of the figure's
+    store name (河灣門市) is not a segment.
+    """
+    clause = analysis.clause(quantity.start)
+    others = [
+        s
+        for s in analysis.segments
+        if (
+            metric_hit.start - _REACH <= s.end <= metric_hit.start
+            or metric_hit.end <= s.start <= metric_hit.end + _REACH
+            or quantity.start - _REACH <= s.end <= quantity.start
+        )
+        and not (s.start < metric_hit.end and metric_hit.start < s.end)
+        and not (entity and analysis.text.endswith(entity, 0, s.end))
+    ]
+    own = [s for s in others if analysis.clause(s.start) == clause]
+    combined = any(
+        _SEGMENT_JOINER.fullmatch(normalize_width(analysis.text[a.end : b.start])) is not None
+        for a, b in pairwise(own)
+    )
+    masked = analysis.masked(stores=False)
+    bridged = set() if combined else {s for s in own if _bridged(masked, s, metric_hit, quantity)}
+    return [s for s in others if 0 <= metric_hit.start - s.end <= 1 or s in bridged]
+
+
 def _qualifiers(
-    analysis: _Analysis, metric_hit: TermHit | None, cues: set[Cue], annualized: bool
+    analysis: _Analysis,
+    metric_hit: TermHit | None,
+    quantity: Quantity,
+    cues: set[Cue],
+    *,
+    annualized: bool,
+    entity: str | None,
 ) -> frozenset[str]:
+    """What narrows a figure: segment, cadence, new or per-unit scope, annualization.
+
+    A figure presented as one part of a larger one (其中, "of which", "contributed") that names
+    neither a store nor a segment is marked partial, so it is not compared with the whole.
+    """
     out: set[str] = {"annualized"} if annualized else set()
-    if metric_hit is not None:
-        for segment in analysis.segments:
-            overlapping = segment.start < metric_hit.end and metric_hit.start < segment.end
-            if not overlapping and 0 <= metric_hit.start - segment.end <= 1:
-                out.add(normalize_width(segment.term).casefold())
+    segments = [] if metric_hit is None else _segments_of(analysis, metric_hit, quantity, entity)
+    out.update(normalize_width(s.term).casefold() for s in segments)
+    if Cue.PART in cues and entity is None and not segments:
+        out.add("partial")
     out.update(word for cue, word in _CADENCE_WORDS.items() if cue in cues)
     if Cue.NEW_UNIT in cues:
         out.add("new-unit")
@@ -990,6 +1107,58 @@ def _entity_for(analysis: _Analysis, quantity: Quantity) -> str | None:
         ]
         if inherited:
             return inherited[-1]
+    return None
+
+
+def _store_name(analysis: _Analysis, end: int) -> str | None:
+    """The store name that ends at `end`, read backwards from its suffix (店, 門市, 旗艦店)."""
+    masked = analysis.masked(stores=True)
+    suffix = next((s for s in _SUFFIXES if masked.endswith(s, 0, end)), None)
+    if suffix is None:
+        return None
+    start = begin = end - len(suffix)
+    while (
+        begin > 0
+        and start - begin <= _NAME_REACH
+        and _NAME_CHAR.match(masked[begin - 1])
+        and masked[begin - 1] not in _NAME_STOPS
+    ):
+        begin -= 1
+    if start - begin > _NAME_REACH:
+        return None
+    if begin > 0 and masked[begin - 1] == "、" and masked.endswith(_SUFFIXES, 0, begin - 1):
+        return None  # one of several stores listed for one figure: 松丘旗艦店、河灣店合計
+    name = analysis.text[begin:end]
+    lead = next((w for w in _NAME_LEADS if name.startswith(w) and len(name) > len(w)), None)
+    while lead is not None:
+        name = name[len(lead) :]
+        lead = next((w for w in _NAME_LEADS if name.startswith(w) and len(name) > len(w)), None)
+    if name.startswith(_COLLECTIVE) or CUES.find(name):
+        return None
+    return _clean_entity(name)
+
+
+def _named_store(analysis: _Analysis, quantity: Quantity, metric_hit: TermHit | None) -> str | None:
+    """A store named in prose for its figure: 松丘旗艦店 2025 年營收 2,000 萬元.
+
+    The name must stand right before the metric name or the figure, with only dates, cues and
+    function words between. A generic store word (旗艦店, 門市), one for many stores (全台門市,
+    各分店) or a store listed with others names no single store.
+    """
+    masked = analysis.masked(stores=True)
+    targets = [quantity.start]
+    if metric_hit is not None and metric_hit.start < quantity.start:
+        targets.insert(0, metric_hit.start)
+    for target in targets:
+        end = target
+        while end > 0 and target - end <= _REACH:
+            char = masked[end - 1]
+            if not (char.isspace() or char in _STORE_GAP):
+                break
+            end -= 1
+        name = _store_name(analysis, end) if target - end <= _REACH else None
+        if name is not None:
+            return name
     return None
 
 
@@ -1215,6 +1384,12 @@ class _Extractor:
         context = analysis.clause_text(clause) or analysis.text
         if labels.texts:
             context = f"{labels.describe()}: {context}"
+        entity = labels.entity or _entity_for(analysis, quantity)
+        if entity is None and metric is not Metric.STORES:
+            entity = _named_store(analysis, quantity, segment_hit)
+        qualifiers = _qualifiers(
+            analysis, segment_hit, quantity, cues, annualized=annualized, entity=entity
+        )
         self.add(
             Fact(
                 metric=metric,
@@ -1233,8 +1408,8 @@ class _Extractor:
                 block=source.block,
                 precision=_precision(quantity, reading),
                 approx=quantity.approx,
-                entity=labels.entity or _entity_for(analysis, quantity),
-                qualifiers=_qualifiers(analysis, segment_hit, cues, annualized),
+                entity=entity,
+                qualifiers=qualifiers,
                 cues=frozenset(cues),
                 scale_word=reading.scale_word,
                 cell=labels.cell,

@@ -9,6 +9,7 @@ stated figures (same slide, same metric, same cadence); a ratio the slide states
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Collection
 from decimal import Decimal
 from typing import Final
 
@@ -40,13 +41,17 @@ def _cadence(fact: Fact) -> frozenset[str]:
     return fact.qualifiers & _CADENCES
 
 
-def _is_reference(fact: Fact) -> bool:
-    """A benchmark the deck cites, or the actual figure of a named existing store."""
+def _is_reference(fact: Fact, listed: Collection[str]) -> bool:
+    """A benchmark the deck cites, or the actual figure of an existing store the deck lists.
+
+    Stores count when the deck lists them by name (a store table or a list after a colon); a
+    store only named in a sentence next to its figure is not taken as the cited reference.
+    """
     if fact.aspect is not Aspect.LEVEL or not fact.shown:
         return False
     if fact.modality is Modality.BENCHMARK:
         return True
-    return fact.modality is Modality.ACTUAL and fact.entity is not None
+    return fact.modality is Modality.ACTUAL and fact.entity is not None and fact.entity in listed
 
 
 def benchmark_findings(deck: Deck, facts: FactTable) -> list[Finding]:
@@ -54,6 +59,7 @@ def benchmark_findings(deck: Deck, facts: FactTable) -> list[Finding]:
     for fact in facts.facts:
         if fact.shown:
             by_slide[fact.slide_index].append(fact)
+    listed = frozenset(facts.entities)
     findings: list[Finding] = []
     for index, slide_facts in sorted(by_slide.items()):
         targets = [
@@ -64,7 +70,7 @@ def benchmark_findings(deck: Deck, facts: FactTable) -> list[Finding]:
             and f.qualifiers & _UNIT_TARGETS
             and f.value > 0
         ]
-        references = [f for f in slide_facts if _is_reference(f) and f.value > 0]
+        references = [f for f in slide_facts if _is_reference(f, listed) and f.value > 0]
         stated = [f for f in slide_facts if f.aspect is Aspect.RELATIVE and f.value > 0]
         for target in targets:
             matches = [

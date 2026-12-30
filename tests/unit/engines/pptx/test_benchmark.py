@@ -100,3 +100,13 @@ def test_a_vanishing_reference_gives_a_ratio_in_e_notation() -> None:
     )
     assert "is 9.000e+28x the cited benchmark" in finding.title
     assert finding.trace["ratio"] == 9e28
+
+
+def test_a_listed_store_is_a_reference_and_a_store_named_in_a_sentence_is_not() -> None:
+    body = "松丘本店 2025 年月營收 100 萬元\n新店首年目標月營收 320 萬元"
+    (finding,) = _audit(SlideSpec("門市營運", body=body), STORES)
+    assert "cites 松丘本店 at 100 萬元" in finding.explanation
+    assert not _audit(SlideSpec("門市營運", body=body))
+    assert not _audit(
+        SlideSpec("門市營運", body="社區小店河灣店月營收 50 萬元；新開旗艦店目標月營收 300 萬元")
+    )

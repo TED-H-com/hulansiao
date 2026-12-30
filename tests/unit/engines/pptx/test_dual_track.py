@@ -246,3 +246,41 @@ def test_a_smaller_notes_figure_stated_as_the_total_is_still_an_omission() -> No
     assert finding.confirmed
     assert FindingTag.CRITICAL_OMISSION in finding.tags
     assert "may be part of" not in finding.explanation
+
+
+TOTAL_ZH = "2025 年營收 3,800 萬元\n毛利率 45%"
+
+
+@pytest.mark.parametrize(
+    ("body", "notes"),
+    [
+        (TOTAL_ZH, "其中松丘旗艦店 2025 年營收 2,000 萬元，是最重要的據點。"),
+        (TOTAL_ZH, "松丘旗艦店：2025 年營收 2,000 萬元"),
+        (TOTAL_ZH, "旗艦店河灣店 2025 年營收 1,500 萬元，占全公司四成。"),
+        (TOTAL_ZH, "電商通路在 2025 年的營收為 1,200 萬元。"),
+        (TOTAL_ZH, "其中外銷營收 2025 年為 400 萬元。"),
+        ("2025 revenue NT$ 38M", "Of the 2025 revenue, the online channel contributed NT$ 12M."),
+        (FINANCIALS_EN, "Online channel revenue in 2025: NT$3M; retail made up the rest."),
+        (FINANCIALS_EN, "Revenue from the online channel in 2025: NT$3M."),
+        (FINANCIALS_EN, "Our biggest customer contributed NT$2M of 2025 revenue."),
+    ],
+)
+def test_a_store_or_channel_figure_in_the_notes_is_not_compared_with_the_total(
+    body: str, notes: str
+) -> None:
+    assert not _audit(SlideSpec("2025 年營運成果", body=body, notes=notes))
+
+
+def test_the_same_store_on_the_slide_and_in_the_notes_is_still_compared() -> None:
+    (finding,) = _audit(
+        SlideSpec(
+            "2025 年營運成果",
+            body="松丘旗艦店 2025 年營收 2,000 萬元",
+            notes="松丘旗艦店 2025 年實際營收 1,600 萬元",
+        )
+    )
+    assert (
+        finding.title
+        == "Slide 1 and its notes disagree on revenue (松丘旗艦店): 2,000萬 vs 1,600萬"
+    )
+    assert finding.confirmed
