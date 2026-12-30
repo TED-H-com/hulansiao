@@ -83,6 +83,75 @@ def test_table_rows_that_do_not_add_up_to_the_total_row() -> None:
     assert total.xpath.endswith("a:tbl/a:tr[4]/a:tc[2]")
 
 
+def _table(title: str, header: tuple[str, str], *rows: tuple[str, str]) -> SlideSpec:
+    return SlideSpec(title, table=(header, *rows))
+
+
+def test_a_row_named_with_the_character_for_total_is_a_part() -> None:
+    # 總部 is the headquarters and 總經理室 the general manager's office: rows, not totals.
+    team = (("總部", "30"), ("門市", "50"), ("中央工廠", "20"))
+    assert not _audit(_table("團隊配置", ("單位", "員工數"), *team))
+    offices = (("總經理室", "3"), ("業務部", "12"), ("研發部", "15"))
+    assert not _audit(_table("2025 人力", ("部門", "員工數"), *offices))
+    assert not _audit(_table("團隊配置", ("單位", "員工數"), *team, ("合計", "100")))
+    (finding,) = _audit(_table("團隊配置", ("單位", "員工數"), *team, ("合計", "90")))
+    assert finding.title == "Slide 1: the table rows add up to 100, not the total of 90"
+
+
+def test_subtotal_rows_are_not_summed_with_the_rows_they_add_up() -> None:
+    channels = ("通路", "2025 年營收（萬元）")
+    assert not _audit(
+        _table(
+            "2025 年各通路營收",
+            channels,
+            ("松丘本店", "2,000"),
+            ("河灣店", "1,800"),
+            ("門市小計", "3,800"),
+            ("電商", "1,200"),
+            ("合計", "5,000"),
+        )
+    )
+    assert not _audit(
+        _table(
+            "2025 revenue by channel",
+            ("Channel", "2025 revenue (NT$ M)"),
+            ("Store A", "20"),
+            ("Store B", "18"),
+            ("Stores subtotal", "38"),
+            ("Online", "12"),
+            ("Total", "50"),
+        )
+    )
+    # A subtotal may stand for rows the table does not show, so it is not dropped either.
+    assert not _audit(
+        _table(
+            "2025 年各通路營收",
+            channels,
+            ("門市小計", "3,800"),
+            ("電商", "1,200"),
+            ("團購", "500"),
+            ("合計", "5,500"),
+        )
+    )
+
+
+def test_an_average_row_is_left_out_of_the_sum() -> None:
+    def stores(total: str) -> SlideSpec:
+        return _table(
+            "2025 年門市營收",
+            ("門市", "2025 年營收（萬元）"),
+            ("松丘本店", "2,000"),
+            ("河灣店", "1,800"),
+            ("平均", "1,900"),
+            ("合計", total),
+        )
+
+    assert not _audit(stores("3,800"))
+    (finding,) = _audit(stores("3,900"))
+    assert finding.title == "Slide 1: the table rows add up to 3,800萬, not the total of 3,900萬"
+    assert finding.trace["rows"] == ["20000000", "18000000"]
+
+
 def test_allocation_listed_one_item_per_paragraph() -> None:
     (finding,) = _audit(
         SlideSpec(

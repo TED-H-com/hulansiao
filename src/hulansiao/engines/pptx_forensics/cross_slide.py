@@ -13,7 +13,7 @@ import re
 from collections import defaultdict
 from collections.abc import Sequence
 from decimal import Decimal
-from typing import Final
+from typing import Final, Literal
 
 from pydantic import JsonValue
 
@@ -81,6 +81,25 @@ _ALLOCATION: Final = re.compile(
     r"用途|分配|配置|運用|allocation|use of (?:funds|proceeds)", re.IGNORECASE
 )
 _COMPOSITION: Final = re.compile(r"占比|佔比|比重|組成|結構|breakdown|split|mix", re.IGNORECASE)
+#: A row label made only of total words (notes such as （萬元） aside) names the total row.
+_TOTAL_ROW: Final = re.compile(
+    r"(?:全部合計|總合計|合計|總計|總額|總和|總數|總共|共計|合共|加總"
+    r"|grand\s*total|overall\s*total|total|overall|combined|altogether)+",
+    re.IGNORECASE,
+)
+#: A row that adds up only part of the table: 門市小計, Stores subtotal, 營收合計, 其中.
+_PARTIAL_ROW: Final = re.compile(
+    r"小計|其中|合計|總計|總額|總和|總數|總共|共計|合共|加總"
+    r"|(?<![a-z])(?:sub[\s-]*total|total|overall|combined|of which)(?![a-z])",
+    re.IGNORECASE,
+)
+#: A row that summarises the others without being one of them: 平均, 月均, median.
+_SUMMARY_ROW: Final = re.compile(
+    r"平均|均值|中位數|[日週周月季年人店]均|(?<![a-z])(?:average|avg|mean|median)(?![a-z])",
+    re.IGNORECASE,
+)
+_LABEL_NOTE: Final = re.compile(r"[(\[][^)\]]*[)\]]")
+_LABEL_FILLER: Final = re.compile(r"[\s:/|｜•·・▶►*\-–—_.,，、【】]+")
 _HUNDRED: Final = Decimal(100)
 _MOVES: Final = frozenset({Cue.UP.value, Cue.DOWN.value})
 _RATIO_TERMS: Final = frozenset(m.value for m in RATIO_METRICS)
@@ -344,23 +363,44 @@ def _tables(deck: Deck) -> dict[tuple[int, str], Table]:
     }
 
 
+_RowRole = Literal["total", "partial", "summary", "part"]
+
+
+def _row_role(label: str) -> _RowRole:
+    """What a table row is to the total of its column, read from the row's label.
+
+    Only a label that is nothing but a total word (合計, 總計, Total, 合計（萬元）) names the total
+    row, so 總部 or 總經理室 are rows like any other. A subtotal (門市小計, 營收合計, 其中) adds up
+    some rows, and an average (平均, 單店, median) summarises them without being one of them.
+    """
+    text = normalize_width(label)
+    if _TOTAL_ROW.fullmatch(_LABEL_FILLER.sub("", _LABEL_NOTE.sub("", text))):
+        return "total"
+    if _PARTIAL_ROW.search(text):
+        return "partial"
+    if _SUMMARY_ROW.search(text) or has_cue(text, Cue.PER_UNIT):
+        return "summary"
+    return "part"
+
+
 def _table_totals(deck: Deck, shown: Sequence[Fact]) -> list[Finding]:
     tables = _tables(deck)
-    columns: dict[tuple[object, ...], list[tuple[Fact, bool]]] = defaultdict(list)
+    columns: dict[tuple[object, ...], list[tuple[Fact, _RowRole]]] = defaultdict(list)
     for fact in shown:
         if fact.channel is not Channel.TABLE or fact.cell is None:
             continue
         table = tables.get((fact.slide_index, fact.block))
         if table is None:
             continue
-        is_total = has_cue(table.label(fact.cell[0], 0), Cue.TOTAL)
+        role = _row_role(table.label(fact.cell[0], 0))
         subject = (fact.block, fact.cell[1], fact.metric, fact.aspect, fact.unit, fact.period_key)
-        columns[subject].append((fact, is_total))
+        columns[subject].append((fact, role))
     findings: list[Finding] = []
     for (_, _, metric, aspect, unit, _), cells in columns.items():
-        totals = [f for f, total in cells if total]
-        parts = [f for f, total in cells if not total]
-        if len(totals) != 1 or len(parts) < 2:
+        totals = [f for f, role in cells if role == "total"]
+        parts = [f for f, role in cells if role == "part"]
+        # A subtotal may stand for rows the table does not show, so its column is not checked.
+        if len(totals) != 1 or len(parts) < 2 or any(role == "partial" for _, role in cells):
             continue
         summable = aspect is Aspect.LEVEL and metric in ADDITIVE | COUNTABLE
         shares = aspect is Aspect.SHARE and unit is QuantityUnit.PERCENT
