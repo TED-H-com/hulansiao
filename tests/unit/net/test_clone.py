@@ -166,13 +166,15 @@ def test_policy_rejects(raw: str, error: type[Exception], fragment: str) -> None
         parse_repo_url(raw, DEFAULT_HOSTS)
 
 
-def test_extra_hosts_are_explicit() -> None:
-    cloner = GitCloner(extra_hosts=["Git.Example.org.", " "])
-    assert "git.example.org" in cloner.hosts
-    accepted = parse_repo_url("https://git.example.org/team/app", cloner.hosts)
-    assert accepted.host == "git.example.org"
-    with pytest.raises(BlockedDestinationError):
-        parse_repo_url("https://git.example.org/team/app", DEFAULT_HOSTS)
+def test_other_hosts_are_refused_with_a_way_that_works() -> None:
+    # The hint said to add other hosts explicitly, which no setting allowed.
+    assert GitCloner().hosts == DEFAULT_HOSTS
+    with pytest.raises(BlockedDestinationError) as caught:
+        parse_repo_url("https://git.example.org/team/app", GitCloner().hosts)
+    hint = caught.value.hint or ""
+    assert "codeberg.org, github.com, gitlab.com" in hint
+    assert "clone it yourself and audit the folder" in hint
+    assert "explicitly" not in hint
 
 
 # --------------------------------------------------------------------------- addresses

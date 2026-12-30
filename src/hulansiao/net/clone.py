@@ -4,8 +4,9 @@ Every rule below is enforced before or around the git process:
 
 * https only. file://, ssh://, git://, ext:: transports, scp-style ``host:path`` and local
   paths are rejected, and so are credentials, ports, query strings and odd path segments.
-* Host allowlist: github.com, gitlab.com, bitbucket.org and codeberg.org, plus hosts the
-  operator adds explicitly. ``www.`` is folded into the bare host because redirects are off.
+* Host allowlist: github.com, gitlab.com, bitbucket.org and codeberg.org. ``www.`` is folded
+  into the bare host because redirects are off. A repository hosted anywhere else is audited
+  from a folder the user cloned.
 * The host must resolve to public unicast addresses only (no private, loopback, link-local,
   CGNAT, multicast or IPv4-embedding IPv6 forms of those), and curl is pinned to exactly the
   checked addresses through ``http.curloptResolve``, so DNS cannot change between the check
@@ -224,7 +225,10 @@ def parse_repo_url(raw: str, allowed_hosts: Collection[str]) -> RepoUrl:
     if host not in allowed:
         raise BlockedDestinationError(
             f"{host} is not an allowed git host",
-            hint=f"Allowed hosts: {', '.join(sorted(allowed))}. Add other hosts explicitly.",
+            hint=(
+                f"Repositories are cloned from {', '.join(sorted(allowed))} only; for one "
+                "hosted elsewhere, clone it yourself and audit the folder."
+            ),
         )
     segments = _repo_segments(host, parts.path)
     path = "/".join(segments)
@@ -376,15 +380,12 @@ class GitCloner:
         self,
         *,
         limits: Limits = DEFAULT_LIMITS,
-        extra_hosts: Iterable[str] = (),
         resolver: Resolver = resolve_host,
         runner: GitRunner = run_git,
         git: str = "git",
     ) -> None:
         self.limits = limits
-        self.hosts = DEFAULT_HOSTS | {
-            h.strip().lower().rstrip(".") for h in extra_hosts if h.strip()
-        }
+        self.hosts = DEFAULT_HOSTS
         self._resolver = resolver
         self._runner = runner
         self._git = git
