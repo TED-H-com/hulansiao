@@ -156,3 +156,105 @@ def test_a_headline_about_an_interface_is_not_vaporware(tmp_path: Path) -> None:
     _assert_not_accused(report)
     [headline] = _claims(report)
     assert headline.verdict is Verdict.UNVERIFIED_BOAST
+
+
+# --------------------------------------------------------------------------- generic functions
+
+MARROWDOWN_NODES = """\
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Heading:
+    level: int
+    text: str
+
+
+@dataclass(frozen=True)
+class Paragraph:
+    text: str
+"""
+#: The base of a single-dispatch generic function raises for types nobody registered.
+MARROWDOWN_RENDER = '''\
+"""Rendering, one implementation per node type."""
+
+import functools
+from functools import singledispatch
+
+from marrowdown.nodes import Heading, Paragraph
+
+
+@singledispatch
+def to_markdown(node: object) -> str:
+    raise NotImplementedError(f"no Markdown renderer for {type(node).__name__}")
+
+
+@to_markdown.register
+def _(node: Heading) -> str:
+    return "#" * node.level + " " + node.text
+
+
+@to_markdown.register
+def _(node: Paragraph) -> str:
+    return " ".join(node.text.split())
+
+
+@functools.singledispatch
+def to_text(node: object) -> str:
+    raise NotImplementedError(type(node).__name__)
+
+
+@to_text.register
+def _(node: Heading) -> str:
+    return node.text.upper()
+
+
+class HtmlWriter:
+    @functools.singledispatchmethod
+    def write(self, node: object) -> str:
+        raise NotImplementedError(type(node).__name__)
+
+    @write.register
+    def _(self, node: Heading) -> str:
+        return f"<h{node.level}>{node.text}</h{node.level}>"
+'''
+MARROWDOWN_FEATURES = (
+    "- `to_markdown()` renders headings and paragraphs as Markdown text\n"
+    "- `to_text()` renders the same nodes as plain text for terminals\n"
+    "- `HtmlWriter.write()` renders a node as an HTML fragment\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("opening", "features"),
+    [
+        ("Marrowdown renders a small document tree as text for static sites.", MARROWDOWN_FEATURES),
+        ("Marrowdown's `to_markdown()` renders a small document tree for static sites.", ""),
+    ],
+    ids=["features-name-them", "headline-names-one"],
+)
+def test_a_single_dispatch_generic_function_is_not_fabricated(
+    tmp_path: Path, opening: str, features: str
+) -> None:
+    files = {
+        "README.md": f"# Marrowdown\n\n{opening}\n\n## Features\n\n{features}",
+        "pyproject.toml": (
+            '[project]\nname = "marrowdown"\nversion = "1.2.0"\n\n'
+            '[project.scripts]\nmarrowdown = "marrowdown.cli:main"\n'
+        ),
+        "marrowdown/__init__.py": "",
+        "marrowdown/nodes.py": MARROWDOWN_NODES,
+        "marrowdown/render.py": MARROWDOWN_RENDER,
+        "marrowdown/cli.py": (
+            "import sys\n\nfrom marrowdown.nodes import Paragraph\n"
+            "from marrowdown.render import to_markdown\n\n\n"
+            "def main() -> None:\n    print(to_markdown(Paragraph(' '.join(sys.argv[1:]))))\n"
+        ),
+        "tests/test_render.py": (
+            "from marrowdown.nodes import Heading\nfrom marrowdown.render import to_markdown\n\n\n"
+            "def test_heading():\n    assert to_markdown(Heading(2, 'Hi')) == '## Hi'\n"
+        ),
+    }
+    report = _audit(tmp_path / "marrowdown", files)
+    _assert_not_accused(report)
+    assert [f.title for f in report.findings if f.detector == "repo.code.stub"] == []

@@ -7,7 +7,8 @@ Whether a headline README claim rests on such code is decided by the claim groun
 
 Common intentional no-ops are exempt: abstract and protocol members, hooks that subclasses
 override, methods satisfying a base class from outside the repository, null objects, dunder
-methods, CLI group callbacks, lifecycle methods, tests, examples, fixtures and generated code.
+methods, CLI group callbacks, single-dispatch bases, lifecycle methods, tests, examples,
+fixtures and generated code.
 Test files are read only by the test-suite checks, which report a mocked function, method
 or module only when the repository itself defines it.
 """
@@ -80,9 +81,12 @@ _TRIVIAL: Final = frozenset(
         BodyKind.RETURN_ONLY,
     }
 )
+#: Declarations whose body is not the implementation: abstract members, overloads, CLI groups,
+#: plugin hook specifications and the base of a single-dispatch generic function (it only
+#: handles the types nobody registered an implementation for).
 _EXEMPT_DECORATOR = re.compile(
     r"(?:^|\.)(?:abstractmethod|abstractproperty|abstractclassmethod|abstractstaticmethod|"
-    r"overload|group|callback|hookspec)$"
+    r"overload|group|callback|hookspec|singledispatch|singledispatchmethod)$"
 )
 _NULL_OBJECT = re.compile(
     r"^(?:Null|Noop|NoOp|Dummy|Fake|Mock|Stub|Silent|Nil|Inert)(?:[A-Z_]|$)|"

@@ -164,6 +164,27 @@ def test_intentional_no_ops_are_exempt(tmp_path: Path) -> None:
     assert found.findings == []
 
 
+def test_single_dispatch_bases_are_exempt(tmp_path: Path) -> None:
+    found = _run(
+        tmp_path,
+        {
+            "src/render.py": (
+                "import functools\nfrom functools import singledispatch, singledispatchmethod\n\n"
+                "@singledispatch\ndef to_markdown(node):\n"
+                "    raise NotImplementedError(type(node).__name__)\n\n"
+                "@to_markdown.register\ndef _(node: int):\n    return str(node)\n\n"
+                "@functools.singledispatch\ndef to_text(node):\n    pass\n\n"
+                "class Writer:\n    @singledispatchmethod\n    def write(self, node):\n"
+                "        raise NotImplementedError\n\n"
+                "    @functools.singledispatchmethod\n    def close(self, node):\n"
+                "        raise NotImplementedError\n\n"
+                "def to_html(node):\n    raise NotImplementedError\n"
+            ),
+        },
+    )
+    assert _titles(found) == ["to_html raises a not-implemented error"]
+
+
 def test_unresolved_hooks_are_still_stubs(tmp_path: Path) -> None:
     found = _run(
         tmp_path,
