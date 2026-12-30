@@ -7,7 +7,6 @@ engines and Wave 3 entry points; every entry must be gone before the Phase 4 ter
 
 from hulansiao.core import errors, models, numbers, options, ports, text
 from hulansiao.engines import base
-from hulansiao.service import config
 
 # --- Section 1: permanent (framework hooks, test-only helpers) ---------------------------
 models.FileLinesAnchor._ordered  # pydantic model validator
@@ -21,7 +20,6 @@ ports.FixedClock  # deterministic clock for tests and reproducible fixture repor
 base.EngineContext.online
 errors.LLMError
 errors.BlockedDestinationError
-errors.AuditTimeoutError
 errors.OptionalDependencyError
 ports.SystemClock.today
 ports.Fetcher.post
@@ -37,16 +35,9 @@ numbers.Period.months
 numbers.Period.days
 numbers.parse_quantities
 numbers.ratio
-config.Settings.db_path
-config.Settings.provider
 options.service_url
-from hulansiao.net import http as net_http  # noqa: E402
-
-net_http.HttpFetcher.with_cancel
 from hulansiao.store import audits as store_audits  # noqa: E402
 
-store_audits.AuditStore.http_cache
-store_audits.AuditStore.save_report
 store_audits.AuditStore.get_report
 store_audits.AuditStore.list_reports
 store_audits.AuditStore.delete_report

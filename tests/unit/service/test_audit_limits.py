@@ -15,8 +15,8 @@ from hulansiao.core.router import route
 from hulansiao.engines.base import EngineContext, EngineResult
 from hulansiao.service import audit as audit_module
 from hulansiao.service.audit import AuditService
-from hulansiao.service.compose import build_service
-from hulansiao.service.config import DEFAULT_AUDIT_TIMEOUT_S, load_settings
+from hulansiao.service.compose import open_runtime
+from hulansiao.service.config import DEFAULT_AUDIT_TIMEOUT_S, Settings, load_settings
 from hulansiao_testkit.decks import build_deck, numbered
 
 
@@ -94,10 +94,13 @@ def test_a_finished_audit_stops_its_timer(deck: str) -> None:
     assert not [t for t in threading.enumerate() if t.name == "hulansiao-deadline"]
 
 
-def test_build_service_takes_the_limit_from_settings(tmp_path: Path) -> None:
+def _timeout_for(settings: Settings) -> float | None:
+    with open_runtime(settings, history=False, cache=False) as runtime:
+        return runtime.service.timeout_s
+
+
+def test_the_runtime_takes_the_limit_from_settings(tmp_path: Path) -> None:
     home = {"HULANSIAO_HOME": str(tmp_path)}
-    assert build_service(load_settings(home)).timeout_s == DEFAULT_AUDIT_TIMEOUT_S
-    limited = load_settings({**home, "HULANSIAO_AUDIT_TIMEOUT": "45"})
-    assert build_service(limited).timeout_s == 45.0
-    unlimited = load_settings({**home, "HULANSIAO_AUDIT_TIMEOUT": "none"})
-    assert build_service(unlimited).timeout_s is None
+    assert _timeout_for(load_settings(home)) == DEFAULT_AUDIT_TIMEOUT_S
+    assert _timeout_for(load_settings({**home, "HULANSIAO_AUDIT_TIMEOUT": "45"})) == 45.0
+    assert _timeout_for(load_settings({**home, "HULANSIAO_AUDIT_TIMEOUT": "none"})) is None

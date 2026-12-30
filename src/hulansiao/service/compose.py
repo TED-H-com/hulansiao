@@ -1,16 +1,101 @@
-"""The one place an entry point (CLI, web app, MCP server) turns Settings into an AuditService."""
+"""The one place an entry point (CLI, web app, MCP server) turns Settings into a running service.
+
+`open_runtime` builds the adapters an audit may use (the SSRF-guarded fetcher with its SQLite
+response cache, and the audit history) and hands them to an AuditService. The Runtime owns
+those resources; entry points close it when they stop.
+
+The store is an archive and a cache, never a prerequisite: when its file cannot be opened
+(damaged, unwritable, locked, or written by a newer version) audits still run, without history
+or caching, and `Runtime.store_error` says why so each entry point can tell the user.
+"""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from types import TracebackType
+
+from hulansiao.core.errors import BusyError, HulansiaoError, StoreError
 from hulansiao.core.limits import DEFAULT_LIMITS, Limits
-from hulansiao.service.audit import AuditService
+from hulansiao.net.http import HttpFetcher
+from hulansiao.service.audit import Adapters, AuditService
 from hulansiao.service.config import Settings, engine_options
+from hulansiao.store.audits import AuditStore
 
 
-def build_service(settings: Settings, *, limits: Limits = DEFAULT_LIMITS) -> AuditService:
-    """An AuditService with the engine options and time limit that `settings` ask for."""
-    return AuditService(
+@dataclass
+class Runtime:
+    """An AuditService plus the resources behind it. Use as a context manager or close()."""
+
+    service: AuditService
+    store: AuditStore | None = None
+    fetcher: HttpFetcher | None = None
+    #: Why the audit store could not be opened; None when it opened or was not wanted.
+    store_error: HulansiaoError | None = None
+
+    def close(self) -> None:
+        if self.fetcher is not None:
+            self.fetcher.close()
+        if self.store is not None:
+            self.store.close()
+
+    def __enter__(self) -> Runtime:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
+
+
+def trusted_origins(settings: Settings) -> list[str]:
+    """Origins the fetcher may treat as trusted: configured services and LLM providers, and the
+    Local Mock Upstream. Anything else, including redirects away from these, is untrusted."""
+    origins = [url for url in settings.services.values() if url]
+    origins += [p.base_url for p in settings.providers.values() if p.configured and p.base_url]
+    if settings.mock_upstream:
+        origins.append(settings.mock_upstream)
+    return origins
+
+
+def open_runtime(
+    settings: Settings,
+    *,
+    limits: Limits = DEFAULT_LIMITS,
+    history: bool = True,
+    cache: bool = True,
+) -> Runtime:
+    """Build the service for `settings`.
+
+    history: save every finished report to the audit store (hulansiao.sqlite3 in the data
+    home). cache: keep fetched responses there too. With both off no file is created.
+    """
+    store: AuditStore | None = None
+    store_error: HulansiaoError | None = None
+    if history or cache:
+        try:
+            store = AuditStore(settings.db_path)
+        except (StoreError, BusyError) as exc:
+            store_error = exc
+    try:
+        fetcher = HttpFetcher(
+            user_agent=settings.user_agent,
+            limits=limits,
+            offline=settings.offline,
+            cache=store.http_cache if store is not None and cache else None,
+            trusted_origins=trusted_origins(settings),
+        )
+    except BaseException:
+        if store is not None:
+            store.close()
+        raise
+    service = AuditService(
         limits=limits,
         options=engine_options(settings),
+        adapters=Adapters(fetcher=fetcher),
         timeout_s=settings.audit_timeout_s,
+        history=store if history else None,
     )
+    return Runtime(service=service, store=store, fetcher=fetcher, store_error=store_error)

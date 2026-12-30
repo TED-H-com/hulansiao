@@ -32,7 +32,7 @@ from hulansiao.core.models import AuditReport  # noqa: E402
 from hulansiao.report.card import render_card  # noqa: E402
 from hulansiao.report.html import render_html  # noqa: E402
 from hulansiao.report.markdown import render_markdown  # noqa: E402
-from hulansiao.service.compose import build_service  # noqa: E402
+from hulansiao.service.compose import open_runtime  # noqa: E402
 from hulansiao.service.config import load_settings  # noqa: E402
 from hulansiao_testkit.decks import build_deck, numbered  # noqa: E402
 
@@ -109,18 +109,19 @@ def benchmark(
     targets: list[Path], *, runs: int, warmup: int, workdir: Path, mock_upstream: str | None
 ) -> list[Row]:
     env = bench_env(workdir, mock_upstream)
-    service = build_service(load_settings(env))
     rows: list[Row] = []
     reports: list[AuditReport] = []
-    for target in targets:
+    # The in-process runs keep no history, so the store never grows between timed runs.
+    with open_runtime(load_settings(env), history=False) as runtime:
+        for target in targets:
 
-        def audit(target: Path = target) -> AuditReport:
-            return service.audit(str(target))
+            def audit(target: Path = target) -> AuditReport:
+                return runtime.service.audit(str(target))
 
-        reports.append(audit())
-        samples = measure(audit, runs=runs, warmup=warmup)
-        label_en = f"Audit {target.name} in-process (warm)"
-        rows.append(Row(label_en, f"程序內稽核 {target.name}（暖機後）", samples))
+            reports.append(audit())
+            samples = measure(audit, runs=runs, warmup=warmup)
+            label_en = f"Audit {target.name} in-process (warm)"
+            rows.append(Row(label_en, f"程序內稽核 {target.name}（暖機後）", samples))
 
     first = reports[0]
     rows.append(

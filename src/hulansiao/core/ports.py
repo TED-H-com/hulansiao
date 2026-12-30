@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
 from hulansiao.core.errors import AuditCancelledError
+from hulansiao.core.models import AuditReport
 
 # --------------------------------------------------------------------------- clock
 
@@ -140,6 +141,14 @@ class Fetcher(Protocol):
     ) -> FetchResult: ...
 
 
+@runtime_checkable
+class CancellableFetcher(Fetcher, Protocol):
+    """A Fetcher that hands out per-audit views which stop retrying and downloading once that
+    audit's token is cancelled. The service uses a view when the adapter offers one."""
+
+    def with_cancel(self, cancel: CancelToken) -> Fetcher: ...
+
+
 class RepoCloner(Protocol):
     def clone(self, url: str, dest: Path) -> Path: ...
 
@@ -232,3 +241,12 @@ class LLMClient(Protocol):
     def complete(self, request: LLMRequest) -> LLMResponse: ...
 
     def stream(self, request: LLMRequest) -> Iterator[str]: ...
+
+
+# --------------------------------------------------------------------------- history
+
+
+class ReportArchive(Protocol):
+    """Keeps finished reports (the audit history); implemented by the SQLite store."""
+
+    def save_report(self, report: AuditReport) -> None: ...

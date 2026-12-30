@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import re
 import shutil
 import tempfile
@@ -32,6 +33,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from hulansiao import __version__
 from hulansiao.core.errors import (
+    BusyError,
     HulansiaoError,
     InputError,
     LimitExceededError,
@@ -44,7 +46,7 @@ from hulansiao.core.router import Target, route
 from hulansiao.report.card import Layout, render_card
 from hulansiao.report.html import render_html
 from hulansiao.report.markdown import render_markdown
-from hulansiao.service.compose import build_service
+from hulansiao.service.compose import Runtime, open_runtime
 from hulansiao.service.config import LLM_PROVIDERS, Settings
 from hulansiao.web.jobs import (
     TERMINAL_EVENTS,
@@ -55,6 +57,8 @@ from hulansiao.web.jobs import (
     Runner,
 )
 from hulansiao.web.view import report_view
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_ALLOWED_HOSTS: Final = ("127.0.0.1", "localhost", "::1")
 UNSAFE_METHODS: Final = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -89,6 +93,8 @@ class WebConfig:
     allowed_hosts: tuple[str, ...] = DEFAULT_ALLOWED_HOSTS
     max_workers: int = 2
     limits: Limits = DEFAULT_LIMITS
+    #: Save finished reports to the audit history (the SQLite store in the data home).
+    history: bool = True
 
 
 def host_of(header: str) -> str:
@@ -204,14 +210,19 @@ async def save_upload(upload: UploadFile, limit: int) -> tuple[Path, Path]:
     return directory, path
 
 
-def default_runner(settings: Settings, limits: Limits) -> Runner:
-    """Run each job through one shared, stateless AuditService built from the settings."""
-    service = build_service(settings, limits=limits)
+class ServiceRunner:
+    """Runs jobs through the Runtime that the app's lifespan opens (fetcher, cache, history)."""
 
-    def run(job: Job) -> AuditReport:
-        return service.audit_target(job.target, progress=JobProgress(job), cancel=job.cancel)
+    def __init__(self) -> None:
+        self.runtime: Runtime | None = None
 
-    return run
+    def __call__(self, job: Job) -> AuditReport:
+        runtime = self.runtime
+        if runtime is None:
+            raise BusyError("the audit service is not running", hint="Restart hulansiao serve.")
+        return runtime.service.audit_target(
+            job.target, progress=JobProgress(job), cancel=job.cancel
+        )
 
 
 def _layout(value: str) -> Layout:
@@ -242,15 +253,33 @@ def _int_or(value: str | None, default: int) -> int:
 
 
 def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
-    """Build the ASGI app. `runner` turns one job into a report (default: the service)."""
-    jobs = JobManager(
-        runner or default_runner(config.settings, config.limits), max_workers=config.max_workers
-    )
+    """Build the ASGI app. `runner` turns one job into a report; by default the audit service,
+    whose fetcher, response cache and history are opened by the lifespan and closed after."""
+    service_runner = ServiceRunner()
+    owns_runtime = runner is None
+    jobs = JobManager(runner or service_runner, max_workers=config.max_workers)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        yield
-        await asyncio.to_thread(jobs.shutdown, 10.0)
+        if owns_runtime:
+            runtime = await asyncio.to_thread(
+                open_runtime, config.settings, limits=config.limits, history=config.history
+            )
+            if runtime.store_error is not None:
+                logger.warning(
+                    "the audit store is unavailable, so reports are not saved and lookups are "
+                    "not cached: %s %s",
+                    runtime.store_error.message,
+                    runtime.store_error.hint,
+                )
+            service_runner.runtime = runtime
+        try:
+            yield
+        finally:
+            await asyncio.to_thread(jobs.shutdown, 10.0)
+            if service_runner.runtime is not None:
+                service_runner.runtime.close()
+                service_runner.runtime = None
 
     app = FastAPI(
         title="hulansiao",

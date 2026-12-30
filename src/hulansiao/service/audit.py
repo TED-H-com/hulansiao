@@ -6,6 +6,7 @@ OCR, clone, page capture) are injected here and reach engines only through core.
 
 from __future__ import annotations
 
+import logging
 import tempfile
 import threading
 import time
@@ -15,10 +16,16 @@ from datetime import datetime
 from pathlib import Path
 
 from hulansiao.core.assemble import assemble_report
-from hulansiao.core.errors import AuditCancelledError, AuditTimeoutError, UnsupportedTargetError
+from hulansiao.core.errors import (
+    AuditCancelledError,
+    AuditTimeoutError,
+    HulansiaoError,
+    UnsupportedTargetError,
+)
 from hulansiao.core.limits import DEFAULT_LIMITS, Limits
 from hulansiao.core.models import ENGINE_FOR_KIND, AuditReport, EngineId, StageRecord, StageStatus
 from hulansiao.core.ports import (
+    CancellableFetcher,
     CancelToken,
     Clock,
     Fetcher,
@@ -29,10 +36,13 @@ from hulansiao.core.ports import (
     PageCapturer,
     ProgressSink,
     RepoCloner,
+    ReportArchive,
     SystemClock,
 )
 from hulansiao.core.router import Target, route
 from hulansiao.engines.base import Engine, EngineContext, EngineResult
+
+logger = logging.getLogger(__name__)
 
 
 def engine_for(engine_id: EngineId) -> Engine:
@@ -89,6 +99,8 @@ class AuditService:
     adapters: Adapters = field(default_factory=Adapters)
     #: Wall-clock limit for one audit in seconds; None means no limit.
     timeout_s: float | None = None
+    #: Where finished reports are kept; None keeps no history.
+    history: ReportArchive | None = None
 
     def audit(
         self,
@@ -137,7 +149,7 @@ class AuditService:
             raise
         finally:
             deadline.stop()
-        return assemble_report(
+        report = assemble_report(
             target=target,
             engine=engine_id,
             title=result.title,
@@ -151,6 +163,19 @@ class AuditService:
             sha256=result.target_sha256,
             size=result.target_size,
         )
+        return self._archive(report)
+
+    def _archive(self, report: AuditReport) -> AuditReport:
+        """Save to the history. A failure becomes a notice on the report, not a failed audit."""
+        if self.history is None:
+            return report
+        try:
+            self.history.save_report(report)
+        except HulansiaoError as exc:
+            logger.warning("report %s was not saved to the history: %s", report.id, exc.message)
+            note = f"This report was not saved to the audit history: {exc.message}"
+            return report.model_copy(update={"notices": (*report.notices, note)})
+        return report
 
     def _analyze(
         self,
@@ -162,6 +187,9 @@ class AuditService:
         progress: ProgressSink | None,
         records: list[StageRecord],
     ) -> tuple[EngineResult, list[StageRecord]]:
+        fetcher = self.adapters.fetcher
+        if isinstance(fetcher, CancellableFetcher):
+            fetcher = fetcher.with_cancel(token)
         with tempfile.TemporaryDirectory(prefix="hulansiao-") as workdir:
             ctx = EngineContext(
                 workdir=Path(workdir),
@@ -169,7 +197,7 @@ class AuditService:
                 limits=self.limits,
                 progress=progress or NullProgress(),
                 cancel=token,
-                fetcher=self.adapters.fetcher,
+                fetcher=fetcher,
                 llm=self.adapters.llm,
                 ocr=self.adapters.ocr,
                 frames=self.adapters.frames,

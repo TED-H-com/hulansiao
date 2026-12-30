@@ -67,8 +67,21 @@ def upload_dirs(root: Path) -> list[Path]:
     return sorted(root.glob("hulansiao-upload-*"))
 
 
+#: The data home (audit store) of the current test; set by the autouse fixture below.
+_DATA_HOME: dict[str, Path] = {}
+
+
+@pytest.fixture(autouse=True)
+def data_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Apps built by client_for keep their audit store in this test's temp directory."""
+    home = tmp_path / "data-home"
+    monkeypatch.setitem(_DATA_HOME, "path", home)
+    return home
+
+
 def client_for(runner: Runner | None = None, *, limits: Limits = DEFAULT_LIMITS) -> TestClient:
-    config = WebConfig(settings=load_settings(env={}), limits=limits)
+    settings = load_settings(env={"HULANSIAO_HOME": str(_DATA_HOME["path"])})
+    config = WebConfig(settings=settings, limits=limits)
     return TestClient(create_app(config, runner=runner), base_url=BASE)
 
 

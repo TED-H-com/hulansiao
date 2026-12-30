@@ -24,7 +24,7 @@ from hulansiao.report import files as report_files
 from hulansiao.report.anchors import short_citation
 from hulansiao.report.card import Layout
 from hulansiao.report.labels import BAND_LABELS, SEVERITY_LABELS
-from hulansiao.service.compose import build_service
+from hulansiao.service.compose import open_runtime
 from hulansiao.service.config import Settings, default_env_file, load_settings
 
 #: Findings listed in the terminal summary; the report files hold all of them.
@@ -159,6 +159,13 @@ def check(
             "(default: HULANSIAO_AUDIT_TIMEOUT or 600).",
         ),
     ] = None,
+    offline: Annotated[
+        bool,
+        typer.Option("--offline", help="Make no network lookups (same as HULANSIAO_OFFLINE=1)."),
+    ] = False,
+    no_history: Annotated[
+        bool, typer.Option("--no-history", help="Do not save this report to the audit history.")
+    ] = False,
     env_file: EnvFileOption = None,
 ) -> None:
     """Audit one target and write hulan-report.{html,json,md} and hulan-card.png."""
@@ -169,10 +176,30 @@ def check(
         settings = settings_from(env_file)
         if timeout is not None:
             settings = replace(settings, audit_timeout_s=timeout or None)
-        service = build_service(settings)
-        report = service.audit(target, base_dir=Path.cwd(), progress=progress)
+        if offline:
+            settings = replace(settings, offline=True)
+        with open_runtime(settings, history=not no_history) as runtime:
+            if runtime.store_error is not None and not quiet:
+                note_store_unavailable(runtime.store_error)
+            report = runtime.service.audit(target, base_dir=Path.cwd(), progress=progress)
     except HulansiaoError as exc:
         fail(exc)
+    deliver(report, out, formats, layout=layout, quiet=quiet)
+
+
+def note_store_unavailable(error: HulansiaoError) -> None:
+    err_console.print(
+        f"[yellow]note[/yellow]: the audit store is unavailable, so this report is not saved "
+        f"to the history and lookups are not cached: {escape(error.message)}"
+    )
+    if error.hint:
+        err_console.print(f"hint: {escape(error.hint)}")
+
+
+def deliver(
+    report: AuditReport, out: Path, formats: list[str], *, layout: Layout, quiet: bool
+) -> None:
+    """Write the report files, then print the notes and the summary unless quiet."""
     notices: list[str] = []
     written = report_files.write_reports(report, out, formats, layout=layout, notices=notices)
     if not quiet:
@@ -203,6 +230,9 @@ def serve(
             "--allow-remote", help="Allow a non-loopback --host. The web app has no login."
         ),
     ] = False,
+    no_history: Annotated[
+        bool, typer.Option("--no-history", help="Do not save finished reports to the history.")
+    ] = False,
     env_file: EnvFileOption = None,
 ) -> None:
     """Run the local web app: drop UI, REST API, SSE and WebSocket progress."""
@@ -217,6 +247,7 @@ def serve(
             settings=settings_from(env_file),
             allowed_hosts=allowed_hosts_for(bare, allow_host or ()),
             max_workers=jobs,
+            history=not no_history,
         )
         shown = f"[{bare}]" if ":" in bare else bare
         err_console.print(
@@ -233,10 +264,13 @@ def mcp(env_file: EnvFileOption = None) -> None:
     from hulansiao.mcp.server import create_server
 
     try:
-        settings = settings_from(env_file)
+        runtime = open_runtime(settings_from(env_file))
     except HulansiaoError as exc:
         fail(exc)
-    create_server(build_service(settings)).run(transport="stdio")
+    with runtime:
+        if runtime.store_error is not None:
+            note_store_unavailable(runtime.store_error)
+        create_server(runtime.service).run(transport="stdio")
 
 
 @app.command()
