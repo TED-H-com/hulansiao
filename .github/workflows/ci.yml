@@ -1,0 +1,124 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ORT_DISABLE_TELEMETRY: "1"
+  PYTHONUTF8: "1"
+
+jobs:
+  gate:
+    name: gates (lint, types, architecture, dead code, tests, build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: System packages (CJK font for share cards, ffmpeg for video frames)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk ffmpeg
+      - name: Install the locked environment
+        run: uv sync --frozen
+      - name: Chromium for the browser tests
+        run: uv run --frozen playwright install --with-deps chromium
+      - name: scripts/check.sh
+        run: scripts/check.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  docker:
+    name: container smoke test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Build the image, start it, audit a deck over REST
+        run: scripts/docker_smoke.sh
+
+  install-script:
+    name: scripts/install.sh with the built wheel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Install, run and uninstall through the script
+        run: uv run --frozen pytest -m live -q tests/e2e/test_install_script.py
+
+  smoke:
+    name: wheel smoke test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - name: Build the wheel
+        run: uv build --wheel --out-dir dist
+      - name: Install it as a tool
+        run: |
+          uv tool install --python 3.12 dist/hulansiao-*.whl
+          echo "$(uv tool dir --bin)" >> "$GITHUB_PATH"
+      - name: Audit the fixture deck
+        env:
+          HULANSIAO_OFFLINE: "1"
+        run: |
+          hulansiao --version
+          hulansiao check tests/fixtures/fixture_pitch_deck_forensics.pptx -f json,md,html,png -o out
+          uv run --no-project --python 3.12 python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("out/hulan-report.json").read_text(encoding="utf-8"))
+          assert report["score"]["value"] >= 65, report["score"]
+          assert any(f["detector"] == "pptx.pagination" for f in report["findings"])
+          for name in ("hulan-report.md", "hulan-report.html", "hulan-card.png"):
+              assert Path("out", name).stat().st_size > 0, name
+          print("score", report["score"]["value"], report["score"]["band"])
+          PY
+      - name: Doctor
+        run: hulansiao doctor
