@@ -18,14 +18,14 @@ The static import graph is followed from them. Component files that are not pars
 .svelte, .astro, .mdx) take part with the imports a pattern finds in them. Resolution
 over-approximates: a module name that matches several files reaches all of them, a computed
 import (`import_module(f"x.{n}")`, or `import_module("." + n, __name__)` relative to the
-importer's package) reaches every module under its literal prefix, a pkgutil scan of a package
-(its own `__path__` or directory, or `pkg.__path__`) in a file that imports what it finds
-reaches every module of that package, and a module named where it may be loaded by name
-(configuration, or a string in code that runs) is not reported. A module still not reached
-whose name says it is an agent, orchestrator or engine, and that defines something, is
-reported for human review. When code that runs discovers modules or imports names computed
-entirely at run time, any module may be loaded, so none is passed on as dead to the claims
-stage.
+importer's package) reaches every module under its literal prefix (past COMPUTED_PREFIXES
+prefixes, any module), a pkgutil scan of a package (its own `__path__` or directory, or
+`pkg.__path__`) in a file that imports what it finds reaches every module of that package, and a
+module named where it may be loaded by name (configuration, or a string in code that runs) is
+not reported. A module still not reached whose name says it is an agent, orchestrator or engine,
+and that defines something, is reported for human review. When code that runs discovers modules
+or imports names computed entirely at run time, any module may be loaded, so none is passed on
+as dead to the claims stage.
 """
 
 from __future__ import annotations
@@ -63,6 +63,10 @@ from hulansiao.engines.repo_forensics.snapshot import Snapshot
 from hulansiao.engines.repo_forensics.tree import RepoFile, RepoTree
 
 CAP_FINDINGS: Final = 10
+#: Distinct literal prefixes of computed imports whose modules are followed one by one. Past
+#: this many, code that runs may load any module (as with a name computed entirely at run
+#: time), which bounds the work a hostile repository can ask for.
+COMPUTED_PREFIXES: Final = 64
 #: Name words of modules that claim a capability (agents, orchestration, an engine).
 CAPABILITY_WORDS: Final = frozenset(
     {"agent", "agents", "multiagent", "orchestrator", "orchestrators", "orchestration",
@@ -484,6 +488,7 @@ class _Graph:
         computed: set[str] = set()
         discovery: tuple[str, int] | None = None
         scanned: set[str] = set()
+        followed = 0  # computed-import prefixes whose modules were followed
         stack = [p for p in entries if p in self.paths]
         while stack:
             path = stack.pop()
@@ -502,9 +507,18 @@ class _Graph:
                 for directory in found - scanned:
                     scanned.add(directory)
                     stack.extend(self.python_under(directory))
-            computed.update(
+            prefixes = {
                 self.computed_prefix(path, ref) for ref in self.imports(path) if ref.computed
-            )
+            }
+            for prefix in sorted(prefixes - computed):
+                computed.add(prefix)
+                if not prefix:
+                    continue  # any module may be loaded: nothing to follow one by one
+                followed += 1
+                if followed > COMPUTED_PREFIXES:
+                    computed.add("")  # too many to follow: treat them as names computed entirely
+                    continue
+                stack.extend(p for p in self.paths if p not in reached and _under(p, prefix))
             stack.extend(self.edges(path) - reached)
             if discovery is None and file is not None:
                 match = _DISCOVERY.search(file.text)

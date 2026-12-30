@@ -258,6 +258,56 @@ def test_computed_import_covers_the_modules_under_its_prefix(tmp_path: Path) -> 
     assert result.findings[0].confidence == 0.75
 
 
+def test_what_modules_under_a_computed_prefix_import_is_reached(tmp_path: Path) -> None:
+    # The modules a computed import may load were kept out of the report, but what they
+    # import was not followed, so a module only they import was called dead.
+    cli = (
+        "import importlib\n\ndef main(kind):\n"
+        "    return importlib.import_module(f'ozzlewick.agents.{kind}')\n"
+    )
+    files = {
+        **SCRIPT_APP,
+        "ozzlewick/cli.py": cli,
+        "ozzlewick/agents/orchestrator.py": f"from ozzlewick.engine import run\n\n{ORCHESTRATOR}",
+        "ozzlewick/engine.py": "def run(task):\n    return task\n",
+    }
+    result = _reach(tmp_path, files)
+    assert result.findings == []
+    assert {
+        "ozzlewick/agents/orchestrator.py",
+        "ozzlewick/agents/worker.py",
+        "ozzlewick/engine.py",
+    } <= result.reached
+    assert result.dead == frozenset()
+
+
+def test_script_modules_under_a_computed_prefix_are_followed(tmp_path: Path) -> None:
+    files = {
+        "package.json": '{"name": "ozz", "main": "src/index.js"}\n',
+        "src/index.js": "export const load = (name) => import(`./agents/${name}.js`);\n",
+        "src/agents/planner.js": "import { plan } from '../engine/core.js';\nexport { plan };\n",
+        "src/engine/core.js": "export function plan(task) {\n  return [task];\n}\n",
+    }
+    result = _reach(tmp_path, files)
+    assert {"src/agents/planner.js", "src/engine/core.js"} <= result.reached
+    assert result.findings == []
+
+
+def test_many_computed_prefixes_make_every_module_loadable(tmp_path: Path) -> None:
+    # Past COMPUTED_PREFIXES distinct prefixes they are not expanded one by one: code that runs
+    # may then load any module, so none is passed on as dead.
+    lines = [f"    importlib.import_module(f'ozzlewick.p{i}.{{kind}}')\n" for i in range(80)]
+    cli = "import importlib\n\ndef main(kind):\n" + "".join(lines)
+    files = {
+        **SCRIPT_APP,
+        "ozzlewick/cli.py": cli,
+        "ozzlewick/engine.py": "def run():\n    return 1\n",
+    }
+    result = _reach(tmp_path, files)
+    assert result.dead == frozenset()
+    assert all("names computed at run time" in f.explanation for f in result.findings)
+
+
 def test_fully_computed_import_lowers_confidence(tmp_path: Path) -> None:
     cli = "import importlib\n\ndef main(name):\n    return importlib.import_module(name)\n"
     result = _reach(tmp_path, {**SCRIPT_APP, "ozzlewick/cli.py": cli})
