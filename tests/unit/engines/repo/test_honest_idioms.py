@@ -1,0 +1,158 @@
+"""Honest Python and JavaScript idioms whose bodies look like stubs.
+
+A README may name such code without the report calling the claim fabricated, holding the score
+at the fabrication floor or labelling the repository vaporware. Every repository here is
+fictional and audited through the service, as a user would run it.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from hulansiao.core.models import AuditReport, Basis, Finding, Verdict
+from hulansiao.core.ports import FixedClock
+from hulansiao.service.audit import AuditService
+from hulansiao_testkit.repos import write_files
+
+CLOCK = FixedClock(datetime(2026, 12, 30, 12, 0, tzinfo=UTC))
+
+
+def _audit(root: Path, files: dict[str, str]) -> AuditReport:
+    write_files(root, files)
+    return AuditService(clock=CLOCK).audit(str(root))
+
+
+def _assert_not_accused(report: AuditReport) -> None:
+    fabricated = Verdict.FABRICATED_OR_ANACHRONISM
+    assert [f.title for f in report.findings if f.verdict is fabricated] == []
+    assert report.score.floors == ()
+    assert report.labels == ()
+
+
+def _claims(report: AuditReport) -> list[Finding]:
+    return [f for f in report.findings if f.detector == "repo.claims.readme"]
+
+
+# --------------------------------------------------------------------------- abstract methods
+
+QUILLFERN_CORE = '''\
+"""Journal records and the storage interface."""
+
+from __future__ import annotations
+
+
+class Storage:
+    """Where records are kept; backend packages provide the implementations."""
+
+    def save(self, record: dict) -> None:
+        raise NotImplementedError
+
+
+class Journal:
+    def __init__(self, storage: Storage) -> None:
+        self.storage = storage
+        self.count = 0
+
+    def append(self, record: dict) -> int:
+        if not record.get("account") or "amount" not in record:
+            raise ValueError("a record needs an account and an amount")
+        self.storage.save(record)
+        self.count += 1
+        return self.count
+'''
+#: The test double is duck-typed: nothing in the repository subclasses Storage.
+QUILLFERN_TESTS = """\
+from quillfern.core import Journal
+
+
+class MemoryStorage:
+    def __init__(self):
+        self.rows = []
+
+    def save(self, record):
+        self.rows.append(record)
+
+
+def test_append_stores_the_record():
+    store = MemoryStorage()
+    assert Journal(store).append({"account": "cash", "amount": 12}) == 1
+    assert store.rows == [{"account": "cash", "amount": 12}]
+"""
+QUILLFERN_OPENING = "Quillfern keeps an append-only journal of bookkeeping records for small shops."
+BACKENDS = (
+    "Storage backends such as `quillfern-s3` and `quillfern-sqlite` implement `Storage.save()`"
+)
+INTERFACE = (
+    "`Storage` is the interface that the `quillfern-s3` and `quillfern-sqlite` packages implement"
+)
+
+
+def _quillfern(opening: str, architecture: str) -> dict[str, str]:
+    return {
+        "README.md": (
+            f"# Quillfern\n\n{opening}\n\n## Architecture\n\n{architecture}"
+            "- `Journal.append()` validates each record before it is stored\n\n"
+            "## Installation\n\n    pip install quillfern quillfern-sqlite\n"
+        ),
+        "pyproject.toml": '[project]\nname = "quillfern"\nversion = "2.1.0"\n',
+        "LICENSE": "MIT License\n\nCopyright (c) 2026 Quillfern contributors\n",
+        "src/quillfern/__init__.py": (
+            "from quillfern.core import Journal, Storage\n\n__all__ = ['Journal', 'Storage']\n"
+        ),
+        "src/quillfern/core.py": QUILLFERN_CORE,
+        "tests/test_journal.py": QUILLFERN_TESTS,
+    }
+
+
+@pytest.mark.parametrize(
+    ("opening", "architecture"),
+    [
+        (QUILLFERN_OPENING, f"- {BACKENDS}\n"),
+        (QUILLFERN_OPENING, f"- {INTERFACE}\n"),
+        (f"{QUILLFERN_OPENING}\n\n{BACKENDS}.", ""),
+    ],
+    ids=["feature-names-the-method", "feature-names-the-class", "headline-names-the-method"],
+)
+def test_an_interface_method_that_raises_not_implemented_is_not_fabricated(
+    tmp_path: Path, opening: str, architecture: str
+) -> None:
+    report = _audit(tmp_path / "quillfern", _quillfern(opening, architecture))
+    _assert_not_accused(report)
+    # The stub stays visible for review, and the claim naming it stays unverified.
+    stubs = [f.title for f in report.findings if f.detector == "repo.code.stub"]
+    assert stubs == ["Storage.save raises a not-implemented error"]
+    [storage] = [f for f in _claims(report) if "Storage" in f.claim.text]
+    assert (storage.verdict, storage.basis) == (Verdict.UNVERIFIED_BOAST, Basis.PROBABILISTIC)
+
+
+PELLMOOR_CORE = '''\
+"""Transports deliver messages; plugin packages provide them."""
+
+
+class Transport:
+    def send(self, topic: str, body: bytes) -> None:
+        raise NotImplementedError
+
+    def receive(self, topic: str) -> bytes:
+        raise NotImplementedError("transport plugins receive messages")
+'''
+
+
+def test_a_headline_about_an_interface_is_not_vaporware(tmp_path: Path) -> None:
+    files = {
+        "README.md": (
+            "# Pellmoor\n\n"
+            "Pellmoor's `Transport.send()` and `Transport.receive()` are implemented by plugin "
+            "packages such as `pellmoor-http`.\n"
+        ),
+        "pyproject.toml": '[project]\nname = "pellmoor"\nversion = "1.4.0"\n',
+        "pellmoor/__init__.py": "from pellmoor.core import Transport\n",
+        "pellmoor/core.py": PELLMOOR_CORE,
+    }
+    report = _audit(tmp_path / "pellmoor", files)
+    _assert_not_accused(report)
+    [headline] = _claims(report)
+    assert headline.verdict is Verdict.UNVERIFIED_BOAST

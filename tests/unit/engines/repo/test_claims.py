@@ -403,6 +403,35 @@ def test_a_code_span_resolves_to_the_owner_it_names(tmp_path: Path) -> None:
     assert result.labels == ()
 
 
+@pytest.mark.parametrize(
+    ("code", "verdict"),
+    [
+        (
+            "def reconcile(bank):\n    raise NotImplementedError\n",
+            Verdict.FABRICATED_OR_ANACHRONISM,
+        ),
+        (
+            "class Ledger:\n    def reconcile(self, bank):\n        raise NotImplementedError\n",
+            Verdict.UNVERIFIED_BOAST,
+        ),
+    ],
+)
+def test_an_interface_method_is_unverified_rather_than_fabricated(
+    tmp_path: Path, code: str, verdict: Verdict
+) -> None:
+    files = {
+        "README.md": (
+            "# Ozzlewick\n\n## Features\n\n- `reconcile()` pairs every statement line with a "
+            "booking\n"
+        ),
+        "ozzlewick/__init__.py": "",
+        "ozzlewick/ledger.py": code,
+    }
+    result = _claims(tmp_path / "ozzlewick", files)
+    assert [(_line(f), f.verdict) for f in result.findings] == [(5, verdict)]
+    assert result.labels == ()
+
+
 def test_code_spans_belong_to_the_sentence_that_quotes_them(tmp_path: Path) -> None:
     files = {
         "README.md": (

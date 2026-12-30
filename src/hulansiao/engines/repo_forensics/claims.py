@@ -17,16 +17,19 @@ reachability stage found that no entry point reaches its module. A claim is VERI
 implemented code that is not dead backs everything it names, and UNVERIFIED_BOAST when the
 code it names is hollow or dead; names are a lexical link, so both are PROBABILISTIC. A claim
 that names, in a code span, a function whose every definition is a deterministic stub is
-FABRICATED_OR_ANACHRONISM: the README credits code that does nothing. A capability that is
-merely missing from the code is not evidence on its own (it may ship as a binary, run as a
-service or live in another repository): it is reported only next to hollow or dead code, and
-only when nearly all source files were parsed.
+FABRICATED_OR_ANACHRONISM: the README credits code that does nothing. An interface declared the
+conventional way, a method that raises a not-implemented error (or a class with one), is not:
+subclasses implement it, often in other packages. A capability that is merely missing from the
+code is not evidence on its own (it may ship as a binary, run as a service or live in another
+repository): it is reported only next to hollow or dead code, and only when nearly all source
+files were parsed.
 
 When every headline claim checked is unbacked, and the headline rests on at least two hollow
-or dead definitions (or on one and a headline capability missing from the code), the report is
-labelled VAPORWARE and gets one summary finding. A README that calls the project a prototype
-or a work in progress gets neither the label nor FABRICATED verdicts. Status badges whose value
-is fixed in the image URL are README claims too (see badges.py).
+or dead definitions other than such interfaces (or on one and a headline capability missing
+from the code), the report is labelled VAPORWARE and gets one summary finding. A README that
+calls the project a prototype or a work in progress gets neither the label nor FABRICATED
+verdicts. Status badges whose value is fixed in the image URL are README claims too (see
+badges.py).
 """
 
 from __future__ import annotations
@@ -487,6 +490,9 @@ class _Item:
     reason: str = ""  # why it is hollow
     proof: Finding | None = None  # the code-stage finding that shows it is hollow
     proven: bool = False  # hollow by deterministic findings only
+    #: An interface declared the conventional way: a method that raises a not-implemented
+    #: error (subclasses, often in other packages, implement it), or a class with one.
+    declared: bool = False
 
     def describe(self) -> str:
         tail = "; no entry point reaches it" if self.dead else ""
@@ -539,6 +545,7 @@ class _Code:
                 reason=proof.title if proof else "",
                 proof=proof,
                 proven=proof is not None and proof.basis is Basis.DETERMINISTIC,
+                declared=fn.class_name is not None and fn.kind is BodyKind.NOT_IMPLEMENTED,
             )
             definition = self._define(item, fn.name, fn.class_name, path)
             defs.append(definition)
@@ -562,6 +569,7 @@ class _Code:
                     reason=f"no method of {cls.qualname} is implemented",
                     proof=hollow_methods[0].proof,
                     proven=all(m.proven for m in own),
+                    declared=any(m.declared for m in hollow_methods),
                 )
             defs.append(self._define(item, cls.name, None, path))
         self.file_defs[path] = defs
@@ -920,7 +928,9 @@ def _evaluate(
         (
             a
             for a in aspects
-            if a.kind == "named" and a.status is Status.HOLLOW and all(i.proven for i in a.items)
+            if a.kind == "named"
+            and a.status is Status.HOLLOW
+            and all(i.proven and not i.declared for i in a.items)
         ),
         None,
     )
@@ -1147,7 +1157,12 @@ def _vaporware(
     if disclosure is not None or not core or any(r.verdict is Verdict.VERIFIED for r in core):
         return None
     behind = {
-        (i.path, i.line) for r in core for a in r.negative if a.status in _CONCRETE for i in a.items
+        (i.path, i.line)
+        for r in core
+        for a in r.negative
+        if a.status in _CONCRETE
+        for i in a.items
+        if not i.declared
     }
     missing = any(a.status is Status.ABSENT for r in core for a in r.aspects)
     if len(behind) < VAPORWARE_EVIDENCE and not missing:
