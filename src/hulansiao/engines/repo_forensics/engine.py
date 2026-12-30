@@ -59,7 +59,7 @@ class RepoEngine:
         records = list(stages)
         ctx.step("repo.walk", f"listing the files of {name}", 0.1)
         tick = time.perf_counter()
-        tree = walk_repo(root, ctx.limits)
+        tree = walk_repo(root, ctx.limits, ctx.cancel.raise_if_cancelled)
         records.append(_record("repo.walk", counted(len(tree.files), "file"), tick))
 
         ctx.step("repo.git", "reading git metadata", 0.15)

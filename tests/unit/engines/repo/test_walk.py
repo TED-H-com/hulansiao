@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import os
+import random
+import re
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
-from hulansiao.core.errors import InputError
+from hulansiao.core.errors import AuditCancelledError, InputError
 from hulansiao.core.limits import Limits
 from hulansiao.engines.repo_forensics.tree import (
+    IgnoreRule,
     SkipReason,
     is_ignored,
     parse_gitignore,
@@ -68,6 +72,188 @@ def test_nested_gitignore_is_scoped_to_its_directory() -> None:
     assert is_ignored(rules, "pkg/local.cfg", is_dir=False)
     assert not is_ignored(rules, "pkg/sub/local.cfg", is_dir=False)
     assert not is_ignored(rules, "other/a.tmp", is_dir=False)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "path", "ignored"),
+    [
+        ("a/**/b/**/c", "a/x/b/y/z/c", True),
+        ("a/**/b/**/c", "a/b/b/c", True),
+        ("a/**/b/**/c", "a/x/c", False),
+        ("**/x/**/y", "p/x/q/x/y", True),
+        ("**/x/**/y", "x/x", False),
+        ("a**b", "axxb", True),
+        ("a**/b", "ax/b", True),
+        ("a**/b", "ax/y/b", False),
+        ("**\\/b", "x/y/b", True),
+        ("**\\/b", "b", False),
+        ("[[:digit:]]*.log", "7.log", True),
+        ("[[:digit:]]*.log", "x.log", False),
+        ("[a-c]?", "b1", True),
+        ("[a-c]?", "d1", False),
+        ("[c-a]x", "cx", True),
+        ("[c-a]x", "bx", False),
+        ("[]x]", "]", True),
+        ("[!]x]", "y", True),
+        ("[!]x]", "x", False),
+        ("doc[/]x", "doc/x", False),
+        ("doc[!a]x", "doc/x", False),
+        ("a\\*", "a*", True),
+        ("a\\*", "ab", False),
+        ("foo[", "foo[", False),
+        ("[[:nope:]]", "n", False),
+        ("back\\", "back\\", False),
+    ],
+)
+def test_gitignore_follows_git_wildmatch(pattern: str, path: str, ignored: bool) -> None:
+    # Star runs, `**` placement, bracket expressions and escapes read as git reads them: a
+    # bracket never matches "/", and git never matches a pattern it cannot parse.
+    assert is_ignored(parse_gitignore(pattern), path, is_dir=False) is ignored
+
+
+def _match_cpu_time(rules: list[IgnoreRule], names: list[str]) -> float:
+    """Least CPU time of three runs matching every name against rules."""
+    runs = []
+    for _ in range(3):
+        started = time.process_time()
+        for name in names:
+            is_ignored(rules, name, is_dir=False)
+        runs.append(time.process_time() - started)
+    return min(runs)
+
+
+def test_gitignore_wildcards_match_in_linear_time() -> None:
+    # A .gitignore line with several `*` against a long file name. Plain regex backtracking
+    # tries every way to place the stars, so one long name cost hundreds of times more than
+    # many short names of the same total length; the wildcards must not multiply the work.
+    rules = parse_gitignore("*a*a*a*b\n")
+    assert is_ignored(rules, "a" * 3 + "b", is_dir=False)
+    assert not is_ignored(rules, "a" * 16, is_dir=False)
+    long_name = _match_cpu_time(rules, ["a" * 256])
+    short_names = _match_cpu_time(rules, ["a" * 16] * 16)
+    # Linear work gives a ratio near 1, the old backtracking a ratio above 1000.
+    resolution = time.get_clock_info("process_time").resolution
+    assert long_name < 8 * short_names + 10 * resolution
+
+
+def test_walk_lists_a_repository_whose_gitignore_has_many_wildcards(tmp_path: Path) -> None:
+    # Cloning a repository with this .gitignore and one long file name used to hold the audit
+    # for many seconds of CPU per file, past any timeout.
+    write_files(
+        tmp_path,
+        {".gitignore": "*a*a*a*a*a*a*a*a*a*b\n", "app.py": "x = 1\n", "a" * 36: "y = 2\n"},
+    )
+    started = time.process_time()
+    tree = walk_repo(tmp_path, Limits())
+    assert time.process_time() - started < 2.0
+    assert [f.path for f in tree.files] == [".gitignore", "a" * 36, "app.py"]
+
+
+_GLOB_PIECES = {
+    "a": "a",
+    "b": "b",
+    "/": "/",
+    "?": "[^/]",
+    "[ab]": "[ab]",
+    "[!a]": "[^a/]",
+    "*": "[^/]*",
+    "**/": "(?:.*/)?",
+}
+
+
+def _random_glob(rng: random.Random) -> tuple[list[str], str]:
+    """Pieces of a random pattern and a plain backtracking regex with git's meaning for it."""
+    pieces: list[str] = []
+    for _ in range(rng.randint(1, 8)):
+        choices = [
+            piece
+            for piece in _GLOB_PIECES
+            if not (piece == "/" and not pieces)
+            and not (piece == "**/" and pieces and not pieces[-1].endswith("/"))
+            and not (piece == "*" and pieces[-1:] == ["*"])
+        ]
+        pieces.append(rng.choice(choices))
+    if pieces[-1].endswith("/"):
+        pieces.append("a")
+    regex = "".join(_GLOB_PIECES[piece] for piece in pieces)
+    if rng.random() < 0.2:
+        pieces.append("/**")
+        regex += "/.*"
+    return pieces, regex
+
+
+def _instance(rng: random.Random, pieces: list[str]) -> str:
+    """A path the pattern is likely to match, with random choices for its wildcards."""
+    out = []
+    for piece in pieces:
+        if piece in ("?", "[ab]"):
+            out.append(rng.choice("ab"))
+        elif piece == "[!a]":
+            out.append("b")
+        elif piece == "*":
+            out.append("".join(rng.choice("ab/") for _ in range(rng.randint(0, 3))))
+        elif piece == "**/":
+            out.extend(rng.choice(("a/", "b/", "ab/")) for _ in range(rng.randint(0, 3)))
+        elif piece == "/**":
+            out.extend(rng.choice(("/a", "/b", "/ab")) for _ in range(rng.randint(1, 3)))
+        else:
+            out.append(piece)
+    return "".join(out)
+
+
+def test_gitignore_matches_like_plain_backtracking() -> None:
+    # The committed matching gives the same answer as trying every placement of the
+    # wildcards, for random patterns over a small alphabet against paths built to match them,
+    # near misses and unrelated paths.
+    rng = random.Random(20261230)  # noqa: S311 - seeded, so every run checks the same cases
+    mismatches = []
+    for _ in range(400):
+        pieces, regex = _random_glob(rng)
+        pattern = "".join(pieces)
+        rules = parse_gitignore(pattern)
+        for _ in range(12):
+            path = _instance(rng, pieces)
+            if rng.random() < 0.3 and path:
+                spot = rng.randrange(len(path))
+                path = path[:spot] + rng.choice("ab/") + path[spot + 1 :]
+            target = path if "/" in pattern else path.rsplit("/", 1)[-1]
+            expected = re.fullmatch(regex, target, re.DOTALL) is not None
+            if is_ignored(rules, path, is_dir=False) is not expected:
+                mismatches.append((pattern, path, expected))
+    assert mismatches == []
+
+
+class _StopAfter:
+    """A checkpoint that counts its calls and cancels the audit after `allowed` of them."""
+
+    def __init__(self, allowed: int) -> None:
+        self.allowed = allowed
+        self.calls = 0
+
+    def __call__(self) -> None:
+        self.calls += 1
+        if self.calls > self.allowed:
+            raise AuditCancelledError("audit cancelled: timeout")
+
+
+def test_walk_runs_the_checkpoint_before_each_directory(tmp_path: Path) -> None:
+    write_files(
+        tmp_path,
+        {
+            "a.py": "x = 1\n",
+            "pkg/b.py": "y = 2\n",
+            "pkg/sub/c.py": "z = 3\n",
+            "node_modules/left-pad/index.js": "module.exports = 1\n",
+        },
+    )
+    checkpoint = _StopAfter(allowed=100)
+    walk_repo(tmp_path, Limits(), checkpoint)
+    # The root, pkg and pkg/sub; the pruned node_modules is never listed.
+    assert checkpoint.calls == 3
+    checkpoint = _StopAfter(allowed=1)
+    with pytest.raises(AuditCancelledError):
+        walk_repo(tmp_path, Limits(), checkpoint)
+    assert checkpoint.calls == 2
 
 
 def test_walk_applies_gitignore_and_default_pruning(tmp_path: Path) -> None:

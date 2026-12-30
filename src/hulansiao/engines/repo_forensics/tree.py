@@ -5,7 +5,9 @@ a regular file inside the root, opens files with O_NOFOLLOW | O_NONBLOCK so a sw
 FIFO or link cannot block or redirect the read, and honours the safety limits: files above
 the per-file limit and binaries are listed but not read, the total read is capped, and the
 walk stops after the file-count limit. Dependency, build and cache directories are pruned by
-default, and .gitignore files (root and nested) are applied with git's matching rules.
+default, and .gitignore files (root and nested) are applied with git's matching rules. A
+pattern is matched in time linear in its length times the path's, however many wildcards it
+holds, and the caller's checkpoint runs before each directory so a cancel stops the walk.
 """
 
 from __future__ import annotations
@@ -14,9 +16,9 @@ import hashlib
 import os
 import re
 import stat
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
-from enum import StrEnum
+from enum import Enum, StrEnum
 from functools import cached_property
 from pathlib import Path
 from typing import Final
@@ -75,6 +77,21 @@ BINARY_SUFFIXES: Final = frozenset(
 )  # fmt: skip
 SNIFF_BYTES: Final = 8192
 GITIGNORE_MAX_BYTES: Final = 256 * 1024
+#: The [:name:] classes of git's wildmatch, over ASCII as git's own ctype is.
+_CHAR_CLASSES: Final = {
+    "alnum": "0-9A-Za-z",
+    "alpha": "A-Za-z",
+    "blank": " \\t",
+    "cntrl": "\\x00-\\x1f\\x7f",
+    "digit": "0-9",
+    "graph": "!-~",
+    "lower": "a-z",
+    "print": " -~",
+    "punct": "!-/:-@\\[-`{-~",
+    "space": " \\t\\n\\r",
+    "upper": "A-Z",
+    "xdigit": "0-9A-Fa-f",
+}
 
 
 class SkipReason(StrEnum):
@@ -187,9 +204,11 @@ def parse_gitignore(text: str, base: str = "") -> list[IgnoreRule]:
         if not line:
             continue
         anchored = "/" in line
-        line = line.removeprefix("/")
+        source = _glob_to_regex(line.removeprefix("/"))
+        if source is None:
+            continue
         try:
-            regex = re.compile(_glob_to_regex(line), re.DOTALL)
+            regex = re.compile(source, re.DOTALL)
         except re.error:
             continue
         rules.append(IgnoreRule(base, regex, negate, dir_only, anchored))
@@ -203,41 +222,168 @@ def _strip_trailing_spaces(line: str) -> str:
     return stripped
 
 
-def _glob_to_regex(pattern: str) -> str:
+class _Wild(Enum):
+    """The wildcards of a pattern."""
+
+    STAR = "*"  # any run of characters within one name
+    DIRS = "**/"  # zero or more whole directories
+    REST = "/**"  # everything below, at the end of a pattern
+
+
+def _glob_to_regex(pattern: str) -> str | None:
+    """Regex for one pattern, or None for a pattern git never matches.
+
+    The text between two wildcards is fixed, so each piece can be committed at the first place
+    it fits, as git's wildmatch does: `*` never crosses a "/" and `**/` skips whole directories
+    only, so an earlier fit never loses a match that a later one would find. Atomic groups make
+    the commitment, which keeps a match linear in the pattern's length times the path's; plain
+    backtracking grows with the path's length to the power of the number of `*`.
+    """
+    tokens = _glob_tokens(pattern)
+    if tokens is None:
+        return None
+    rest = bool(tokens) and tokens[-1] is _Wild.REST
+    parts: list[list[str | _Wild]] = [[]]
+    for token in tokens[:-1] if rest else tokens:
+        if token is not _Wild.DIRS:
+            parts[-1].append(token)
+        elif parts[-1] or len(parts) == 1:  # `**/**/` skips no more than `**/`
+            parts.append([])
     out: list[str] = []
+    for index, part in enumerate(parts):
+        final = index == len(parts) - 1 and not rest
+        body = _part_regex(part, final=final)
+        if index == 0:
+            out.append(body)
+        elif final:
+            out.append(f"(?:.*/)?{body}")
+        else:
+            # Skip the fewest directories that let this part fit: the next `**/` takes the rest.
+            out.append(f"(?>(?:.*?/)??{body})")
+    if rest:
+        out.append(".*")
+    return "".join(out)
+
+
+def _part_regex(part: Sequence[str | _Wild], *, final: bool) -> str:
+    """Regex for the text between two `**/`: fixed pieces joined by `*`.
+
+    A piece holding a "/" can only fit at one place, and one without it is best taken first,
+    so every piece but the end of a final part commits to its first fit.
+    """
+    pieces = [""]
+    for token in part:
+        if isinstance(token, str):
+            pieces[-1] += token
+        else:
+            pieces.append("")
+    head, *tail = pieces
+    if not tail:
+        return head
+    *middle, last = tail
+    committed = "".join(f"(?>[^/]*?{piece})" for piece in middle)
+    return head + committed + (f"[^/]*{last}" if final else f"(?>[^/]*?{last})")
+
+
+def _glob_tokens(pattern: str) -> list[str | _Wild] | None:
+    """Split a pattern into one-character regexes and wildcards; None if git never matches it."""
+    tokens: list[str | _Wild] = []
     i = 0
-    n = len(pattern)
-    while i < n:
-        if pattern.startswith("**/", i) and (i == 0 or pattern[i - 1] == "/"):
-            out.append("(?:.*/)?")
-            i += 3
-            continue
-        if pattern.startswith("**", i) and i + 2 == n and (i == 0 or pattern[i - 1] == "/"):
-            out.append(".*")
-            i += 2
-            continue
+    while i < len(pattern):
         ch = pattern[i]
         if ch == "*":
-            out.append("[^/]*")
-        elif ch == "?":
-            out.append("[^/]")
-        elif ch == "\\" and i + 1 < n:
-            i += 1
-            out.append(re.escape(pattern[i]))
-        elif ch == "[":
-            end = pattern.find("]", i + 2 if pattern[i + 1 : i + 2] in ("!", "^") else i + 1)
-            if end == -1:
-                out.append(re.escape(ch))
+            run = i
+            while i < len(pattern) and pattern[i] == "*":
+                i += 1
+            # Two or more stars are special only as a whole name: alone, at the start, or
+            # after a "/", and followed by "/" or the end. Any other run is one `*`.
+            double = i - run > 1 and (run == 0 or pattern[run - 1] == "/")
+            if double and i == len(pattern):
+                tokens.append(_Wild.REST)
+            elif double and pattern.startswith("/", i):
+                tokens.append(_Wild.DIRS)
+                i += 1
+            elif double and pattern.startswith("\\/", i):
+                tokens += [_Wild.STAR, "/", _Wild.DIRS]  # one or more directories
+                i += 2
             else:
-                body = pattern[i + 1 : end]
-                if body.startswith("!"):
-                    body = "^" + body[1:]
-                out.append("[" + body.replace("\\", "\\\\") + "]")
-                i = end
+                tokens.append(_Wild.STAR)
+            continue
+        if ch == "[":
+            bracket = _bracket(pattern, i)
+            if bracket is None:
+                return None
+            regex, i = bracket
+            tokens.append(regex)
+            continue
+        if ch == "?":
+            tokens.append("[^/]")
+        elif ch == "\\":
+            i += 1
+            if i == len(pattern):
+                return None
+            tokens.append(re.escape(pattern[i]))
         else:
-            out.append(re.escape(ch))
+            tokens.append(re.escape(ch))
         i += 1
-    return "".join(out)
+    return tokens
+
+
+def _bracket(pattern: str, start: int) -> tuple[str, int] | None:
+    """Regex for the bracket expression at pattern[start] and the index after it.
+
+    Read as git reads it: "!" or "^" negates, a "]" right after the opening is a member,
+    ranges run from the previous character, and [:name:] names a character class. None when
+    git rejects the whole pattern: the bracket is not closed or names an unknown class. Like
+    `*` and `?`, a bracket never matches "/".
+    """
+    i = start + 1
+    negated = pattern.startswith(("!", "^"), i)
+    i += negated
+    first = i
+    members: list[str] = []
+    previous = ""  # the character a following "-" starts a range from
+    while True:
+        if i >= len(pattern):
+            return None
+        ch = pattern[i]
+        if ch == "]" and i > first:
+            break
+        if ch == "\\":
+            i += 1
+            if i >= len(pattern):
+                return None
+            previous = pattern[i]
+            members.append(re.escape(previous))
+        elif ch == "-" and previous and i + 1 < len(pattern) and pattern[i + 1] != "]":
+            i += 1
+            if pattern[i] == "\\":
+                i += 1
+                if i >= len(pattern):
+                    return None
+            if previous <= pattern[i]:
+                members.append(f"{re.escape(previous)}-{re.escape(pattern[i])}")
+            previous = ""
+        elif ch == "[" and pattern.startswith(":", i + 1):
+            close = pattern.find("]", i + 2)
+            if close == -1:
+                return None
+            if close > i + 2 and pattern[close - 1] == ":":
+                members_of = _CHAR_CLASSES.get(pattern[i + 2 : close - 1])
+                if members_of is None:
+                    return None
+                members.append(members_of)
+                previous = ""
+                i = close
+            else:
+                members.append(re.escape(ch))
+                previous = ch
+        else:
+            members.append(re.escape(ch))
+            previous = ch
+        i += 1
+    body = "".join(members)  # never empty: the first character is always a member
+    return (f"[^/{body}]" if negated else f"(?!/)[{body}]"), i + 1
 
 
 def is_ignored(rules: Sequence[IgnoreRule], path: str, *, is_dir: bool) -> bool:
@@ -271,8 +417,11 @@ class _Walk:
     truncated: bool = False
 
 
-def walk_repo(root: Path, limits: Limits) -> RepoTree:
-    """Inventory every file under root (see module docstring for the safety rules)."""
+def walk_repo(root: Path, limits: Limits, checkpoint: Callable[[], None] | None = None) -> RepoTree:
+    """Inventory every file under root (see module docstring for the safety rules).
+
+    `checkpoint` runs before each directory is listed and raises to stop the walk.
+    """
     try:
         base = root.resolve(strict=True)
     except OSError as exc:
@@ -282,6 +431,8 @@ def walk_repo(root: Path, limits: Limits) -> RepoTree:
     walk = _Walk(base, limits, budget=limits.max_input_bytes)
     stack: list[tuple[str, tuple[IgnoreRule, ...]]] = [("", ())]
     while stack and not walk.truncated:
+        if checkpoint is not None:
+            checkpoint()
         rel_dir, inherited = stack.pop()
         rules = inherited + tuple(_dir_rules(base, rel_dir))
         try:

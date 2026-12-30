@@ -8,6 +8,7 @@ import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -17,7 +18,9 @@ from hulansiao.core.ports import CancelToken, FixedClock, ProgressEvent
 from hulansiao.core.router import route
 from hulansiao.engines.base import EngineContext
 from hulansiao.engines.repo_forensics import RepoEngine
+from hulansiao.engines.repo_forensics import engine as engine_module
 from hulansiao.engines.repo_forensics.gitinfo import GIT_TIMEOUT_S
+from hulansiao.engines.repo_forensics.tree import walk_repo
 from hulansiao.service.audit import Adapters, AuditService, engine_for
 from hulansiao_testkit.repos import git_available, make_repo, write_files
 
@@ -138,6 +141,42 @@ def test_cancellation_is_honoured(tmp_path: Path) -> None:
     ctx = EngineContext(workdir=tmp_path, clock=CLOCK, cancel=token)
     with pytest.raises(AuditCancelledError):
         RepoEngine().analyze(route(str(tmp_path / "r")), ctx)
+
+
+class CancelOnStage(Recorder):
+    """Progress that cancels the audit when a stage starts, like a timeout firing there."""
+
+    def __init__(self, token: CancelToken, stage: str) -> None:
+        super().__init__()
+        self.token = token
+        self.stage = stage
+
+    def emit(self, event: ProgressEvent) -> None:
+        super().emit(event)
+        if event.stage == self.stage:
+            self.token.cancel("audit timed out")
+
+
+def test_cancel_while_listing_files_stops_the_walk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A cancel that arrives while the files are listed stops the listing itself, instead of
+    # waiting for a walk that a hostile tree can keep busy.
+    write_files(tmp_path / "r", {**FILES, "docs/guide.md": "Guide\n"})
+    finished: list[object] = []
+
+    def walk(*args: Any, **kwargs: Any) -> object:
+        tree = walk_repo(*args, **kwargs)
+        finished.append(tree)
+        return tree
+
+    monkeypatch.setattr(engine_module, "walk_repo", walk)
+    token = CancelToken()
+    progress = CancelOnStage(token, "repo.walk")
+    ctx = EngineContext(workdir=tmp_path, clock=CLOCK, cancel=token, progress=progress)
+    with pytest.raises(AuditCancelledError):
+        RepoEngine().analyze(route(str(tmp_path / "r")), ctx)
+    assert finished == []
 
 
 @pytest.mark.skipif(not git_available(), reason="git is not installed")
