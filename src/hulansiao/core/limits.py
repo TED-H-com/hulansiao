@@ -27,7 +27,6 @@ class Limits:
     repo_max_files: int = 20_000
     repo_max_file_bytes: int = 2 * MB
     text_max_chars: int = 2_000_000
-    audit_timeout_s: float = 600.0
 
 
 DEFAULT_LIMITS = Limits()
