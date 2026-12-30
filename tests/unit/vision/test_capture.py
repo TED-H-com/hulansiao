@@ -49,6 +49,10 @@ _URL = "https://fictional.example/update"
         "[fe80::1]",
         "[fc00::1]",
         "[::ffff:127.0.0.1]",
+        "100.64.0.1",
+        "100.100.100.100",
+        "[::ffff:100.64.0.1]",
+        "198.18.0.1",
     ],
 )
 def test_blocked_destination(tmp_path: Path, host: str) -> None:
@@ -148,7 +152,7 @@ def test_read_only_capture_and_routing(tmp_path: Path, launch: MagicMock) -> Non
     context.close.assert_called_once_with()
     pattern, handler = context.route.call_args.args
     assert pattern == "**/*"
-    for url in ("http://localhost/", "http://192.168.0.1/", "http://[::1]/"):
+    for url in ("http://localhost/", "http://192.168.0.1/", "http://[::1]/", "http://100.64.0.1/"):
         route = MagicMock()
         route.request.url = url
         handler(route)

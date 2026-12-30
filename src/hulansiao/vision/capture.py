@@ -23,7 +23,11 @@ _VIEWPORT_WIDTH = 1280
 
 
 def _blocked(host: str) -> bool:
-    """Check literal destinations without doing a DNS lookup or opening a socket."""
+    """Check literal destinations without doing a DNS lookup or opening a socket.
+
+    Refused: localhost names and every IP address that is not public unicast, including the
+    shared 100.64.0.0/10 range (carrier-grade NAT, Tailscale) that is_private leaves out.
+    """
     host = host.rstrip(".").lower()
     if host == "localhost" or host.endswith(".localhost"):
         return True
@@ -34,7 +38,8 @@ def _blocked(host: str) -> bool:
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
         address = address.ipv4_mapped
     return (
-        address.is_private
+        not address.is_global
+        or address.is_private
         or address.is_loopback
         or address.is_link_local
         or address.is_multicast
