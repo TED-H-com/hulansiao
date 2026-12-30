@@ -63,6 +63,65 @@ def test_url_without_host_is_invalid() -> None:
 
 
 @pytest.mark.parametrize(
+    ("url", "typed"),
+    [
+        ("https://news.fictional.tw／story", "／"),
+        ("https://news.fictional.tw：8080/story", "："),
+        ("https://user＠news.fictional.tw：8080／story?id=7", "＠：／"),
+        ("https://news.fictional.tw﹕8080/story", "﹕"),
+    ],
+)
+def test_url_typed_with_full_width_punctuation_asks_for_half_width(url: str, typed: str) -> None:
+    """An input method in full-width mode types ／ and ：, which urlsplit refuses in a host."""
+    for allow_local in (True, False):
+        with pytest.raises(InputError) as caught:
+            route(url, allow_local=allow_local)
+        error = caught.value
+        assert error.code == "input_error"
+        assert error.message == f"URL has full-width punctuation ({typed}) in its host: {url}"
+        assert error.hint.startswith("Retype the address with half-width ':' and '/'")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://[2001:db8::1/fictional",
+        "https://2001:db8::1]/fictional",
+        "https://[zzz]/x",
+        "https://[192.0.2.7]/x",
+        "https://news.fictional[tw]/x",
+        "https://[2001:db8::1]tw/x",
+        "https://[v1]/x",
+        "https://[2001:db8::1/路徑／二",
+        "https://news.fictional.tw℀story/x",
+    ],
+)
+def test_url_with_a_malformed_host_is_an_input_error(url: str) -> None:
+    """Brackets that do not enclose one IPv6 address, or ℀ (NFKC 'a/c'): a bare ValueError."""
+    with pytest.raises(InputError) as caught:
+        route(url)
+    error = caught.value
+    assert error.code == "input_error"
+    assert error.message == f"URL has a malformed host: {url}"
+    assert "https://[2001:db8::1]/" in error.hint
+
+
+def test_a_huge_refused_host_is_explained_without_searching_all_of_it() -> None:
+    """Only the first 1024 characters are searched for full-width punctuation; the rest of a
+    hostile megabyte-long host gets the general message, which is still true."""
+    url = "https://" + "新" * 1_000_000 + "／story"
+    with pytest.raises(InputError) as caught:
+        route(url)
+    assert caught.value.message == f"URL has a malformed host: {url}"
+
+
+def test_full_width_characters_outside_the_host_still_route() -> None:
+    target = route("https://news.fictional.tw/故事／第二頁？id＝7")
+    assert target.kind is TargetKind.NEWS
+    assert route("https://[2001:db8::1]:8443/story").kind is TargetKind.NEWS
+
+
+@pytest.mark.parametrize(
     ("name", "data", "kind", "media_type"),
     [
         ("report.txt", b"%PDF-1.7", TargetKind.PAPER, "application/pdf"),

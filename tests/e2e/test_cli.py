@@ -65,6 +65,27 @@ def test_missing_file_exits_2_with_message(tmp_path: Path) -> None:
     assert "file or directory not found" in result.stderr
 
 
+def test_malformed_urls_exit_2_with_a_hint_and_no_traceback(tmp_path: Path) -> None:
+    """A URL typed with an input method in full-width mode, and an unclosed [IPv6] host."""
+    typed = _run("check", "https://news.fictional.tw／story", "-q", cwd=tmp_path)
+    assert typed.returncode == 2, typed.stderr
+    assert (
+        "error (input_error): URL has full-width punctuation (／) in its host: "
+        "https://news.fictional.tw／story\n" in typed.stderr
+    )
+    assert "hint: Retype the address with half-width ':' and '/'" in typed.stderr
+    broken = _run("check", "https://[2001:db8::1/fictional", "-q", cwd=tmp_path)
+    assert broken.returncode == 2, broken.stderr
+    assert (
+        "error (input_error): URL has a malformed host: https://[2001:db8::1/fictional\n"
+        in broken.stderr
+    )
+    assert "hint: Check the host part of the address; square brackets" in broken.stderr
+    for result in (typed, broken):
+        assert "Traceback" not in result.stderr
+    assert not (tmp_path / "hulansiao-out").exists()
+
+
 def test_unknown_format_is_rejected(tmp_path: Path) -> None:
     (tmp_path / "deck.pptx").write_bytes(build_deck(numbered(2)))
     result = _run("check", "deck.pptx", "--format", "pdf", cwd=tmp_path)

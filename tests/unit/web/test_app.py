@@ -458,6 +458,28 @@ def test_whitespace_only_input_is_refused() -> None:
         assert response.json()["error"]["hint"].startswith("Paste a URL")
 
 
+@pytest.mark.parametrize(
+    ("url", "message", "hint"),
+    [
+        ("https://news.fictional.tw／story", "full-width punctuation (／)", "Retype the address"),
+        ("https://news.fictional.tw：8080/story", "full-width punctuation (：)", "Retype"),
+        ("https://[2001:db8::1/fictional", "a malformed host", "Check the host part"),
+        ("https://[zzz]/x", "a malformed host", "Check the host part"),
+    ],
+)
+def test_malformed_urls_are_refused_with_a_hint(url: str, message: str, hint: str) -> None:
+    """URLs that urlsplit refuses (IME full-width punctuation, broken [IPv6]) are a 400."""
+    with client_for() as client:
+        response = client.post("/api/audits", data={"target": url}, headers=CSRF)
+        assert response.status_code == 400, response.text
+        error = response.json()["error"]
+        assert error["code"] == "input_error"
+        assert error["message"].startswith(f"URL has {message}")
+        assert error["message"].endswith(url)
+        assert error["hint"].startswith(hint)
+        assert client.get("/api/health").json()["jobs"] == {"running": 0, "queued": 0}
+
+
 # ------------------------------------------------------------------------------ history
 
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 import zipfile
 from dataclasses import dataclass
 from enum import StrEnum
@@ -151,9 +152,20 @@ def _expand_user(value: str) -> Path:
         return path
 
 
+#: Punctuation that ends or splits a URL host. urlsplit refuses a host holding a character NFKC
+#: folds to one of these, such as the ／ and ： an input method types in full-width mode.
+_HOST_DELIMITERS = frozenset(":/?#@")
+#: How much of a refused host is searched for such characters. A DNS name has at most 253, so
+#: this covers any real host, and a hostile megabyte-long one costs no more to explain.
+_HOST_SCAN_CHARS = 1024
+
+
 def _route_url(url: str) -> Target:
-    parts = urlsplit(url)
-    host = (parts.hostname or "").lower()
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+    except ValueError as exc:
+        raise _malformed_url(url) from exc
     if not host:
         raise InputError(f"URL has no host: {url}")
     bare = host.removeprefix("www.")
@@ -189,6 +201,30 @@ def _route_url(url: str) -> Target:
     if bare in SOCIAL_HOSTS or any(bare.endswith("." + h) for h in SOCIAL_HOSTS):
         return Target(url, TargetKind.SOCIAL, LocatorKind.URL, f"{bare}{path}"[:80], url=url)
     return Target(url, TargetKind.NEWS, LocatorKind.URL, f"{bare}{path}"[:80], url=url)
+
+
+def _malformed_url(url: str) -> InputError:
+    """Why urlsplit refused `url`, in words a user can act on: its own ValueError names neither
+    the full-width punctuation an input method typed nor the bracket that is wrong."""
+    host = re.split(r"[/?#]", url.partition("//")[2][:_HOST_SCAN_CHARS], maxsplit=1)[0]
+    typed = "".join(
+        dict.fromkeys(
+            ch
+            for ch in host
+            if not ch.isascii() and unicodedata.normalize("NFKC", ch) in _HOST_DELIMITERS
+        )
+    )
+    if typed:
+        return InputError(
+            f"URL has full-width punctuation ({typed}) in its host: {url}",
+            hint="Retype the address with half-width ':' and '/'; an input method in full-width "
+            "mode types ： and ／ instead.",
+        )
+    return InputError(
+        f"URL has a malformed host: {url}",
+        hint="Check the host part of the address; square brackets may only enclose a complete "
+        "IPv6 address, as in https://[2001:db8::1]/page.",
+    )
 
 
 def _url_name(url: str) -> str:
