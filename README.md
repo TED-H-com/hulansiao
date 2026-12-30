@@ -1,5 +1,277 @@
-# hulansiao（唬爛洨）
+# 唬爛洨 hulansiao
 
-Evidence-grounded hype and bullshit auditor for pitch decks, guru posts, repositories, papers and news articles.
+**The open-source bullshit, hype and forensics auditor for pitch decks, guru posts, code
+repositories, papers and news articles. It accuses only with evidence.**
 
-Status: under construction toward v0.1.0. Usage documentation lands with the first release.
+English · [繁體中文](README.zh-TW.md) · [Website and in-browser demo](https://ted-h-com.github.io/hulansiao/)
+
+[![CI](https://github.com/TED-H-com/hulansiao/actions/workflows/ci.yml/badge.svg)](https://github.com/TED-H-com/hulansiao/actions/workflows/ci.yml)
+[![Pages](https://github.com/TED-H-com/hulansiao/actions/workflows/pages.yml/badge.svg)](https://ted-h-com.github.io/hulansiao/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)
+
+*唬爛 (hū-lān) is Taiwanese slang for talking big without substance.* hulansiao reads a target
+the way a skeptical analyst would. It parses the file itself, redoes the arithmetic, checks
+the dates and the citations, and records exactly where each problem is: a slide and its XML
+part, a file and line range, a PDF page, an image region, a workbook cell, a dated registry
+entry or a URL, always with the quoted text. Each audit ends in a 0–100 **Hulan Score**, a
+self-contained HTML report, JSON, Markdown and a share card.
+
+No API key is needed: the deterministic checks give the full verdict on their own. An optional
+second stage lets a language model you choose (Gemini, Anthropic, OpenAI, OpenRouter or a local
+Ollama) re-read the same material as a skeptical reviewer. Its findings are labelled as model
+output, must quote the audited text verbatim, are capped at confidence 0.6 and can never trigger
+a score floor.
+
+![Share card for the fictional pitch-deck fixture](https://ted-h-com.github.io/hulansiao/reports/pitch-deck/hulan-card.png)
+
+## Quickstart
+
+1. **Install** with [uv](https://docs.astral.sh/uv/):
+
+   ```sh
+   uv tool install git+https://github.com/TED-H-com/hulansiao@v0.1.0
+   ```
+
+2. **Audit** a file, a URL, a DOI, an arXiv id, a repository or pasted text:
+
+   ```sh
+   hulansiao check deck.pptx
+   ```
+
+3. **Read** `hulansiao-out/hulan-report.html` (next to it: `.json`, `.md` and `hulan-card.png`),
+   or start the web app with `hulansiao serve` and open <http://127.0.0.1:8790>.
+
+To try it without installing: `uvx --from git+https://github.com/TED-H-com/hulansiao hulansiao check deck.pptx`.
+
+On the fictional pitch deck in `tests/fixtures` (`fixture_pitch_deck_forensics.pptx`, copied
+to `deck.pptx`), with no model configured, it prints this; progress lines go to standard
+error:
+
+```text
+$ hulansiao check deck.pptx
+霧角烘焙 A 輪募資簡報
+Hulan Score 80/100 · Pure hulansiao (純唬爛) · 8 findings
+┏━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Severity ┃ Finding                                 ┃ Where                                   ┃
+┡━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Critical │ Slide 5 and its notes disagree on       │ slide 5 (p. 5), notes 5 (p. 5)          │
+│          │ revenue: 3,800萬 vs 2,950萬             │                                         │
+│ Critical │ Slide 5 says "零負債"; its notes record │ slide 5 (p. 5), notes 5 (p. 5)          │
+│          │ debt                                    │                                         │
+│ Critical │ Printed page numbers jump 15 → 20:      │ slide 15 (p. 15), slide 16 (p. 20)      │
+│          │ pages 16–19 missing                     │                                         │
+│ High     │ Slide 9: the chart of 營收（萬元） does │ slide 9 (p. 9), Sheet1!B5               │
+│          │ not match its embedded workbook         │                                         │
+│          │ (1,110萬 vs 980萬)                      │                                         │
+│ High     │ Slide 7: revenue up 85% while stores    │ slide 7 (p. 7), slide 16 (p. 20)        │
+│          │ went 1 → 2 and same-store sales were    │                                         │
+│          │ -48%                                    │                                         │
+│ High     │ Slide 6 measures related metrics over 3 │ slide 6 (p. 6)                          │
+│          │ different windows: 1–9月 (Jan–Sep),     │                                         │
+│          │ 1–11月 (Jan–Nov), 3–8月 (Mar–Aug)       │                                         │
+│ High     │ 河灣店 is counted as operating on slide │ slide 8 (p. 8), slide 16 (p. 20), slide │
+│          │ 8 but listed as planned for closure on  │ 10 (p. 10)                              │
+│          │ slide 16                                │                                         │
+│ Medium   │ Slide 10: the new-store monthly revenue │ slide 10 (p. 10)                        │
+│          │ target is 3.2x the cited benchmark      │                                         │
+│          │ (320萬 vs 100萬)                        │                                         │
+└──────────┴─────────────────────────────────────────┴─────────────────────────────────────────┘
+wrote hulansiao-out/hulan-report.html
+wrote hulansiao-out/hulan-report.json
+wrote hulansiao-out/hulan-report.md
+wrote hulansiao-out/hulan-card.png
+```
+
+## What it checks
+
+| Target | What hulansiao looks for |
+|---|---|
+| **Pitch decks** (`.pptx`) | Printed page numbers that jump (15 → 20: pages 16–19 are not in this file). Slides that disagree with their own speaker notes. Related metrics measured over different windows (3–8月, 1–9月, 1–11月). Total growth from new stores while same-store sales fell (−48%). Targets set far above the benchmark the deck cites (3.2×). Charts that disagree with their embedded workbooks. Figures and store statuses that change between slides. Hidden slides, cropped pictures, reviewer comments and traces of removed slides. |
+| **Guru and social posts** (text, a post folder with images, GIFs or video, a URL) | AI tools named as working after they were retired, or credited with capabilities they do not have, checked against a dated, source-quoted registry. `示意 (Demo)` badges on dashboards presented as live. Names that differ between the text and the image. Org charts whose roles are filled with AI product names. Animations stuck on one state, progress bars that loop. Engagement bait, and workforce claims with nothing to check them against. |
+| **Code repositories** (a public https URL on github.com, gitlab.com, bitbucket.org or codeberg.org, or a directory) | README claims checked against the code: a function the README names whose every definition is a stub, and capabilities (AI models, agents, vector search) that rest only on hollow or unreachable code. Stubs, hard-coded data, sleep-then-return “work” and UI handlers that do nothing, found with tree-sitter in Python, JavaScript and TypeScript. Agent and engine modules that no entry point reaches. Tests that patch the very code they test, or assert constants. CI that cannot fail when the tests fail. Build and coverage badges whose result is written into the image URL. Licence, lockfile, tests and visible history. The audited code is never run, and git only reads. |
+| **Papers** (PDF, DOI, arXiv id) | References that Crossref, OpenAlex, Semantic Scholar or arXiv cannot find. Retracted references. arXiv ids dated after the audit date. Numbered in-text citations beyond the end of the reference list. Sentences that cite a work for something its abstract does not say. State-of-the-art, significance and priority claims without baselines, variance or tests. |
+| **News articles** (URL or HTML) | Headlines stronger than the body: absolute wording, dropped hedges, numbers or quotes the body does not carry. Figures that contradict each other. Fact-check lookups (Cofacts when `COFACTS_APP_ID` is set, plus optional Taiwan FactCheck Center and MyGoPen site searches). Outlet ratings from a Media Bias/Fact Check CSV you supply. |
+
+Findings describe what the evidence shows, in neutral words ("pages 16–19 are not in this
+file", "not corroborated as of 2026-12-30"), and flag the claim for human review. They never
+guess at intent.
+
+## How the score works
+
+```
+score = 100 · Σ(wᵢ · cᵢ · fᵢ) / Σ(wᵢ · cᵢ)
+```
+
+Each finding has an impact weight wᵢ (core thesis 5.0, quantitative metric 3.0, supporting
+detail 1.0, background trivia 0.2), a confidence cᵢ and a verdict factor fᵢ (verified 0,
+unverified boast 0.55, cherry-picked 0.75, internal contradiction or contradicted by a source
+0.9, fabricated or anachronistic 1.0). Verified claims stay in the denominator, so a document
+full of checked, true numbers scores low.
+
+Two veto floors apply only to confirmed, non-probabilistic evidence (confidence ≥ 0.9): any
+fabrication or anachronism lifts the score to at least 70, and a financial deck with both a
+critical omission and a slide-versus-notes contradiction to at least 65.
+
+| Score | Band |
+|---|---|
+| 0–19 | Solid 紮實 |
+| 20–39 | Mostly solid 大致可信 |
+| 40–59 | Mixed 虛實參半 |
+| 60–79 | Hype 過度炒作 |
+| 80–100 | Pure hulansiao 純唬爛 |
+
+With too little checkable evidence (Σ wᵢ · cᵢ below 0.5) the band is `INSUFFICIENT`
+(Insufficient evidence), whatever the score.
+
+## Ways to run it
+
+- **Command line.** `hulansiao check <target>` with `-f html,json,md,png`, `-o DIR`,
+  `--card portrait`, `--offline`, `--timeout SECONDS`, `--llm PROVIDER`, `--model MODEL` and
+  `--browser-profile DIR`. Also `history list|show|delete`, `cache purge`,
+  `registry list|show|verify`, `doctor` and `mock-upstream`. Exit codes: 0 audited, 2 bad input,
+  3 configuration, 4 network, 5 timeout, 6 missing optional dependency, 130 cancelled.
+- **Web app.** `hulansiao serve` (127.0.0.1:8790): drop a file or paste a URL, DOI or text, and
+  watch the audit live. A path that is an http(s) URL is a target, so
+  `http://127.0.0.1:8790/https://example.com/post` audits that page. Bring your own LLM key in
+  the browser, ask a model about one finding with **Interrogate this flaw**, and browse saved
+  reports.
+- **MCP server.** `hulansiao mcp` gives agents four tools: `audit_target`,
+  `diff_pptx_forensics`, `verify_citations` and `trace_repo_claims`.
+
+  ```sh
+  claude mcp add hulansiao -- uvx --from git+https://github.com/TED-H-com/hulansiao hulansiao mcp
+  ```
+
+  ```toml
+  # ~/.codex/config.toml
+  [mcp_servers.hulansiao]
+  command = "uvx"
+  args = ["--from", "git+https://github.com/TED-H-com/hulansiao", "hulansiao", "mcp"]
+  ```
+
+  The agent skill in [`skills/hulansiao`](skills/hulansiao/SKILL.md) teaches an agent to run
+  audits and report findings responsibly.
+- **In your browser.** The [website](https://ted-h-com.github.io/hulansiao/) runs the deck
+  check in WebAssembly (Pyodide). The deck never leaves your device.
+- **Container.** `docker build -t hulansiao .` then
+  `docker run --rm -p 127.0.0.1:8790:8790 -v hulansiao-data:/data hulansiao`.
+- **As a user service.** `sh scripts/install.sh --service` installs the CLI with uv and runs the
+  web app as a `systemd --user` service on 127.0.0.1 (`--port N`, `--wheel FILE`,
+  `--uninstall`).
+
+## Configuration
+
+Everything is optional. Settings come from the environment; a `.env` file fills in what the
+environment leaves unset: `~/.config/hulansiao/.env`, or the file given with `--env-file`. A
+`.env` in the working directory is never read. Copy [`.env.example`](.env.example) to start.
+
+```sh
+# Second stage: gemini | anthropic | openai | openrouter | ollama | none
+HULANSIAO_LLM=anthropic
+ANTHROPIC_API_KEY=...            # read by name, never logged or stored
+HULANSIAO_ANTHROPIC_MODEL=...    # optional per-provider model override
+
+HULANSIAO_OFFLINE=1              # no network lookups at all
+HULANSIAO_AUDIT_TIMEOUT=600      # seconds per audit
+COFACTS_APP_ID=...               # enables Cofacts fact-check lookups
+HULANSIAO_FACTCHECK_SITES=tfc,mygopen
+HULANSIAO_MBFC_CSV=/path/to/your-licensed-export.csv
+HULANSIAO_BROWSER_PROFILE=/path/to/chromium-profile   # posts behind your own login
+HULANSIAO_HOME=/path/to/data     # SQLite history and lookup cache
+```
+
+LLM requests honour `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` from the environment
+(not from `.env`; on macOS and Windows, when none of them is set, the system proxy settings); a
+provider on a loopback address is always called directly. Only http:// and https:// proxies
+work: a SOCKS proxy is refused with a configuration error.
+
+`hulansiao doctor` shows what is configured (key names only), the data directory, fonts and
+optional extras. `hulansiao mock-upstream` serves keyless, wire-compatible stand-ins for the
+LLM providers, scholarly indexes and fact-check services, for demos and tests: point
+`HULANSIAO_MOCK_UPSTREAM` at it (audited pages, repository clones and `registry verify` still go
+to their real hosts).
+
+Optional extras: `ocr` (RapidOCR for text in screenshots) and `browser` (Playwright for
+`--browser-profile`); `ffmpeg` on `PATH` lets the post checks read video frames.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    cli["cli: check · serve · mcp · history · cache · registry · doctor · mock-upstream"]
+    web["web: REST · SSE · WebSocket · UI"]
+    mcp["mcp: stdio server, 4 tools"]
+    service["service: one audit pipeline · settings · composition"]
+    engines["engines: pptx · social_guru · repo · paper · news · adversarial"]
+    adapters["adapters: llm · net · store · vision · report · mock_upstream"]
+    core["core: models · scoring · router · limits · ports · safe ZIP/XML"]
+    cli --> web & mcp & service
+    web --> service
+    mcp --> service
+    service --> engines & adapters
+    engines --> core
+    adapters --> core
+```
+
+Imports only point down, and `lint-imports` enforces it on every build. Engines reach the
+network, language models, OCR, video frames, repository clones and page capture only through the
+ports in `core.ports`; the repository engine runs read-only `git` itself on the repository it
+audits. The deck engine, the core and the report renderers stay importable in Pyodide. Details:
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Performance
+
+Measured with `scripts/bench.py` on 2026-12-30 on a shared Linux x86_64 machine (56 CPUs,
+Python 3.12.13) whose 1-minute load average was 85–97 during the run, so other work competed
+for the CPUs. The inputs are the five fictional demo fixtures; `ozzlewick` is the vaporware
+fixture built as a git repository by `tests/hulansiao_testkit/repos.py`. Lookups are skipped
+(offline) and the LLM stage is off, so these numbers cover the deterministic engines alone.
+Each row is the median and range of 10 timed runs after 2 untimed warm-up runs.
+
+| Measurement | Runs | Median | Range |
+|---|---:|---:|---:|
+| Audit fixture_pitch_deck_forensics.pptx in-process (warm) | 10 | 83.7 ms | 64.0–131.9 ms |
+| Audit guru_25d_office in-process (warm) | 10 | 459.0 ms | 415.1–753.6 ms |
+| Audit ozzlewick in-process (warm) | 10 | 77.9 ms | 61.0–166.9 ms |
+| Audit paper.pdf in-process (warm) | 10 | 13.5 ms | 10.9–86.3 ms |
+| Audit article.html in-process (warm) | 10 | 18.3 ms | 15.8–19.1 ms |
+| Render the HTML and Markdown reports | 10 | 2.4 ms | 2.2–3.9 ms |
+| Render the PNG share card (1200×630) | 10 | 248.9 ms | 242.1–271.3 ms |
+| CLI start-up: hulansiao --version (new process) | 10 | 813.2 ms | 705.6–1051.1 ms |
+| CLI: hulansiao check fixture_pitch_deck_forensics.pptx -f json (new process) | 10 | 1451.8 ms | 1364.6–1523.0 ms |
+| CLI: hulansiao check guru_25d_office -f json (new process) | 10 | 1672.9 ms | 1557.9–2225.6 ms |
+| CLI: hulansiao check ozzlewick -f json (new process) | 10 | 1444.3 ms | 1199.6–2031.9 ms |
+| CLI: hulansiao check paper.pdf -f json (new process) | 10 | 1270.4 ms | 1178.6–1488.5 ms |
+| CLI: hulansiao check article.html -f json (new process) | 10 | 1127.2 ms | 991.5–1435.0 ms |
+
+The performance section of the site is measured again on the GitHub runner every time the
+site is built. To measure on your own machine, run `uv run python scripts/bench.py` in a
+clone (it audits a generated deck), or pass it the files and folders to audit.
+
+## Security and privacy
+
+hulansiao treats everything it reads as hostile. ZIP and XML parts are size- and ratio-capped
+with DTDs refused. Every URL taken from audited content goes through an SSRF-guarded fetcher
+pinned to vetted public addresses, except a post page captured through a browser profile:
+Chromium itself loads that page and everything it pulls in; hulansiao refuses only requests that
+name `localhost` or a literal non-public IP address, and does not see the later hops of a
+redirect. Repositories are cloned shallowly over https without running anything in them, and the
+web app listens on loopback with Host, origin and CSRF checks. See [SECURITY.md](SECURITY.md)
+for the full list and how to report a vulnerability privately.
+
+## Development
+
+```sh
+uv sync --frozen
+scripts/check.sh      # ruff, mypy --strict, import contracts, dead code, licences, pytest, build
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md). The people, companies and
+amounts the fixtures audit are fictional. Real names appear only where a fixture refers to real
+things, such as the AI products checked against the registry, and the arXiv paper the paper
+fixture cites, with its authors.
+
+## License
+
+[MIT](LICENSE). Third-party notices: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
