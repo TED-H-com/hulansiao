@@ -218,12 +218,25 @@ class Sidecar(_Strict):
         return {f.index: tuple(t.token() for t in f.tokens if t.text.strip()) for f in self.frames}
 
 
+def read_json(data: bytes, label: str) -> object:
+    """Decode a UTF-8 JSON file; any problem is an InputError naming it by `label`."""
+    try:
+        return json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise InputError(f"{label} is not UTF-8 JSON") from exc
+    except (ValueError, RecursionError) as exc:
+        # Well-formed, but Python refuses integers longer than its digit limit (4300 by
+        # default; ValueError) and nesting past its recursion limit (RecursionError).
+        raise LimitExceededError(
+            f"{label} has a number too long or nesting too deep to read safely"
+        ) from exc
+
+
 def parse_sidecar(data: bytes, name: str) -> Sidecar:
     """Validate an OCR sidecar; any problem is an InputError naming the file."""
+    document = read_json(data, f"OCR sidecar {name}")
     try:
-        return Sidecar.model_validate(json.loads(data.decode("utf-8")))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise InputError(f"OCR sidecar {name} is not UTF-8 JSON") from exc
+        return Sidecar.model_validate(document)
     except ValidationError as exc:
         first = exc.errors()[0]
         where = ".".join(str(part) for part in first.get("loc", ()))

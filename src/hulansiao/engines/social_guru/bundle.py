@@ -26,7 +26,6 @@ with Pillow; other clips need the frame extractor the service injects (ffmpeg).
 from __future__ import annotations
 
 import hashlib
-import json
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path, PurePosixPath
@@ -57,6 +56,7 @@ from hulansiao.engines.social_guru.media import (
     open_image,
     parse_sidecar,
     png_bytes,
+    read_json,
     signature,
 )
 
@@ -220,10 +220,9 @@ class _Loader:
 
     def bundle(self, post_path: Path) -> Post:
         raw = _read(post_path, self.ctx.limits.max_input_bytes)
+        document = read_json(raw, post_path.name)
         try:
-            spec = PostFile.model_validate(json.loads(raw.decode("utf-8")))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise InputError(f"{post_path.name} is not UTF-8 JSON") from exc
+            spec = PostFile.model_validate(document)
         except ValidationError as exc:
             first = exc.errors()[0]
             where = ".".join(str(part) for part in first.get("loc", ()))

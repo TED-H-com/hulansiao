@@ -371,6 +371,27 @@ def test_post_json_that_is_not_json(tmp_path: Path) -> None:
         _load(directory, _ctx(tmp_path))
 
 
+#: Well-formed JSON that Python's reader refuses: an integer past the 4300-digit conversion
+#: limit, and arrays nested past the recursion limit.
+_JSON_PAST_READER_LIMITS = pytest.mark.parametrize(
+    "content",
+    [
+        b'{"post": "AI", "views": ' + b"7" * 5000 + b"}",
+        b'{"post": "AI", "extra": ' + b"[" * 100_000 + b"]" * 100_000 + b"}",
+    ],
+    ids=["5000-digit-number", "deep-nesting"],
+)
+
+
+@_JSON_PAST_READER_LIMITS
+def test_post_json_past_the_json_reader_limits(tmp_path: Path, content: bytes) -> None:
+    directory = tmp_path / "bundle"
+    directory.mkdir()
+    (directory / "post.json").write_bytes(content)
+    with pytest.raises(LimitExceededError, match=r"post\.json has a number too long or nesting"):
+        _load(directory, _ctx(tmp_path))
+
+
 @pytest.mark.parametrize(
     ("fields", "where"),
     [
@@ -508,6 +529,16 @@ def test_invalid_neighbour_sidecar(tmp_path: Path, content: str, message: str) -
     path.write_bytes(_image_bytes())
     (tmp_path / "shot.png.ocr.json").write_text(content, encoding="utf-8")
     with pytest.raises(InputError, match=message):
+        _load(path, _ctx(tmp_path))
+
+
+@_JSON_PAST_READER_LIMITS
+def test_neighbour_sidecar_past_the_json_reader_limits(tmp_path: Path, content: bytes) -> None:
+    path = tmp_path / "shot.png"
+    path.write_bytes(_image_bytes())
+    (tmp_path / "shot.png.ocr.json").write_bytes(content)
+    message = r"OCR sidecar shot\.png\.ocr\.json has a number too long or nesting"
+    with pytest.raises(LimitExceededError, match=message):
         _load(path, _ctx(tmp_path))
 
 
