@@ -85,6 +85,11 @@ ANCHORS: list[tuple[EvidenceAnchor, str, str]] = [
     ),
     (TextSpanAnchor(document="post", start=0, end=4, quote="Wow!"), "post, characters 0-4", "Wow!"),
     (
+        TextSpanAnchor(document="paper", start=10, end=20, quote="state of the art", page=3),
+        "paper, page 3, characters 10-20",
+        "state of the art",
+    ),
+    (
         ExternalSourceAnchor(
             url="https://doi.org/10.1/x", source="crossref", status=404, retrieved_at=AT
         ),

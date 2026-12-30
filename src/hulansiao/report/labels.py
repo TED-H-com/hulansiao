@@ -28,6 +28,7 @@ VERDICT_LABELS: Final[dict[Verdict, tuple[str, str]]] = {
     Verdict.UNVERIFIED_BOAST: ("Unverified boast", "無從查證的吹噓"),
     Verdict.CHERRY_PICKED: ("Cherry-picked", "選擇性呈現"),
     Verdict.INTERNAL_CONTRADICTION: ("Internal contradiction", "自相矛盾"),
+    Verdict.CONTRADICTED_BY_SOURCE: ("Contradicted by source", "與來源矛盾"),
     Verdict.FABRICATED_OR_ANACHRONISM: ("Fabricated or anachronism", "捏造或時空錯置"),
 }
 

@@ -41,6 +41,7 @@ VERDICT_FACTORS: Final[dict[Verdict, float]] = {
     Verdict.UNVERIFIED_BOAST: 0.55,
     Verdict.CHERRY_PICKED: 0.75,
     Verdict.INTERNAL_CONTRADICTION: 0.9,
+    Verdict.CONTRADICTED_BY_SOURCE: 0.9,
     Verdict.FABRICATED_OR_ANACHRONISM: 1.0,
 }
 
@@ -63,7 +64,11 @@ def severity_for(
         return Severity.CRITICAL
     if verdict is Verdict.FABRICATED_OR_ANACHRONISM:
         level = Severity.CRITICAL if heavy and confidence >= 0.7 else Severity.HIGH
-    elif verdict in (Verdict.INTERNAL_CONTRADICTION, Verdict.CHERRY_PICKED):
+    elif verdict in (
+        Verdict.INTERNAL_CONTRADICTION,
+        Verdict.CONTRADICTED_BY_SOURCE,
+        Verdict.CHERRY_PICKED,
+    ):
         level = Severity.HIGH if heavy else Severity.MEDIUM
     else:
         level = Severity.MEDIUM if heavy else Severity.LOW

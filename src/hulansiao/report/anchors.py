@@ -33,7 +33,8 @@ def describe(anchor: EvidenceAnchor) -> str:
             at = f" at {anchor.frame_time_s:.1f}s" if anchor.frame_time_s is not None else ""
             return f"Image {anchor.image_id}{at}, region x={x} y={y} w={w} h={h}"
         case TextSpanAnchor():
-            return f"{anchor.document}, characters {anchor.start}-{anchor.end}"
+            page = f", page {anchor.page}" if anchor.page is not None else ""
+            return f"{anchor.document}{page}, characters {anchor.start}-{anchor.end}"
         case ExternalSourceAnchor():
             status = f" (HTTP {anchor.status})" if anchor.status is not None else ""
             when = f", retrieved {anchor.retrieved_at:%Y-%m-%d}" if anchor.retrieved_at else ""

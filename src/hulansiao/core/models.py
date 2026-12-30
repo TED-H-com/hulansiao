@@ -68,6 +68,8 @@ class Verdict(StrEnum):
     UNVERIFIED_BOAST = "UNVERIFIED_BOAST"
     CHERRY_PICKED = "CHERRY_PICKED"
     INTERNAL_CONTRADICTION = "INTERNAL_CONTRADICTION"
+    #: An outside source the target relies on (cited paper, fact-check, registry) says otherwise.
+    CONTRADICTED_BY_SOURCE = "CONTRADICTED_BY_SOURCE"
     FABRICATED_OR_ANACHRONISM = "FABRICATED_OR_ANACHRONISM"
 
 
@@ -195,6 +197,7 @@ class TextSpanAnchor(Frozen):
     start: int = Field(ge=0)
     end: int = Field(ge=0)
     quote: str = Field(min_length=1)
+    page: int | None = Field(default=None, ge=1, description="1-based PDF page, when paged")
 
     @model_validator(mode="after")
     def _ordered(self) -> TextSpanAnchor:

@@ -162,6 +162,12 @@ def test_text_span_rejects_reversed_range() -> None:
         TextSpanAnchor(document="post", start=3, end=2, quote="a")
 
 
+def test_text_span_page_is_one_based() -> None:
+    assert TextSpanAnchor(document="paper", start=0, end=1, quote="a", page=1).page == 1
+    with pytest.raises(ValidationError, match="page"):
+        TextSpanAnchor(document="paper", start=0, end=1, quote="a", page=0)
+
+
 @pytest.mark.parametrize(
     "bbox",
     [(-1, 0, 1, 1), (0, -1, 1, 1), (0, 0, 0, 1), (0, 0, 1, 0), (0, 0, -1, 1), (0, 0, 1, -1)],

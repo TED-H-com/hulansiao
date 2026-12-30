@@ -17,7 +17,13 @@ from hulansiao.core.models import (
     VetoFloor,
     VetoFloorRule,
 )
-from hulansiao.core.scoring import band_for, compute_score, rank_findings, severity_for
+from hulansiao.core.scoring import (
+    VERDICT_FACTORS,
+    band_for,
+    compute_score,
+    rank_findings,
+    severity_for,
+)
 
 CORE = ImpactTier.CORE_THESIS
 METRIC = ImpactTier.QUANTITATIVE_METRIC
@@ -196,6 +202,9 @@ def test_financial_floor_requires_all_ingredients(
         (FABRICATED, DETAIL, 1, (), Severity.HIGH),
         (CONTRADICTION, CORE, 1, (), Severity.HIGH),
         (CONTRADICTION, DETAIL, 1, (), Severity.MEDIUM),
+        (Verdict.CONTRADICTED_BY_SOURCE, CORE, 1, (), Severity.HIGH),
+        (Verdict.CONTRADICTED_BY_SOURCE, DETAIL, 1, (), Severity.MEDIUM),
+        (Verdict.CONTRADICTED_BY_SOURCE, TRIVIA, 1, (), Severity.LOW),
         (Verdict.CHERRY_PICKED, METRIC, 1, (), Severity.HIGH),
         (Verdict.CHERRY_PICKED, DETAIL, 1, (), Severity.MEDIUM),
         (BOAST, METRIC, 1, (), Severity.MEDIUM),
@@ -229,3 +238,11 @@ def test_rank_by_severity_then_hulan_mass_then_detector_then_id() -> None:
     # High severity wins with mass .5. Among medium findings .9 beats 3 * .5 * .55.
     ranked = rank_findings(findings, compute_score(findings))
     assert [f.id for f in ranked] == ["e", "c", "d", "b", "a"]
+
+
+def test_every_verdict_has_a_factor_and_source_contradiction_never_floors() -> None:
+    assert set(VERDICT_FACTORS) == set(Verdict)
+    finding = _finding("src", Verdict.CONTRADICTED_BY_SOURCE, CORE, 1.0)
+    score = compute_score([finding])
+    assert score.value == pytest.approx(90.0)
+    assert score.floors == ()
