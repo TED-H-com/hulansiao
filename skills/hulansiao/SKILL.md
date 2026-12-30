@@ -103,6 +103,20 @@ and a financial deck with a confirmed critical omission plus a slide-versus-note
 contradiction sets at least 65. Only non-probabilistic findings with confidence ≥ 0.9 can
 trigger a floor.
 
+## Look up the AI tool registry
+
+`REGISTRY` findings cite entries such as `registry jules.status_timeline[2]`.
+
+- `hulansiao registry list` shows every tool with its status on a day (`--date YYYY-MM-DD`,
+  default today), its read-only or sunset date and whether the vendor documents a public API
+  for autonomous use. Only statements public by today count, and an event that had not taken
+  effect when its quote was checked is marked `announced`: it is the vendor's plan, not an
+  observed status.
+- `hulansiao registry show ID` prints every quoted fact of one tool: what it states, the
+  verbatim quote, the source URL, the date the source was published and the date the quote
+  was last checked (`as_of`). An unknown id exits with code `2` and names the closest ids.
+- Both take `--json`.
+
 ## Report findings responsibly
 
 - Cite the evidence for every finding you repeat: the location and the quoted text, for

@@ -19,7 +19,13 @@ CHECKED_TYPES: Final = frozenset(
 )
 #: Functions registered on a typer / FastAPI `app` (or a typer sub-app) or an MCP `server` are
 #: framework hooks.
-FRAMEWORK_DECORATORS: Final = ["@app.*", "@history_app.*", "@cache_app.*", "@server.tool"]
+FRAMEWORK_DECORATORS: Final = [
+    "@app.*",
+    "@history_app.*",
+    "@cache_app.*",
+    "@registry_app.*",
+    "@server.tool",
+]
 
 
 def main() -> int:

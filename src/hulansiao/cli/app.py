@@ -8,6 +8,7 @@ import json
 import os
 import sys
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, NoReturn
 
@@ -19,7 +20,7 @@ from rich.table import Table
 from hulansiao import __version__
 from hulansiao.core.errors import ConfigError, HulansiaoError, InputError, NotFoundError
 from hulansiao.core.models import AuditReport
-from hulansiao.core.ports import ProgressEvent
+from hulansiao.core.ports import ProgressEvent, SystemClock
 from hulansiao.report import files as report_files
 from hulansiao.report.anchors import short_citation
 from hulansiao.report.card import Layout
@@ -46,6 +47,11 @@ history_app = typer.Typer(
 app.add_typer(history_app, name="history")
 cache_app = typer.Typer(help="Manage the cache of fetched web responses.", no_args_is_help=True)
 app.add_typer(cache_app, name="cache")
+registry_app = typer.Typer(
+    help="Look up the bundled AI tool registry that the guru-post checks rely on.",
+    no_args_is_help=True,
+)
+app.add_typer(registry_app, name="registry")
 # Soft wrap: never break long paths and messages with hard newlines; the terminal wraps them.
 out_console = Console(highlight=False, soft_wrap=True)
 err_console = Console(stderr=True, highlight=False, soft_wrap=True)
@@ -511,6 +517,121 @@ def cache_purge(env_file: EnvFileOption = None) -> None:
             except HulansiaoError as exc:
                 fail(exc)
     out_console.print(f"removed {removed} cached response{'' if removed == 1 else 's'}")
+
+
+# ------------------------------------------------------------------- AI tool registry
+
+RegistryIdArgument = Annotated[
+    str,
+    typer.Argument(metavar="ID", help="Registry id, as shown by `hulansiao registry list`."),
+]
+
+
+@registry_app.command("list")
+def registry_list(
+    day: Annotated[
+        datetime | None,
+        typer.Option(
+            "--date",
+            formats=["%Y-%m-%d"],
+            metavar="YYYY-MM-DD",
+            help="Show each tool's status on this day (default: today, UTC).",
+        ),
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Print JSON instead of a table.")] = False,
+) -> None:
+    """List every tool: its status on a day, read-only or sunset date and public autonomous API.
+
+    Statuses use only vendor statements public today; an event that had not taken effect when
+    its quote was checked is marked as announced.
+    """
+    from hulansiao.engines.social_guru.registry import load_registry
+    from hulansiao.engines.social_guru.registry_facts import list_tools
+
+    today = SystemClock().today()
+    try:
+        registry = load_registry()
+    except HulansiaoError as exc:
+        fail(exc)
+    listing = list_tools(registry, day.date() if day is not None else today, audit_date=today)
+    if as_json:
+        typer.echo(json.dumps(listing.as_dict(), ensure_ascii=False, indent=2))
+        return
+    table = Table(show_header=True, header_style="bold")
+    table.add_column("Id", no_wrap=True)
+    table.add_column("Tool")
+    table.add_column("Vendor")
+    table.add_column(f"Status on {listing.day.isoformat()}", overflow="fold")
+    table.add_column("Read-only or sunset")
+    table.add_column("Public autonomous API")
+    for tool in listing.tools:
+        table.add_row(
+            tool.entry.id,
+            escape(tool.entry.name),
+            escape(tool.entry.vendor),
+            escape(tool.status_text),
+            tool.sunset_text or "-",
+            tool.api_text or "not recorded",
+        )
+    out_console.print(table)
+    as_of = listing.registry_as_of.isoformat()
+    out_console.print(f"{len(listing.tools)} tools · registry as of {as_of}")
+    if listing.day > listing.registry_as_of:
+        out_console.print(
+            f"[yellow]note[/yellow]: the registry was last checked on {as_of}; changes after "
+            "that day are not in it, and announced events are the vendors' plans."
+        )
+
+
+@registry_app.command("show")
+def registry_show(
+    entry_id: RegistryIdArgument,
+    as_json: Annotated[bool, typer.Option("--json", help="Print JSON instead of text.")] = False,
+) -> None:
+    """Show every quoted fact of one tool with its quote, source URL, published and as_of dates."""
+    from hulansiao.engines.social_guru.registry import load_registry
+    from hulansiao.engines.social_guru.registry_facts import select_entries, sourced_facts
+
+    try:
+        registry = load_registry()
+        (entry,) = select_entries(registry, [entry_id])
+    except HulansiaoError as exc:
+        fail(exc)
+    facts = sourced_facts(entry)
+    if as_json:
+        data = {
+            "registry_as_of": registry.as_of.isoformat(),
+            "id": entry.id,
+            "name": entry.name,
+            "vendor": entry.vendor,
+            "category": entry.category,
+            "aliases": [*entry.aliases],
+            "aliases_zh": [*entry.aliases_zh],
+            "context_aliases": [*entry.context_aliases],
+            "facts": [ref.as_dict() for ref in facts],
+        }
+        typer.echo(json.dumps(data, ensure_ascii=False, indent=2))
+        return
+    out_console.print(
+        f"[bold]{escape(entry.name)}[/bold] ({entry.id}) · {escape(entry.vendor)} · "
+        f"{entry.category}"
+    )
+    if entry.all_names:
+        out_console.print(f"names matched in posts: {escape(', '.join(entry.all_names))}")
+    for ref in facts:
+        fact = ref.fact
+        out_console.print(f"\n[bold]{escape(ref.field)}[/bold]  {escape(ref.summary)}")
+        for note in ref.notes:
+            out_console.print(f"  {escape(note)}")
+        out_console.print(f"  quote: “{escape(fact.quote)}”")
+        out_console.print(f"  source: {escape(fact.source_url)}")
+        published = f"published {fact.published.isoformat()}, " if fact.published else ""
+        out_console.print(f"  {published}quote checked {fact.as_of.isoformat()}")
+    count = len(facts)
+    out_console.print(
+        f"\n{count} quoted fact{'' if count == 1 else 's'} · registry as of "
+        f"{registry.as_of.isoformat()}"
+    )
 
 
 @app.command()
