@@ -20,6 +20,7 @@ from hulansiao.engines.base import (
     EngineResult,
     dedupe,
 )
+from hulansiao.engines.repo_forensics.ci import ci_findings
 from hulansiao.engines.repo_forensics.codeindex import build_index, index_notices
 from hulansiao.engines.repo_forensics.gitinfo import read_git_info
 from hulansiao.engines.repo_forensics.hygiene import hygiene_findings
@@ -83,6 +84,12 @@ class RepoEngine:
         findings.extend(code.findings)
         records.append(_record("repo.code", f"{len(code.findings)} findings", tick))
 
+        ctx.step("repo.ci", "checking whether CI runs the tests and can fail", 0.8)
+        tick = time.perf_counter()
+        ci = ci_findings(snap)
+        findings.extend(ci.findings)
+        records.append(_record("repo.ci", f"{len(ci.findings)} findings", tick))
+
         ctx.step("repo.hygiene", "checking licence, tests, CI, lockfiles and README", 0.9)
         tick = time.perf_counter()
         hygiene = hygiene_findings(snap)
@@ -91,7 +98,7 @@ class RepoEngine:
         return EngineResult(
             title=title_of(snap),
             findings=dedupe(findings),
-            notices=(*notices(snap), *index_notices(index), *code.notices),
+            notices=(*notices(snap), *index_notices(index), *code.notices, *ci.notices),
             stages=tuple(records),
             target_sha256=tree.digest,
             target_size=tree.total_bytes,

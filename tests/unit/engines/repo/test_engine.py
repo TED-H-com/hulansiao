@@ -58,7 +58,7 @@ def test_local_directory(tmp_path: Path) -> None:
     assert result.target_size == sum(len(v) for v in FILES.values())
     assert result.target_sha256 is not None
     assert len(result.target_sha256) == 64
-    stages = ["repo.walk", "repo.git", "repo.parse", "repo.code", "repo.hygiene"]
+    stages = ["repo.walk", "repo.git", "repo.parse", "repo.code", "repo.ci", "repo.hygiene"]
     assert [s.name for s in result.stages] == stages
     assert result.stages[1].status is StageStatus.SKIPPED
     assert result.stages[2].detail == "2 source files parsed"
