@@ -1,0 +1,175 @@
+"""Route identifiers, remote locations and local artifacts without fetching them."""
+
+from pathlib import Path
+from zipfile import ZipFile, ZipInfo
+
+import pytest
+
+from hulansiao.core.errors import InputError, UnsupportedTargetError
+from hulansiao.core.models import TargetKind
+from hulansiao.core.router import LocatorKind, route
+
+
+@pytest.mark.parametrize(
+    ("url", "kind"),
+    [
+        ("https://github.com/example/repo", TargetKind.REPO),
+        ("https://gitlab.com/team/project", TargetKind.REPO),
+        ("https://example.org/code/project.git", TargetKind.REPO),
+        ("https://example.org/paper.pdf", TargetKind.PAPER),
+        ("https://example.org/deck.pptx", TargetKind.PPTX),
+        ("https://facebook.com/posts/1", TargetKind.SOCIAL),
+        ("https://m.facebook.com/posts/1", TargetKind.SOCIAL),
+        ("https://x.com/user/status/1", TargetKind.SOCIAL),
+        ("https://threads.net/@user/post/1", TargetKind.SOCIAL),
+        ("https://www.linkedin.com/posts/1", TargetKind.SOCIAL),
+        ("https://example.org/article", TargetKind.NEWS),
+        ("https://examplex.com/article", TargetKind.NEWS),
+    ],
+)
+def test_url_routing(url: str, kind: TargetKind) -> None:
+    target = route(url)
+    assert target.kind is kind
+    assert target.locator is LocatorKind.URL
+    assert target.url == url
+
+
+@pytest.mark.parametrize(
+    ("raw", "locator", "identifier"),
+    [
+        ("https://arxiv.org/abs/2401.01234", LocatorKind.ARXIV, "2401.01234"),
+        ("https://arxiv.org/pdf/2401.01234v2.pdf", LocatorKind.ARXIV, "2401.01234v2"),
+        ("https://arxiv.org/html/2401.01234v1", LocatorKind.ARXIV, "2401.01234v1"),
+        ("https://doi.org/10.1000/xyz", LocatorKind.DOI, "10.1000/xyz"),
+        ("doi:10.1000/xyz", LocatorKind.DOI, "10.1000/xyz"),
+        ("10.1000/xyz", LocatorKind.DOI, "10.1000/xyz"),
+        ("2401.01234", LocatorKind.ARXIV, "2401.01234"),
+        ("arXiv:2401.01234v2", LocatorKind.ARXIV, "2401.01234v2"),
+        ("hep-th/9901001", LocatorKind.ARXIV, "hep-th/9901001"),
+    ],
+)
+def test_paper_identifiers(raw: str, locator: LocatorKind, identifier: str) -> None:
+    target = route(raw)
+    assert target.kind is TargetKind.PAPER
+    assert target.locator is locator
+    assert target.identifier == identifier
+
+
+def test_url_without_host_is_invalid() -> None:
+    with pytest.raises(InputError, match="no host"):
+        route("https:///paper.pdf")
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "kind", "media_type"),
+    [
+        ("report.txt", b"%PDF-1.7", TargetKind.PAPER, "application/pdf"),
+        ("image.html", b"\x89PNG\r\n\x1a\n", TargetKind.SOCIAL, "image/png"),
+        ("scan.bin", b"\xff\xd8\xff\xe0", TargetKind.SOCIAL, "image/jpeg"),
+        ("old.bin", b"GIF87a", TargetKind.SOCIAL, "image/gif"),
+        ("new.bin", b"GIF89a", TargetKind.SOCIAL, "image/gif"),
+        ("photo.bin", b"RIFF....WEBP", TargetKind.SOCIAL, "image/webp"),
+        ("clip.bin", b"....ftypisom", TargetKind.SOCIAL, "video/mp4"),
+        ("page.html", b"<p>News</p>", TargetKind.NEWS, "text/html"),
+        ("page.txt", b"  <!doctype html>", TargetKind.NEWS, "text/html"),
+        ("data.json", b'{"post":"hello"}', TargetKind.SOCIAL, "application/json"),
+        ("post.md", b"# Title", TargetKind.SOCIAL, "text/plain"),
+        ("post.txt", b"Title", TargetKind.SOCIAL, "text/plain"),
+    ],
+)
+def test_local_file_routing(
+    tmp_path: Path, name: str, data: bytes, kind: TargetKind, media_type: str
+) -> None:
+    path = tmp_path / name
+    path.write_bytes(data)
+    target = route(str(path))
+    assert target.kind is kind
+    assert target.locator is LocatorKind.LOCAL_FILE
+    assert target.path == path.resolve()
+    assert target.media_type == media_type
+
+
+def test_relative_presentation_routed_by_zip_contents(tmp_path: Path) -> None:
+    path = tmp_path / "slides.bin"
+    with ZipFile(path, "w") as archive:
+        archive.writestr(ZipInfo("ppt/presentation.xml"), b"<presentation/>")
+    target = route(path.name, base_dir=tmp_path)
+    assert target.kind is TargetKind.PPTX
+    assert target.locator is LocatorKind.LOCAL_FILE
+    assert target.path == path.resolve()
+
+
+def test_zip_without_presentation_is_unsupported(tmp_path: Path) -> None:
+    path = tmp_path / "slides.pptx"
+    with ZipFile(path, "w") as archive:
+        archive.writestr(ZipInfo("word/document.xml"), b"<doc/>")
+    with pytest.raises(UnsupportedTargetError):
+        route(str(path))
+
+
+@pytest.mark.parametrize("data", [b'{"post":42}', b'{"article":"text"}', b"invalid"])
+def test_json_requires_a_string_post(tmp_path: Path, data: bytes) -> None:
+    path = tmp_path / "data.json"
+    path.write_bytes(data)
+    with pytest.raises(UnsupportedTargetError):
+        route(str(path))
+
+
+def test_legacy_presentation_suggests_conversion(tmp_path: Path) -> None:
+    path = tmp_path / "old.ppt"
+    path.write_bytes(b"\xd0\xcf\x11\xe0")
+    with pytest.raises(UnsupportedTargetError) as exc:
+        route(str(path))
+    assert ".pptx" in exc.value.hint
+
+
+@pytest.mark.parametrize(
+    ("marker", "kind"),
+    [
+        ("post.json", TargetKind.SOCIAL),
+        (".git", TargetKind.REPO),
+        ("src/main.py", TargetKind.REPO),
+    ],
+)
+def test_directory_routing(tmp_path: Path, marker: str, kind: TargetKind) -> None:
+    entry = tmp_path / marker
+    if marker == ".git":
+        entry.mkdir()
+    else:
+        entry.parent.mkdir(exist_ok=True)
+        entry.write_text('{"post":"hello"}' if marker == "post.json" else "x = 1", encoding="utf-8")
+    target = route(str(tmp_path))
+    assert target.kind is kind
+    assert target.locator is LocatorKind.LOCAL_DIR
+    assert target.path == tmp_path.resolve()
+
+
+def test_empty_directory_is_unsupported(tmp_path: Path) -> None:
+    with pytest.raises(UnsupportedTargetError):
+        route(str(tmp_path))
+
+
+def test_missing_relative_path_is_not_a_post(tmp_path: Path) -> None:
+    with pytest.raises(InputError, match="not found"):
+        route("./nope.pptx", base_dir=tmp_path)
+
+
+@pytest.mark.parametrize(
+    "post",
+    [
+        "Twelve chars",
+        "This is a post.\nWith two lines.",
+        pytest.param("This is a long single-line post. " * 10, id="long-single-line"),
+    ],
+)
+def test_inline_text(tmp_path: Path, post: str) -> None:
+    target = route(post, base_dir=tmp_path)
+    assert target.kind is TargetKind.SOCIAL
+    assert target.locator is LocatorKind.INLINE_TEXT
+    assert target.text == post.strip()
+
+
+@pytest.mark.parametrize("raw", ["", " \n ", "?", "12345678901"])
+def test_empty_or_short_input_is_invalid(tmp_path: Path, raw: str) -> None:
+    with pytest.raises(InputError):
+        route(raw, base_dir=tmp_path)
