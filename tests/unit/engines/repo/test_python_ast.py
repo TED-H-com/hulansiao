@@ -315,6 +315,61 @@ def test_documented_no_ops_and_import_fallbacks_are_marked() -> None:
         assert not functions[name].fallback
 
 
+def test_constructors_that_only_keep_their_arguments_are_marked() -> None:
+    functions, _ = _analyze(
+        '''
+        class Kept:
+            def __init__(self, agents=None, *, limit: int = 20):
+                """Keeps what it is given."""
+                self.agents = list(agents or [])
+                self.limit: int = limit
+                self.first, self.rest = None, ()
+                self.seen = self.calls = 0
+                self.label = f"{limit} agents"
+                super().__init__()
+
+        class Indexed:
+            def __init__(self, docs):
+                self.terms = {word for doc in docs for word in doc.split()}
+
+        class Loaded:
+            def __init__(self, path):
+                self.data = json.loads(Path(path).read_text())
+
+        class Checked:
+            def __init__(self, limit):
+                if limit < 1:
+                    raise ValueError("limit must be positive")
+                self.limit = limit
+
+        class Registered:
+            def __init__(self, name):
+                REGISTRY[name] = self
+
+        class Totals:
+            def __post_init__(self):
+                self.total = sum(row.amount for row in self.rows)
+
+            def configure(self, limit):
+                self.limit = limit
+
+        def __init__(self, value):
+            self.value = value
+        '''
+    )
+    assert functions["Kept.__init__"].stores_only
+    for name in (
+        "Indexed.__init__",
+        "Loaded.__init__",
+        "Checked.__init__",
+        "Registered.__init__",
+        "Totals.__post_init__",
+        "Totals.configure",
+        "__init__",
+    ):
+        assert not functions[name].stores_only, name
+
+
 def test_decorators_are_recorded_without_arguments() -> None:
     functions, _ = _analyze(
         """

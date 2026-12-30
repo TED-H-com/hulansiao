@@ -476,6 +476,51 @@ def test_a_class_that_inherits_is_not_called_hollow(
     assert [f.verdict for f in result.findings] == verdicts
 
 
+#: Special methods next to a placeholder method: do they do the work of the class?
+STORES = "    def __init__(self, workers=None):\n        self.workers = list(workers or [])\n"
+BUILDS = "    def __init__(self, workers):\n        self.routes = {w.topic: w for w in workers}\n"
+ROUTES = (
+    "    def __call__(self, task):\n"
+    "        return next(w for w in self.workers if w.accepts(task)).run(task)\n"
+)
+PLAN = "    def plan(self, goal):\n        pass\n"
+JS_STORES = "  constructor(workers) {\n    this.workers = workers ?? [];\n  }\n"
+JS_BUILDS = (
+    "  constructor(workers) {\n    this.routes = new Map(workers.map((w) => [w.topic, w]));\n  }\n"
+)
+JS_PLAN = "  plan(goal) {}\n"
+FABRICATED = Verdict.FABRICATED_OR_ANACHRONISM
+
+
+@pytest.mark.parametrize(
+    ("path", "code", "verdict"),
+    [
+        ("orchestrator.py", f"class Orchestrator:\n{STORES}\n{PLAN}", FABRICATED),
+        ("orchestrator.js", f"class Orchestrator {{\n{JS_STORES}\n{JS_PLAN}}}\n", FABRICATED),
+        ("orchestrator.py", f"class Orchestrator:\n{BUILDS}\n{PLAN}", Verdict.VERIFIED),
+        ("orchestrator.py", f"class Orchestrator:\n{STORES}\n{ROUTES}\n{PLAN}", Verdict.VERIFIED),
+        ("orchestrator.js", f"class Orchestrator {{\n{JS_BUILDS}\n{JS_PLAN}}}\n", Verdict.VERIFIED),
+    ],
+    ids=["stores-its-arguments", "js-stores", "init-works", "call-works", "js-constructor-works"],
+)
+def test_a_class_whose_special_methods_work_is_implemented(
+    tmp_path: Path, path: str, code: str, verdict: Verdict
+) -> None:
+    # A constructor that only keeps its arguments does no work: that class stays hollow.
+    files = {
+        "README.md": (
+            "# Ozzlewick\n\n## Features\n\n- `Orchestrator` routes every task to the right worker\n"
+        ),
+        "ozzlewick/__init__.py": "",
+        f"ozzlewick/{path}": code,
+    }
+    result = _claims(tmp_path / "ozzlewick", files)
+    hollow = "no method of Orchestrator is implemented"
+    assert [(f.verdict, hollow in f.explanation) for f in result.findings] == [
+        (verdict, verdict is FABRICATED)
+    ]
+
+
 @pytest.mark.parametrize(
     ("title", "labels"),
     [

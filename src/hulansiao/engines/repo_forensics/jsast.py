@@ -44,6 +44,24 @@ _PLUMBING = re.compile(r"\.(?:preventDefault|persist)$")
 _SETTER = re.compile(r"^(?:this\.)?set[A-Z]\w*$|^this\.setState$|^(?:resolve|res)$")
 _HANDLER_ATTRIBUTE = re.compile(r"^on[A-Z]\w*$")
 _LABEL_ATTRIBUTES: Final = ("aria-label", "title", "label", "value", "alt")
+#: Calls and constructions that only convert or copy a value: `this.items = Array.from(items)`.
+_CONVERSIONS: Final = frozenset(
+    {
+        "Array",
+        "Array.from",
+        "Boolean",
+        "Map",
+        "Number",
+        "Object",
+        "Object.assign",
+        "Set",
+        "String",
+        "WeakMap",
+        "WeakSet",
+    }
+)
+#: Expressions that compute or define something rather than pass a value along.
+_COMPUTING: Final = _FUNCTION_VALUES | {"class", "await_expression", "yield_expression"}
 
 
 @dataclass(frozen=True)
@@ -160,6 +178,8 @@ def _function_info(
     info.handler_kind = handler_kind(src, body)
     if info.kind in STUB_KINDS:
         info.intentional = documented_noop(src, anchor)
+    elif scope.cls is not None and name == "constructor" and info.kind is BodyKind.REAL:
+        info.stores_only = _stores_only(src, body)
     return info
 
 
@@ -252,6 +272,40 @@ def _mark(
     info.literal = literal
     info.marker_line = src.first_line(node)
     info.marker = src.text(node).strip().splitlines()[0] if src.text(node).strip() else ""
+
+
+def _stores_only(src: Source, body: Node) -> bool:
+    """Whether each statement keeps a value on the object (`this.limit = limit`) or hands
+    values to the base constructor (`super(name)`), computing nothing beyond conversions."""
+    for statement in body.named_children:
+        if statement.type in ("comment", "empty_statement"):
+            continue
+        if statement.type != "expression_statement" or not statement.named_children:
+            return False
+        node = unwrap(statement.named_children[0])
+        callee = node.child_by_field_name("function") if node.type == "call_expression" else None
+        if node.type in ("assignment_expression", "augmented_assignment_expression"):
+            if not src.text(node.child_by_field_name("left")).startswith(("this.", "this[")):
+                return False
+            value = node.child_by_field_name("right")
+        elif callee is not None and callee.type == "super":
+            value = node.child_by_field_name("arguments")
+        else:
+            return False
+        if value is not None and not _passes_values(src, value):
+            return False
+    return True
+
+
+def _passes_values(src: Source, node: Node) -> bool:
+    """No calls or constructions but conversions, and no functions, classes or awaits."""
+    for inner in descendants(node):
+        if inner.type in _COMPUTING:
+            return False
+        field = {"call_expression": "function", "new_expression": "constructor"}.get(inner.type)
+        if field is not None and src.text(inner.child_by_field_name(field)) not in _CONVERSIONS:
+            return False
+    return True
 
 
 def _call_name(src: Source, node: Node) -> str:

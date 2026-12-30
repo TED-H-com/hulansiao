@@ -314,3 +314,100 @@ def test_an_import_fallback_does_not_make_an_extension_function_fabricated(
     report = _audit(tmp_path / "loomwhistle", files)
     _assert_not_accused(report)
     assert [f.title for f in report.findings if f.detector == "repo.code.stub"] == []
+
+
+# --------------------------------------------------------------------------- callable classes
+
+#: A decorator class: the constructor keeps the rate, __call__ does the throttling.
+GATEWREN_GATE = '''\
+"""Call throttling."""
+
+import functools
+import time
+
+
+class ThrottleGate:
+    """Decorator that lets a function run at most `per_second` times a second."""
+
+    def __init__(self, per_second: float) -> None:
+        self.interval = 1.0 / per_second
+        self.last = 0.0
+
+    def __call__(self, fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            wait = self.last + self.interval - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            self.last = time.monotonic()
+            return fn(*args, **kwargs)
+
+        return wrapper
+'''
+GATEWREN_TESTS = """\
+import time
+
+from gatewren.gate import ThrottleGate
+
+
+def test_spacing():
+    calls = []
+    fn = ThrottleGate(per_second=50)(lambda: calls.append(time.monotonic()))
+    fn()
+    fn()
+    assert calls[1] - calls[0] >= 0.019
+"""
+#: Here the constructor does the work: it reads the quota file into a table.
+GATEWREN_QUOTAS = '''\
+"""Quota files."""
+
+from pathlib import Path
+
+
+class QuotaTable:
+    """The calls per second each service allows, read from a `service = rate` file."""
+
+    def __init__(self, path: str) -> None:
+        lines = Path(path).read_text().splitlines()
+        pairs = (line.split("=", 1) for line in lines if "=" in line)
+        self.rates = {name.strip(): float(rate) for name, rate in pairs}
+'''
+GATEWREN_README = (
+    "# Gatewren\n\nGatewren keeps scripts that call rate-limited web services under their "
+    "quota.\n\n## Features\n\n"
+    "- `ThrottleGate` spaces out calls to a wrapped function so a quota is never exceeded\n"
+    "- `QuotaTable` reads the calls per second each service allows from a quota file\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("named", "hook", "body"),
+    [
+        ("ThrottleGate", "reset", '"""Extension hook: subclasses may clear cached state."""'),
+        ("ThrottleGate", "close", "pass"),
+        ("QuotaTable", "refresh", "pass"),
+    ],
+    ids=["docstring-hook", "pass-hook", "constructor-does-the-work"],
+)
+def test_a_class_whose_special_methods_do_the_work_is_not_fabricated(
+    tmp_path: Path, named: str, hook: str, body: str
+) -> None:
+    extra = f"\n    def {hook}(self) -> None:\n        {body}\n"
+    files = {
+        "README.md": GATEWREN_README,
+        "LICENSE": "MIT License\n\nCopyright (c) 2026 Gatewren authors\n",
+        "pyproject.toml": '[project]\nname = "gatewren"\nversion = "1.0.0"\n',
+        "gatewren/__init__.py": (
+            "from gatewren.gate import ThrottleGate\nfrom gatewren.quotas import QuotaTable\n\n"
+            "__all__ = ['QuotaTable', 'ThrottleGate']\n"
+        ),
+        "gatewren/gate.py": GATEWREN_GATE + (extra if named == "ThrottleGate" else ""),
+        "gatewren/quotas.py": GATEWREN_QUOTAS + (extra if named == "QuotaTable" else ""),
+        "tests/test_gate.py": GATEWREN_TESTS,
+    }
+    report = _audit(tmp_path / "gatewren", files)
+    _assert_not_accused(report)
+    # The placeholder method stays visible for review, and the class counts as implemented.
+    stubs = [f.title for f in report.findings if f.detector == "repo.code.stub"]
+    assert [title.split(" ", 1)[0] for title in stubs] == [f"{named}.{hook}"]
+    assert [f.verdict for f in _claims(report)] == [Verdict.VERIFIED, Verdict.VERIFIED]

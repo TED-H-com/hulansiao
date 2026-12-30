@@ -249,6 +249,46 @@ def test_documented_no_ops_are_marked() -> None:
     assert functions["onWorkerTermination"].intentional
 
 
+def test_constructors_that_only_keep_their_arguments_are_marked() -> None:
+    functions, _, _ = _analyze(
+        """
+        class Kept extends Base {
+          constructor(agents, options = {}) {
+            super(options);
+            this.agents = agents ?? [];
+            this.options = Object.assign({}, DEFAULTS, { ...options, retries: 3 });
+            this.byName = new Map();
+            this.count += 1;
+          }
+        }
+
+        class Indexed {
+          constructor(docs) {
+            this.terms = new Set(docs.flatMap((doc) => doc.split(" ")));
+          }
+        }
+
+        class Bound {
+          constructor() {
+            this.onClick = this.onClick.bind(this);
+          }
+        }
+
+        class Checked {
+          constructor(limit) {
+            if (limit < 1) throw new RangeError("limit must be positive");
+            this.limit = limit;
+          }
+        }
+        """,
+        language="typescript",
+        path="src/kept.ts",
+    )
+    assert functions["Kept.constructor"].stores_only
+    for name in ("Indexed.constructor", "Bound.constructor", "Checked.constructor"):
+        assert not functions[name].stores_only, name
+
+
 @pytest.mark.parametrize(
     "code",
     [

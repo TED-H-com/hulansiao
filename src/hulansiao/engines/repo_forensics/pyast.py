@@ -17,6 +17,7 @@ from hulansiao.engines.repo_forensics.syntax import (
     FunctionInfo,
     Literal,
     Source,
+    descendants,
     documented_noop,
     json_literal,
     literal_info,
@@ -54,6 +55,22 @@ _COSMETIC_NAMES: Final = frozenset(
 _COSMETIC_METHOD = re.compile(
     r"\.(?:debug|info|warning|warn|error|exception|critical|log|success|write|echo|print|"
     r"update|set_description|set_postfix|progress|status|toast|markdown|text|caption)$"
+)
+_CONSTRUCTORS: Final = frozenset({"__init__", "__post_init__"})
+#: Calls that only convert or copy a value, as in `self.items = list(items or [])`.
+_CONVERSIONS: Final = frozenset(
+    {"bool", "bytes", "dict", "float", "frozenset", "int", "list", "set", "str", "tuple"}
+)
+#: Expressions that compute or define something rather than pass a value along.
+_COMPUTING: Final = frozenset(
+    {
+        "await",
+        "lambda",
+        "generator_expression",
+        "list_comprehension",
+        "set_comprehension",
+        "dictionary_comprehension",
+    }
 )
 
 
@@ -134,6 +151,7 @@ def _function_info(
 ) -> FunctionInfo:
     name = src.text(node.child_by_field_name("name"))
     params = _parameters(src, node.child_by_field_name("parameters"))
+    owner = params[0] if params else ""
     if scope.cls is not None and params and "staticmethod" not in decorators:
         params = params[1:]
     real_params = tuple(p for p in params if not p.startswith(("*", "_")))
@@ -160,6 +178,8 @@ def _function_info(
         first = body.named_children[0] if body.named_children else None
         docstring = src.text(first) if first is not None and _is_docstring(first) else ""
         info.intentional = documented_noop(src, node, docstring)
+    elif scope.cls is not None and name in _CONSTRUCTORS and info.kind is BodyKind.REAL:
+        info.stores_only = _stores_only(src, body, owner)
     return info
 
 
@@ -271,6 +291,47 @@ def _trivial_kind(node: Node) -> BodyKind | None:
         if value is None or value.type == "none":
             return BodyKind.RETURN_ONLY
     return None
+
+
+def _stores_only(src: Source, body: Node, owner: str) -> bool:
+    """Whether each statement keeps a value on the object (`self.limit = limit`) or hands
+    values to a base constructor, computing nothing beyond conversions on the way."""
+    statements = [c for c in body.named_children if c.type != "comment"]
+    if statements and _is_docstring(statements[0]):
+        statements = statements[1:]
+    for statement in statements:
+        if statement.type == "pass_statement":
+            continue
+        if statement.type != "expression_statement" or statement.named_child_count != 1:
+            return False
+        node = statement.named_children[0]
+        callee = node.child_by_field_name("function") if node.type == "call" else None
+        if node.type in ("assignment", "augmented_assignment"):
+            left = node.child_by_field_name("left")
+            targets = [] if left is None else [left]
+            if left is not None and left.type in ("pattern_list", "tuple_pattern"):
+                targets = left.named_children
+            if not targets or not all(src.text(t).startswith(f"{owner}.") for t in targets):
+                return False
+            value = node.child_by_field_name("right")
+        elif callee is not None and src.text(callee).endswith(".__init__"):
+            value = node.child_by_field_name("arguments")  # super().__init__(name)
+        else:
+            return False
+        if value is not None and not _passes_values(src, value):
+            return False
+    return True
+
+
+def _passes_values(src: Source, node: Node) -> bool:
+    """No calls but conversions, and no lambdas, comprehensions or awaits."""
+    for inner in descendants(node):
+        if inner.type in _COMPUTING:
+            return False
+        callee = inner.child_by_field_name("function") if inner.type == "call" else None
+        if callee is not None and src.text(callee) not in _CONVERSIONS:
+            return False
+    return True
 
 
 def _raises_placeholder(src: Source, node: Node) -> bool:

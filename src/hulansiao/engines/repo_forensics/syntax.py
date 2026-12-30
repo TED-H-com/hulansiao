@@ -105,6 +105,9 @@ class FunctionInfo:
     handler_kind: HandlerKind | None = None  # JS: what the body does when used as a handler
     intentional: bool = False  # a comment or docstring says the empty body is deliberate
     fallback: bool = False  # defined in an `except` branch, e.g. after a failed optional import
+    #: A constructor that only keeps values on the object (`self.limit = limit`): it computes
+    #: nothing beyond conversions such as `list(items or [])`, so it does no work of its own.
+    stores_only: bool = False
 
     @property
     def key(self) -> str:

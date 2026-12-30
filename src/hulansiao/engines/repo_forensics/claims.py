@@ -13,16 +13,18 @@ questions and instructions are not claims. Each claim is checked three ways:
 
 Code found this way is implemented, hollow (a stub, hard-coded data or simulated work, as the
 code stage reported) or neutral (interfaces, data classes), and it is dead when the
-reachability stage found that no entry point reaches its module. A claim is VERIFIED when
-implemented code that is not dead backs everything it names, and UNVERIFIED_BOAST when the
-code it names is hollow or dead; names are a lexical link, so both are PROBABILISTIC. A claim
-that names, in a code span, a function whose every definition is a deterministic stub is
-FABRICATED_OR_ANACHRONISM: the README credits code that does nothing. An interface declared the
-conventional way, a method that raises a not-implemented error (or a class with one), is not:
-subclasses implement it, often in other packages. A capability that is merely missing from the
-code is not evidence on its own (it may ship as a binary, run as a service or live in another
-repository): it is reported only next to hollow or dead code, and only when nearly all source
-files were parsed.
+reachability stage found that no entry point reaches its module. A class is implemented when
+one of its methods is, special methods included (a callable object works in `__call__`), but a
+constructor that only keeps its arguments does no work: a class of such a constructor and
+stubs is hollow. A claim is VERIFIED when implemented code that is not dead backs everything
+it names, and UNVERIFIED_BOAST when the code it names is hollow or dead; names are a lexical
+link, so both are PROBABILISTIC. A claim that names, in a code span, a function whose every
+definition is a deterministic stub is FABRICATED_OR_ANACHRONISM: the README credits code that
+does nothing. An interface declared the conventional way, a method that raises a
+not-implemented error (or a class with one), is not: subclasses implement it, often in other
+packages. A capability that is merely missing from the code is not evidence on its own (it may
+ship as a binary, run as a service or live in another repository): it is reported only next to
+hollow or dead code, and only when nearly all source files were parsed.
 
 When every headline claim checked is unbacked, and the headline rests on at least two hollow
 or dead definitions other than such interfaces (or on one and a headline capability missing
@@ -531,8 +533,11 @@ class _Code:
         dead = path in self.dead
         defs: list[_Def] = []
         methods: dict[str, list[_Def]] = {}
+        working: set[str] = set()  # classes whose special methods do work of their own
         for fn in facts.functions:
             if _dunder(fn.name):
+                if fn.class_name is not None and _works(fn, hollow.get(fn.key)):
+                    working.add(fn.qualname.rsplit(".", 1)[0])
                 continue
             proof = hollow.get(fn.key)
             item = _Item(
@@ -553,7 +558,7 @@ class _Code:
                 methods.setdefault(fn.qualname.rsplit(".", 1)[0], []).append(definition)
         for cls in facts.classes:
             own = [m.item for m in methods.get(cls.qualname, [])]
-            real = any(m.state is _State.REAL for m in own)
+            real = cls.qualname in working or any(m.state is _State.REAL for m in own)
             hollow_methods = [m for m in own if m.state is _State.HOLLOW]
             if real or not hollow_methods or _inherits(cls):
                 state = _State.REAL if real else _State.NEUTRAL
@@ -677,6 +682,15 @@ def _dunder(name: str) -> bool:
 def _inherits(cls: ClassInfo) -> bool:
     """Whether a class has a base that may implement what its own methods do not."""
     return any(base.split("[", 1)[0].strip() not in ("", "object") for base in cls.bases)
+
+
+def _works(fn: FunctionInfo, proof: Finding | None) -> bool:
+    """Whether a special method (`__call__`, `__iter__`, a constructor) does work of its own.
+
+    A constructor that only keeps its arguments on the object does not: a class of such a
+    constructor and placeholder methods is as hollow as one without a constructor.
+    """
+    return not fn.stores_only and _function_state(fn, proof) is _State.REAL
 
 
 def _function_state(fn: FunctionInfo, proof: Finding | None) -> _State:
