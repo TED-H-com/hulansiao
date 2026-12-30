@@ -2,33 +2,23 @@
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
-from typing import Annotated, Final, NoReturn
+from typing import Annotated, NoReturn
 
 import typer
 from rich.console import Console
 from rich.table import Table
 
 from hulansiao import __version__
-from hulansiao.core.errors import ConfigError, HulansiaoError
+from hulansiao.core.errors import ConfigError, HulansiaoError, InputError
 from hulansiao.core.models import AuditReport
 from hulansiao.core.ports import ProgressEvent
-from hulansiao.report.card import Layout, render_card
-from hulansiao.report.html import render_html
+from hulansiao.report import files as report_files
+from hulansiao.report.card import Layout
 from hulansiao.report.labels import BAND_LABELS, SEVERITY_LABELS
-from hulansiao.report.markdown import render_markdown
 from hulansiao.service.audit import AuditService
 from hulansiao.service.config import Settings, default_env_file, engine_options, load_settings
-
-FORMATS: Final = ("html", "json", "md", "png")
-REPORT_NAMES: Final = {
-    "html": "hulan-report.html",
-    "json": "hulan-report.json",
-    "md": "hulan-report.md",
-    "png": "hulan-card.png",
-}
 
 app = typer.Typer(
     name="hulansiao",
@@ -94,13 +84,10 @@ def settings_from(env_file: Path | None) -> Settings:
 
 
 def parse_formats(value: str) -> list[str]:
-    formats = [f.strip().lower() for f in value.split(",") if f.strip()]
-    unknown = sorted(set(formats) - set(FORMATS))
-    if unknown or not formats:
-        raise typer.BadParameter(
-            f"unknown format {', '.join(unknown) or '(none)'}; choose from {', '.join(FORMATS)}"
-        )
-    return list(dict.fromkeys(formats))
+    try:
+        return report_files.parse_formats(value)
+    except InputError as exc:
+        raise typer.BadParameter(f"{exc.message}; {exc.hint}") from exc
 
 
 def parse_layout(value: str) -> Layout:
@@ -109,37 +96,6 @@ def parse_layout(value: str) -> Layout:
     if value == "portrait":
         return "portrait"
     raise typer.BadParameter(f"unknown card layout {value!r}; choose landscape or portrait")
-
-
-def write_reports(
-    report: AuditReport,
-    out: Path,
-    formats: list[str],
-    *,
-    layout: Layout = "landscape",
-    notices: list[str] | None = None,
-) -> list[Path]:
-    """Write the requested report files atomically; card notices go to `notices`."""
-    out.mkdir(parents=True, exist_ok=True)
-    written: list[Path] = []
-    for fmt in formats:
-        if fmt == "html":
-            data = render_html(report).encode("utf-8")
-        elif fmt == "json":
-            data = report.model_dump_json(indent=2).encode("utf-8")
-        elif fmt == "png":
-            card = render_card(report, layout=layout)
-            data = card.png
-            if notices is not None:
-                notices.extend(card.notices)
-        else:
-            data = render_markdown(report).encode("utf-8")
-        path = out / REPORT_NAMES[fmt]
-        tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-        tmp.write_bytes(data)
-        tmp.replace(path)
-        written.append(path)
-    return written
 
 
 def print_summary(report: AuditReport, written: list[Path]) -> None:
@@ -196,7 +152,7 @@ def check(
     except HulansiaoError as exc:
         fail(exc)
     notices: list[str] = []
-    written = write_reports(report, out, formats, layout=layout, notices=notices)
+    written = report_files.write_reports(report, out, formats, layout=layout, notices=notices)
     if not quiet:
         for notice in notices:
             err_console.print(f"[yellow]note[/yellow]: {notice}")
