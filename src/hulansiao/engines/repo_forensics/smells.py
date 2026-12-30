@@ -9,7 +9,8 @@ Common intentional no-ops are exempt: abstract and protocol members, hooks that 
 override, methods satisfying a base class from outside the repository, null objects, dunder
 methods, CLI group callbacks, single-dispatch bases, fallbacks defined in an except branch
 such as after a failed import (whatever their body: the try branch holds the real definition),
-lifecycle methods, tests, examples, fixtures and generated code.
+default `onEvent` callbacks of a JavaScript options object, lifecycle methods, tests, examples,
+fixtures and generated code.
 Test files are read only by the test-suite checks, which report a mocked function, method
 or module only when the repository itself defines it.
 """
@@ -99,6 +100,9 @@ _NOOP_NAME = re.compile(
     re.IGNORECASE,
 )
 _PYTHON_HOOK = re.compile(r"^on_[a-z0-9_]+$")
+#: Event callbacks by JavaScript convention: an empty one in an options object is a default
+#: that callers replace, as an empty `on_*` hook of a Python class is.
+_SCRIPT_HOOK = re.compile(r"^on[A-Z]\w*$")
 _SCRIPT_LIFECYCLE: Final = frozenset(
     {
         "constructor",
@@ -283,6 +287,8 @@ def _stub_exempt(index: CodeIndex, fn: FunctionInfo) -> bool:
     if script and fn.kind is BodyKind.RETURN_ONLY and name[:1].isupper():
         return True  # a component that renders nothing
     cls = index.class_of(fn)
+    if cls is None and fn.member and trivial and _SCRIPT_HOOK.match(name):
+        return True  # a default callback in an options object: callers pass their own
     if cls is None:
         return script and fn.kind is BodyKind.EMPTY and not fn.exported
     if cls.abstract or _NULL_OBJECT.search(cls.name) or index.overridden(fn):

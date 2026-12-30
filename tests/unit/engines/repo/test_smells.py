@@ -203,6 +203,31 @@ def test_import_fallbacks_are_exempt_whatever_their_body(tmp_path: Path) -> None
     assert _titles(found) == ["measure raises a not-implemented error"]
 
 
+def test_empty_default_callbacks_in_options_objects_are_exempt(tmp_path: Path) -> None:
+    found = _run(
+        tmp_path,
+        {
+            "src/upload.js": (
+                "export const DEFAULTS = {\n"
+                "  chunkSize: 1 << 20,\n"
+                "  onProgress(sent, total) {},\n"
+                "  onError: (error) => {},\n"
+                "  onDone: function () { return; },\n"
+                "  upload(file) {},\n"
+                "};\n\n"
+                "export const onRequest = (context) => {};\n"
+                "export function onConnect(socket) {}\n"
+            ),
+        },
+    )
+    # Only the callbacks of the options object are defaults that callers replace.
+    assert sorted(_titles(found)) == [
+        "onConnect has an empty body",
+        "onRequest has an empty body",
+        "upload has an empty body",
+    ]
+
+
 def test_unresolved_hooks_are_still_stubs(tmp_path: Path) -> None:
     found = _run(
         tmp_path,

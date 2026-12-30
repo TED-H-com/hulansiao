@@ -249,6 +249,27 @@ def test_documented_no_ops_are_marked() -> None:
     assert functions["onWorkerTermination"].intentional
 
 
+def test_object_literal_members_are_marked() -> None:
+    functions, _, _ = _analyze(
+        """
+        export const defaults = {
+          onProgress(sent, total) {},
+          onError: (error) => {},
+        };
+
+        export class Uploader {
+          onDone() {}
+        }
+
+        export const onRequest = () => {};
+        """
+    )
+    assert functions["onProgress"].member
+    assert functions["onError"].member
+    assert not functions["Uploader.onDone"].member
+    assert not functions["onRequest"].member
+
+
 def test_constructors_that_only_keep_their_arguments_are_marked() -> None:
     functions, _, _ = _analyze(
         """

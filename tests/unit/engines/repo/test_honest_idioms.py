@@ -411,3 +411,65 @@ def test_a_class_whose_special_methods_do_the_work_is_not_fabricated(
     stubs = [f.title for f in report.findings if f.detector == "repo.code.stub"]
     assert [title.split(" ", 1)[0] for title in stubs] == [f"{named}.{hook}"]
     assert [f.verdict for f in _claims(report)] == [Verdict.VERIFIED, Verdict.VERIFIED]
+
+
+# --------------------------------------------------------------------------- default callbacks
+
+#: Callers pass their own onProgress; the exported default does nothing.
+PARCELKITE_SEND = """\
+export async function sendFile(url, file, options = {}) {
+  const opts = { ...DEFAULT_OPTIONS, ...options };
+  let sent = 0;
+  while (sent < file.size) {
+    const chunk = file.slice(sent, sent + opts.chunkSize);
+    const res = await fetch(url, { method: "PUT", body: chunk });
+    if (!res.ok) throw new Error(`upload failed with ${res.status}`);
+    sent += chunk.size;
+    opts.onProgress(sent, file.size);
+  }
+  return sent;
+}
+"""
+PARCELKITE_TEST = """\
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DEFAULT_OPTIONS } from "../src/index.js";
+
+test("default chunk size", () => {
+  assert.equal(DEFAULT_OPTIONS.chunkSize, 1048576);
+});
+"""
+
+
+@pytest.mark.parametrize(
+    "callback",
+    [
+        "onProgress(sent, total) {}",
+        "onProgress: (sent, total) => {}",
+        "onProgress: function (sent, total) {}",
+    ],
+    ids=["method", "arrow", "function"],
+)
+def test_an_empty_default_callback_in_an_options_object_is_not_fabricated(
+    tmp_path: Path, callback: str
+) -> None:
+    files = {
+        "README.md": (
+            "# parcelkite\n\nparcelkite uploads large files to a server in resumable chunks "
+            "from the browser.\n\n## Features\n\n"
+            "- `onProgress` reports the bytes sent after every chunk, for progress bars\n"
+        ),
+        "LICENSE": "MIT License\n\nCopyright (c) 2026 parcelkite authors\n",
+        "package.json": (
+            '{\n  "name": "parcelkite",\n  "version": "2.1.0",\n  "type": "module",\n'
+            '  "main": "src/index.js",\n  "scripts": { "test": "node --test" }\n}\n'
+        ),
+        "src/index.js": (
+            f"export const DEFAULT_OPTIONS = {{\n  chunkSize: 1 << 20,\n  {callback},\n}};\n\n"
+            f"{PARCELKITE_SEND}"
+        ),
+        "test/index.test.js": PARCELKITE_TEST,
+    }
+    report = _audit(tmp_path / "parcelkite", files)
+    _assert_not_accused(report)
+    assert [f.title for f in report.findings if f.detector == "repo.code.stub"] == []

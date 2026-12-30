@@ -165,6 +165,7 @@ def _function_info(
         line_end=src.last_line(anchor),
         params=params,
         exported=scope.exported,
+        member=anchor.type == "pair" or (anchor.type == "method_definition" and scope.cls is None),
     )
     if body is None or function.has_error:  # error recovery invents bodies; do not judge
         return info
