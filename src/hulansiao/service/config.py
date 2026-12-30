@@ -28,12 +28,18 @@ PROVIDER_ENDPOINTS: Final[dict[str, tuple[str | None, str]]] = {
     "ollama": (None, "http://127.0.0.1:11434"),
 }
 
+#: Default model per provider (override with HULANSIAO_<PROVIDER>_MODEL). Checked on 2026-12-30
+#: against each provider's model documentation: Gemini API "Models" (gemini-3.5-flash-lite is
+#: a stable, low-cost model and the documented successor of the deprecated gemini-2.5-flash),
+#: Claude API models overview (claude-opus-5-5), OpenAI "Models" (gpt-6-luna is the lowest-cost
+#: GPT-6 model with Chat Completions, structured outputs and image input), the OpenRouter model
+#: catalogue (openai/gpt-6-luna) and the Ollama library (qwen3.5:9b: text and image, 256K context).
 DEFAULT_MODELS: Final[dict[str, str]] = {
-    "gemini": "gemini-2.5-flash",
+    "gemini": "gemini-3.5-flash-lite",
     "anthropic": "claude-opus-5-5",
-    "openai": "gpt-5-mini",
-    "openrouter": "openai/gpt-5-mini",
-    "ollama": "qwen3:8b",
+    "openai": "gpt-6-luna",
+    "openrouter": "openai/gpt-6-luna",
+    "ollama": "qwen3.5:9b",
 }
 
 #: External lookup services -> default base URL.
