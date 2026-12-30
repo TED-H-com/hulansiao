@@ -173,3 +173,22 @@ def test_inline_text(tmp_path: Path, post: str) -> None:
 def test_empty_or_short_input_is_invalid(tmp_path: Path, raw: str) -> None:
     with pytest.raises(InputError):
         route(raw, base_dir=tmp_path)
+
+
+@pytest.mark.parametrize("raw", ["/etc/hosts", "./deck.pptx", "deck.pptx", "~/notes.md"])
+def test_local_paths_are_refused_when_not_allowed(raw: str) -> None:
+    with pytest.raises(InputError, match="local file paths are not accepted"):
+        route(raw, allow_local=False)
+
+
+def test_remote_targets_still_route_when_local_paths_are_refused() -> None:
+    assert route("https://github.com/acme/engine", allow_local=False).kind is TargetKind.REPO
+    assert route("10.1234/abc.567", allow_local=False).kind is TargetKind.PAPER
+    text = route("這家公司說營收翻倍，詳見 report.pdf", allow_local=False)
+    assert text.kind is TargetKind.SOCIAL
+    assert text.locator is LocatorKind.INLINE_TEXT
+
+
+def test_sentence_ending_in_a_domain_is_text_not_a_missing_file() -> None:
+    target = route("Our AI company has zero humans, see example.com")
+    assert target.locator is LocatorKind.INLINE_TEXT

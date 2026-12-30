@@ -84,7 +84,8 @@ _CODE_SUFFIXES = frozenset({".py", ".js", ".ts", ".tsx", ".jsx", ".go", ".rs", "
 MIN_INLINE_TEXT = 12
 
 
-def route(raw: str, *, base_dir: Path | None = None) -> Target:
+def route(raw: str, *, base_dir: Path | None = None, allow_local: bool = True) -> Target:
+    """Route one raw input. `allow_local=False` (web app) refuses server-side file paths."""
     value = raw.strip()
     if not value:
         raise InputError(
@@ -99,7 +100,8 @@ def route(raw: str, *, base_dir: Path | None = None) -> Target:
     if arxiv:
         ident = arxiv.group(1)
         return Target(raw, TargetKind.PAPER, LocatorKind.ARXIV, f"arXiv:{ident}", identifier=ident)
-    if "\n" not in value and len(value) < 4096:
+    single_line = "\n" not in value and len(value) < 4096
+    if single_line and allow_local:
         path = Path(value).expanduser()
         if base_dir is not None and not path.is_absolute():
             path = base_dir / path
@@ -107,6 +109,11 @@ def route(raw: str, *, base_dir: Path | None = None) -> Target:
             return _route_path(raw, path)
         if _looks_like_path(value):
             raise InputError(f"file or directory not found: {value}")
+    elif single_line and _looks_like_path(value):
+        raise InputError(
+            "local file paths are not accepted here",
+            hint="Upload the file instead, or paste a URL, DOI, arXiv id or the text itself.",
+        )
     if len(value) >= MIN_INLINE_TEXT:
         first_line = value.splitlines()[0][:60]
         return Target(raw, TargetKind.SOCIAL, LocatorKind.INLINE_TEXT, first_line, text=value)
@@ -125,9 +132,10 @@ def _exists(path: Path) -> bool:
 
 
 def _looks_like_path(value: str) -> bool:
-    return value.startswith(("/", "./", "../", "~")) or bool(
-        re.search(r"\.[A-Za-z0-9]{2,5}$", value)
-    )
+    """Path-shaped input: starts like a path, or is one token ending in a file extension."""
+    if value.startswith(("/", "./", "../", "~")):
+        return True
+    return not any(ch.isspace() for ch in value) and bool(re.search(r"\.[A-Za-z0-9]{2,5}$", value))
 
 
 def _route_url(url: str) -> Target:
