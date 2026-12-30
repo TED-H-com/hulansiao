@@ -154,7 +154,7 @@ warn_required_dynamic_aliases = true
 [tool.pytest.ini_options]
 minversion = "8.3"
 testpaths = ["tests"]
-norecursedirs = [".research_cache", "tests/fixtures", "node_modules", ".git"]
+norecursedirs = [".*", "*.egg", "build", "dist", "venv", "node_modules", "tests/fixtures"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
 pythonpath = ["tests"]
 xfail_strict = true
