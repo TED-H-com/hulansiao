@@ -26,7 +26,9 @@ must stay importable in Pyodide (no httpx, fastapi, starlette, uvicorn, typer, r
 ## Gates
 
 `scripts/check.sh` runs everything CI runs: ruff check, ruff format --check, mypy --strict,
-lint-imports, the orphan-code gate (`scripts/dead_code.py`), pytest and `uv build`.
+lint-imports, the orphan-code gate (`scripts/dead_code.py`), the licence gate
+(`scripts/license_check.py`: no GPL, AGPL or LGPL among the runtime dependencies), pytest and
+`uv build`.
 Pytest markers: `sockets` (binds or connects TCP), `browser` (Playwright), `live` (real
 third-party services, never in the default run), `slow`, `ocr` (needs the `ocr` extra).
 
