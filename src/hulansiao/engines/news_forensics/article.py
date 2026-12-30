@@ -179,6 +179,13 @@ _META_CHARSET: Final = re.compile(
     rb"""<meta[^>]+charset\s*=\s*["']?\s*([A-Za-z0-9_.:-]+)""", re.IGNORECASE
 )
 _CODEC_ALIASES: Final = {"big5": "cp950", "gb2312": "gb18030", "gbk": "gb18030"}
+#: Python text codecs no page is written in: idna refuses to replace bad bytes, undefined
+#: decodes nothing, punycode takes time that grows with the square of the page's length, and
+#: UTF-7 and Python's string escapes can give lone surrogates. Codecs for bytes (base64, zlib,
+#: ...) and rot13 are refused by bytes.decode itself.
+_NOT_PAGE_CODECS: Final = frozenset(
+    {"idna", "undefined", "punycode", "utf-7", "unicode-escape", "raw-unicode-escape"}
+)
 _SEPARATORS: Final = ("|", "｜", " - ", " – ", " — ", "－", " :: ", "_")
 _BYLINE_ZH: Final = re.compile(
     r"(?:記者|編輯|撰文|作者|文[／/]|圖文[／/])\s*([一-鿿]{2,4}(?:[、，,]\s*[一-鿿]{2,4})*)"
@@ -263,7 +270,11 @@ class Article:
 
 
 def decode_html(data: bytes, content_type: str | None = None) -> str:
-    """Bytes -> text: BOM, then the HTTP charset, then <meta charset>, then UTF-8."""
+    """Bytes -> text: BOM, then the HTTP charset, then <meta charset>, then UTF-8.
+
+    A charset that names no text encoding pages are written in (base64, rot13, punycode, ...)
+    counts as no charset: the page's own words decide what it says, not the codec it names.
+    """
     if data.startswith(codecs.BOM_UTF8):
         return data[len(codecs.BOM_UTF8) :].decode("utf-8", errors="replace")
     if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
@@ -277,8 +288,12 @@ def decode_html(data: bytes, content_type: str | None = None) -> str:
     meta = _META_CHARSET.search(data[:4096])
     for candidate in (header, meta.group(1).decode("ascii", "ignore") if meta else None):
         codec = _codec(candidate)
-        if codec is not None:
+        if codec is None:
+            continue
+        try:
             return data.decode(codec, errors="replace")
+        except LookupError:  # a codec for bytes (base64, zlib, ...) or rot13
+            continue
     return data.decode("utf-8", errors="replace")
 
 
@@ -287,9 +302,10 @@ def _codec(name: str | None) -> str | None:
         return None
     name = _CODEC_ALIASES.get(name.strip().lower(), name.strip().lower())
     try:
-        return codecs.lookup(name).name
+        codec = codecs.lookup(name).name
     except LookupError:
         return None
+    return None if codec in _NOT_PAGE_CODECS else codec
 
 
 def looks_like_html(text: str) -> bool:

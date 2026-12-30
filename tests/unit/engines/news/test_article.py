@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
@@ -155,6 +156,40 @@ def test_decode_html_charsets() -> None:
     assert "霧港" in decode_html(page.encode("cp950"), "text/html; charset=big5")
     assert decode_html(b"\xef\xbb\xbf<p>\xe9\x9c\xa7</p>") == "<p>霧</p>"
     assert "霧" in decode_html("<p>霧</p>".encode(), "text/html; charset=nonsense")
+
+
+@pytest.mark.parametrize(
+    "charset",
+    [
+        "base64",
+        "zlib",
+        "hex",
+        "rot13",
+        "idna",
+        "undefined",
+        "punycode",
+        "utf-7",
+        "unicode_escape",
+        "raw_unicode_escape",
+    ],
+)
+def test_decode_html_ignores_codecs_no_page_is_written_in(charset: str) -> None:
+    page = "<html><body><p>霧港 +ADw-script+AD4- \\ud800 ok</p></body></html>".encode()
+    expected = page.decode("utf-8")
+    assert decode_html(page, f"text/html; charset={charset}") == expected
+    meta = f"<meta charset='{charset}'><p>霧港 \\ud800 ok</p>".encode()
+    assert decode_html(meta) == meta.decode("utf-8")
+    # The HTTP header names a codec for bytes; the page's own <meta charset> is used instead.
+    big5 = "<meta charset='big5'><p>霧港</p>".encode("cp950")
+    assert "霧港" in decode_html(big5, f"text/html; charset={charset}")
+
+
+def test_decode_html_with_a_punycode_charset_takes_linear_time() -> None:
+    # 200 KB like this took 27 s to decode as punycode, and the time grows with its square.
+    page = b"<p>x-" + b"b" * 200_000 + b"</p>"
+    started = time.perf_counter()
+    assert decode_html(page, "text/html; charset=punycode") == page.decode("ascii")
+    assert time.perf_counter() - started < 2.0
 
 
 def test_looks_like_html() -> None:
