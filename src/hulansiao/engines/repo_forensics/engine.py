@@ -228,9 +228,11 @@ def material(snap: Snapshot) -> AuditMaterial:
         persona="code_auditor",
         documents=tuple(documents),
         focus=(
-            "Check whether the README's capability claims are implemented in code that an "
-            "entry point reaches, whether tests exercise the real code or mocks of it, and "
-            "whether CI can fail. Names, docstrings and comments are claims, not proof."
+            "You see the README, the file listing and the git log, not the source code: the "
+            "deterministic stages have read the code. Check whether the README's claims fit "
+            "the files that exist and the history; do not say that code is missing, hollow or "
+            "untested unless the listing or the log shows it. Names, docstrings and comments "
+            "are claims, not proof."
         ),
     )
 

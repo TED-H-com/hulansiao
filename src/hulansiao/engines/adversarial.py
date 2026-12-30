@@ -119,10 +119,19 @@ PERSONAS: Final[Mapping[str, Persona]] = {
             "code_auditor",
             "a staff engineer checking whether a repository does what its documentation says",
             (
-                "the documentation claims a capability that no code shown implements",
-                "code does not do what its name or docstring promises (a stub, a hard-coded value)",
-                "a benchmark or test result is reported without the code or data behind it",
-                "a test exercises a mock instead of the unit it claims to test",
+                (
+                    "the documentation names a module, command, test suite or benchmark that "
+                    "the file listing does not contain"
+                ),
+                "a benchmark or test result is reported with no file in the listing behind it",
+                (
+                    "the documentation claims a maturity (years of use, production users, a "
+                    "release history) that the git log does not show"
+                ),
+                (
+                    "a capability is described as finished where the documentation itself calls "
+                    "it planned, experimental or in progress"
+                ),
             ),
         ),
         Persona(

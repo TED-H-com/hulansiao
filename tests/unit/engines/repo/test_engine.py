@@ -16,6 +16,7 @@ from hulansiao.core.errors import AuditCancelledError, AuditTimeoutError, InputE
 from hulansiao.core.models import EngineId, StageStatus, TargetKind
 from hulansiao.core.ports import CancelToken, FixedClock, ProgressEvent
 from hulansiao.core.router import route
+from hulansiao.engines.adversarial import PERSONAS
 from hulansiao.engines.base import EngineContext
 from hulansiao.engines.repo_forensics import RepoEngine
 from hulansiao.engines.repo_forensics import engine as engine_module
@@ -85,6 +86,21 @@ def test_local_directory(tmp_path: Path) -> None:
     assert result.material.persona == "code_auditor"
     assert [d.doc_id for d in result.material.documents] == ["readme", "listing"]
     assert all(f.engine is EngineId.REPO for f in result.findings)
+
+
+def test_the_model_reviewer_is_not_asked_about_code_it_is_not_shown(tmp_path: Path) -> None:
+    # The model gets the README, the file listing and the git log, not the source. Asked
+    # whether "code shown" implements each claim, it could only answer that none does.
+    root = tmp_path / "ledgerly"
+    write_files(root, FILES)
+    ctx = EngineContext(workdir=tmp_path / "work", clock=CLOCK)
+    material = RepoEngine().analyze(route(str(root)), ctx).material
+    assert material is not None
+    assert {d.doc_id for d in material.documents} <= {"readme", "listing", "git-log"}
+    assert "not the source code" in material.focus
+    persona = PERSONAS[material.persona]
+    assert not any("code shown" in check for check in persona.checks)
+    assert any("listing" in check for check in persona.checks)
 
 
 def test_code_findings_and_parse_notices_reach_the_result(tmp_path: Path) -> None:
