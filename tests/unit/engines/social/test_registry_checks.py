@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
+
 from hulansiao.core.models import (
     Basis,
     FindingTag,
@@ -87,6 +89,84 @@ def test_past_tense_and_mere_mentions_are_not_work_claims() -> None:
         assert retired_tool_findings(guru.view(guru.post(text, posted_on=POST_DAY))) == []
 
 
+@pytest.mark.parametrize(
+    ("text", "posted_on"),
+    [
+        (
+            (
+                "Google Jules 已在 11 月轉為唯讀，我們的工程團隊已經改用 Antigravity 開發，"
+                "大家也記得把專案搬家。"
+            ),
+            date(2026, 11, 20),
+        ),
+        (
+            (
+                "Since Google Jules went read-only on Nov 12, our team moved all coding work to "
+                "Google Antigravity. Remember to export your sessions."
+            ),
+            date(2026, 11, 20),
+        ),
+        (
+            (
+                "Integromat shut down in 2023 and our automation team now runs everything on "
+                "Make.com scenarios."
+            ),
+            date(2026, 12, 1),
+        ),
+        ("Google Jules 停止服務了，我們團隊改用 Claude Code 寫程式。", POST_DAY),
+        (
+            (
+                "Google Jules is now read-only, so our team switched to Claude Code for all "
+                "daily coding."
+            ),
+            POST_DAY,
+        ),
+        (
+            (
+                "Heads up: Google Jules no longer works since it went read-only. We moved to "
+                "another tool."
+            ),
+            POST_DAY,
+        ),
+        ("Jules 一直是我們團隊每天寫程式的好幫手，可惜 11 月起轉為唯讀了。", POST_DAY),
+    ],
+)
+def test_posts_that_report_the_retirement_name_no_tool_as_working(
+    text: str, posted_on: date
+) -> None:
+    """Notices and migration posts agree with the vendor; none of them is an anachronism."""
+    assert retired_tool_findings(guru.view(guru.post(text, posted_on=posted_on))) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Jules 被換掉了，團隊改用 Claude Code 每天寫程式。",
+        "We dropped Google Jules, our team now uses Claude Code every day.",
+    ],
+)
+def test_work_done_by_the_replacement_is_not_the_retired_tools(text: str) -> None:
+    assert retired_tool_findings(guru.view(guru.post(text, posted_on=POST_DAY))) == []
+
+
+def test_tools_listed_together_share_the_work() -> None:
+    post = guru.post("Jules、Codex 和 Devin 每天自動寫程式、部署上線。", posted_on=POST_DAY)
+    (finding,) = retired_tool_findings(guru.view(post))
+    assert finding.trace["entry"] == "jules"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Google Jules writes all my code every day, so I no longer need engineers.",
+        "Jules 每天自動寫程式、修 bug、關閉 issue，淘汰了整個工程部。",
+    ],
+)
+def test_guru_phrases_that_only_sound_like_an_ending_still_count(text: str) -> None:
+    (finding,) = retired_tool_findings(guru.view(guru.post(text, posted_on=POST_DAY)))
+    assert finding.verdict is Verdict.FABRICATED_OR_ANACHRONISM
+
+
 def test_later_sentences_are_supporting_detail() -> None:
     view = guru.view(guru.post("大家早安。\nIntegromat 每天自動跑我的流程。", posted_on=POST_DAY))
     (finding,) = retired_tool_findings(view)
@@ -139,6 +219,20 @@ def test_plan_restriction() -> None:
     assert "On June 18, 2026" in finding.explanation
     before = guru.view(guru.post("Gemini CLI 用免費額度每天自動寫程式", posted_on=date(2026, 6, 1)))
     assert capability_findings(before) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Gemini CLI 免費版 6 月 18 日起停用，團隊已經改用付費方案開發。",
+        (
+            "Gemini CLI stopped serving free tier requests on June 18, so our team moved to "
+            "Antigravity CLI for daily coding."
+        ),
+    ],
+)
+def test_posts_that_report_the_plan_ending_are_not_restriction_findings(text: str) -> None:
+    assert capability_findings(guru.view(guru.post(text, posted_on=POST_DAY))) == []
 
 
 _RULED_OUT = """

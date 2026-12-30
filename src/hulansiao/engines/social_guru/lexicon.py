@@ -130,6 +130,19 @@ PAST_CUE: Final = re.compile(
     r"back in|formerly)(?![A-Za-z])",
     _I,
 )
+#: Cues that a sentence reports a service ending (read-only, shut down, discontinued). Such a
+#: sentence agrees with the vendor's notice. Words guru posts also use for their own feats
+#: (關閉 issue, 淘汰工程師, "no longer need") count only in their service-ending forms.
+RETIREMENT_CUE: Final = re.compile(
+    r"唯讀|(?:停止|終止|結束)(?:服務|營運|運作|支援)|不再(?:提供|支援|服務|營運|運作)|停用|停運|"
+    r"下架|收掉|退場|熄燈|關站|(?:已經?|即將|宣布|正式|被)關閉|關閉服務|(?:被|遭|已)淘汰|"
+    r"(?<![A-Za-z])(?:read[- ]?only|shut(?:s|ting)?\s+down|shutdown|sunset\w*|discontinu\w*|"
+    r"deprecat\w*|retir\w*|wind(?:s|ing)?\s+down|wound\s+down|end[- ]of[- ]life|"
+    r"stop(?:s|ped|ping)?\s+serving|"
+    r"no\s+longer\s+(?:available|supported|offered|works?|working|runs?|running|usable|use|"
+    r"using))(?![A-Za-z])",
+    _I,
+)
 
 CAPABILITY_CUES: Final[dict[str, re.Pattern[str]]] = {
     "orchestrate_agents": re.compile(

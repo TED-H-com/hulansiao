@@ -24,7 +24,12 @@ from hulansiao.core.models import (
 )
 from hulansiao.core.text import truncate
 from hulansiao.engines.base import make_finding
-from hulansiao.engines.social_guru.lexicon import CAPABILITY_CUES, PAST_CUE, WORK_CUE
+from hulansiao.engines.social_guru.lexicon import (
+    CAPABILITY_CUES,
+    PAST_CUE,
+    RETIREMENT_CUE,
+    WORK_CUE,
+)
 from hulansiao.engines.social_guru.registry import (
     RETIRED_STATES,
     Capability,
@@ -41,6 +46,9 @@ from hulansiao.engines.social_guru.view import PostView, TextDoc
 RETIRED_DETECTOR: Final = "social.retired_tool"
 CAPABILITY_DETECTOR: Final = "social.capability_mismatch"
 _CLAUSE_STOP: Final = re.compile(r"[，,；;。！？!?、\n]")
+#: Clause ends for the work cue. Items of a 、 list share their predicate: in
+#: "Jules、Codex 每天自動寫程式" both tools are named as doing the work.
+_PHRASE_STOP: Final = re.compile(r"[，,；;。！？!?\n]")
 _STATUS_WORDS: Final = {
     ToolStatus.READ_ONLY: "read-only",
     ToolStatus.DISCONTINUED: "discontinued",
@@ -57,6 +65,10 @@ class WorkClaim:
     anchor: TextSpanAnchor
     clause: str
     headline: bool
+    #: The tool itself is named as working: the work cue is in its own clause and the sentence
+    #: does not report a service ending. "Google Jules went read-only, so our team moved to
+    #: Antigravity" agrees with Google's notice and gives the work to Antigravity.
+    working: bool
 
 
 def work_claims(view: PostView) -> Iterator[WorkClaim]:
@@ -64,20 +76,24 @@ def work_claims(view: PostView) -> Iterator[WorkClaim]:
         for sentence in view.sentences(doc):
             if PAST_CUE.search(sentence.text) or not WORK_CUE.search(sentence.text):
                 continue
+            ending = RETIREMENT_CUE.search(sentence.text) is not None
             for mention in view.matcher.find(sentence.text):
+                phrase = _clause(sentence.text, mention, _PHRASE_STOP)
                 yield WorkClaim(
                     mention=mention,
                     doc=doc,
                     anchor=view.sentence_span(doc, sentence),
                     clause=_clause(sentence.text, mention),
                     headline=view.is_headline(doc, sentence),
+                    working=not ending and WORK_CUE.search(phrase) is not None,
                 )
 
 
 def retired_tool_findings(view: PostView) -> list[Finding]:
     """A tool named as doing work on a day its vendor had made it read-only or shut it down."""
     findings: list[Finding] = []
-    for entry_id, claims in _by_entry(work_claims(view)).items():
+    working = (claim for claim in work_claims(view) if claim.working)
+    for entry_id, claims in _by_entry(working).items():
         entry = view.registry.get(entry_id)
         retired = _retired_status(view, entry)
         if retired is None:
@@ -192,6 +208,8 @@ def capability_findings(view: PostView) -> list[Finding]:
                 continue
             seen.add((entry.id, cue_id))
             findings.append(_capability_finding(view, claim, capability, cue.group(0)))
+        if not claim.working:
+            continue
         for event in entry.restrictions_on(view.claim_day, audit_date=view.audit_date):
             terms = [t for t in event.applies_to if t.casefold() in claim.clause.casefold()]
             if terms and (entry.id, "restricted") not in seen:
@@ -298,12 +316,12 @@ def _by_entry(claims: Iterator[WorkClaim]) -> dict[str, list[WorkClaim]]:
     return grouped
 
 
-def _clause(text: str, mention: Mention) -> str:
+def _clause(text: str, mention: Mention, stop: re.Pattern[str] = _CLAUSE_STOP) -> str:
     """The clause of `text` around a mention (between commas, semicolons or sentence ends)."""
     start = mention.start
-    while start > 0 and not _CLAUSE_STOP.match(text, start - 1):
+    while start > 0 and not stop.match(text, start - 1):
         start -= 1
     end = mention.end
-    while end < len(text) and not _CLAUSE_STOP.match(text, end):
+    while end < len(text) and not stop.match(text, end):
         end += 1
     return text[start:end]

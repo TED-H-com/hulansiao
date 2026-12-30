@@ -74,6 +74,15 @@ def test_pasted_text_audit() -> None:
     assert any("no publication date" in notice for notice in report.notices)
 
 
+def test_post_reporting_the_retirement_gets_no_fabrication_floor() -> None:
+    report = AuditService(clock=CLOCK).audit(
+        "Google Jules 已在 11 月轉為唯讀，我們的工程團隊已經改用 Antigravity 開發，"
+        "大家也記得把專案搬家。"
+    )
+    assert "social.retired_tool" not in {finding.detector for finding in report.findings}
+    assert report.score.floors == ()
+
+
 def test_cancelled_audit_stops_before_loading(tmp_path: Path) -> None:
     cancel = CancelToken()
     cancel.cancel("user stopped")
