@@ -2,9 +2,25 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
+from pathlib import Path
 
-from hulansiao.core.models import Basis, Finding, FindingTag, ImpactTier, SlideAnchor, Verdict
+import pytest
+
+from hulansiao.core.models import (
+    Basis,
+    Finding,
+    FindingTag,
+    ImpactTier,
+    ReportLabel,
+    Severity,
+    SlideAnchor,
+    Verdict,
+)
+from hulansiao.core.ports import FixedClock
+from hulansiao.core.scoring import compute_score
+from hulansiao.engines.base import EngineContext
+from hulansiao.engines.pptx_forensics import PptxEngine
 from hulansiao.engines.pptx_forensics.deck import read_deck
 from hulansiao.engines.pptx_forensics.dual_track import (
     DUAL_TRACK,
@@ -158,3 +174,75 @@ def test_figures_far_apart_in_magnitude_are_still_compared() -> None:
     )
     assert finding.trace["relative_difference"] == 9e31
     assert "(9.000e+33% of the slide figure)" in finding.explanation
+
+
+# A store, channel, customer or product line in the notes is part of the slide's total.
+FINANCIALS_EN = "2025 revenue: NT$12M, gross margin 45%."
+FINANCIALS_ZH = "2025 年營收 1,200 萬元，毛利率 45%。"
+PARTS = [
+    (FINANCIALS_EN, "Online channel revenue in 2025: NT$3M; retail made up the rest."),
+    (FINANCIALS_EN, "Revenue from the online channel in 2025: NT$3M."),
+    (FINANCIALS_EN, "Our first store generated NT$5M of revenue in 2025."),
+    (FINANCIALS_EN, "Our biggest customer contributed NT$2M of 2025 revenue."),
+    (FINANCIALS_EN, "Export revenue in 2025: NT$4M."),
+    (FINANCIALS_ZH, "其中線上通路 2025 年營收 300 萬元，其餘為門市。"),
+    (FINANCIALS_ZH, "其中外銷營收 2025 年為 400 萬元。"),
+]
+
+
+@pytest.mark.parametrize(("body", "notes"), PARTS)
+def test_a_part_of_the_total_in_the_notes_is_not_a_confirmed_omission(
+    body: str, notes: str
+) -> None:
+    findings = _audit(SlideSpec("Lanternfield Teas 2025", body=body, notes=notes))
+    assert not [f for f in findings if f.confirmed]
+    assert not [f for f in findings if FindingTag.CRITICAL_OMISSION in f.tags]
+
+
+@pytest.mark.parametrize(
+    "notes",
+    [
+        "Export revenue in 2025: NT$4M.",
+        "Subscription revenue in 2025 reached NT$4M.",
+        "2025 年外銷營收 400 萬元。",
+    ],
+)
+def test_a_smaller_uncorrected_notes_figure_is_reported_for_review(notes: str) -> None:
+    body = FINANCIALS_ZH if notes.startswith("2025 年") else FINANCIALS_EN
+    (finding,) = _audit(SlideSpec("Lanternfield Teas 2025", body=body, notes=notes))
+    assert (finding.verdict, finding.basis, finding.confidence) == (
+        Verdict.INTERNAL_CONTRADICTION,
+        Basis.DETERMINISTIC,
+        0.75,
+    )
+    assert finding.tags == (FindingTag.SLIDE_NOTES_CONTRADICTION,)
+    assert finding.claim.impact is ImpactTier.QUANTITATIVE_METRIC
+    assert finding.severity is Severity.HIGH
+    assert finding.trace["material_omission"] is False
+    assert "may be part of the slide figure" in finding.explanation
+
+
+@pytest.mark.parametrize("notes", [PARTS[0][1], PARTS[4][1]])
+def test_an_honest_financial_deck_with_a_part_in_the_notes_keeps_no_floor(
+    notes: str, tmp_path: Path
+) -> None:
+    deck = build_deck(
+        [
+            SlideSpec("Lanternfield Teas", body="Cold-brew tea for offices"),
+            SlideSpec("Financials", body=FINANCIALS_EN, notes=notes),
+        ]
+    )
+    clock = FixedClock(datetime(2026, 12, 30, 12, tzinfo=UTC))
+    result = PptxEngine().analyze_bytes(deck, "deck.pptx", EngineContext(tmp_path, clock=clock))
+    assert ReportLabel.FINANCIAL_DECK in result.labels
+    assert not [f for f in result.findings if f.confirmed]
+    assert not compute_score(result.findings, result.labels).floors
+
+
+def test_a_smaller_notes_figure_stated_as_the_total_is_still_an_omission() -> None:
+    (finding,) = _audit(
+        SlideSpec("2025 年成果", body="2025 年營收 3,800 萬元", notes="2025 年總營收 2,950 萬元")
+    )
+    assert finding.confirmed
+    assert FindingTag.CRITICAL_OMISSION in finding.tags
+    assert "may be part of" not in finding.explanation

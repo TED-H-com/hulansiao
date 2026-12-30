@@ -4,7 +4,9 @@ Speaker notes travel with the file but are not shown to the audience. When a sli
 value for a metric and period and its own notes state another, or when the slide says 零負債
 and the notes list loans, the reader of the slide is not given the figure the presenter has.
 Numbers are compared arithmetically after both are parsed from the deck; a difference within
-the rounding of the stated figures is not reported.
+the rounding of the stated figures is not reported. A smaller notes figure that the notes do
+not present as the corrected or total one may be a part of the slide figure (a store, channel
+or product line), so it is reported for review but never as a confirmed omission.
 """
 
 from __future__ import annotations
@@ -65,6 +67,10 @@ CORE_METRICS: Final = frozenset(
 HIGHER_IS_WORSE: Final = frozenset({Metric.DEBT})
 #: A notes figure this much less favourable than the slide is a material omission.
 MATERIAL_SHARE: Final = Decimal("0.10")
+#: Highest confidence for a notes figure that may only be a part of the slide figure.
+PART_CONFIDENCE: Final = 0.75
+#: Cues with which the notes present their figure as the corrected or the total one.
+_RESTATED: Final = frozenset({Cue.CORRECTION, Cue.TOTAL})
 
 _DENIED: Final = {
     Assertion.DEBT_FREE: "debt",
@@ -124,12 +130,22 @@ def _numeric(
     return findings
 
 
+def _maybe_part(shown: Fact, noted: Fact) -> bool:
+    """A smaller notes figure that the notes do not present as the corrected or total one.
+
+    It may be one store, channel, customer or product line of the slide figure, named in words
+    the vocabulary does not know ("Export revenue"), so it is not a confirmed contradiction.
+    """
+    return abs(noted.value) < abs(shown.value) and not noted.cues & _RESTATED
+
+
 def _numeric_finding(deck: Deck, slide: Slide, shown: Fact, noted: Fact) -> Finding:
     difference = noted.value - shown.value
     base = abs(shown.value) or abs(noted.value) or Decimal(1)
     share = abs(difference) / base
     worse = difference > 0 if shown.metric in HIGHER_IS_WORSE else difference < 0
-    omission = shown.metric in CORE_METRICS and worse and share >= MATERIAL_SHARE
+    part = _maybe_part(shown, noted)
+    omission = shown.metric in CORE_METRICS and worse and share >= MATERIAL_SHARE and not part
     if shown.period is None:
         confidence = 0.75
         when = "with no period stated on either"
@@ -137,14 +153,20 @@ def _numeric_finding(deck: Deck, slide: Slide, shown: Fact, noted: Fact) -> Find
         inherited = shown.period.inherited or (noted.period is not None and noted.period.inherited)
         confidence = 0.9 if inherited else 0.95
         when = f"for {shown.when}"
+    if part:
+        confidence = min(confidence, PART_CONFIDENCE)
     tags = [FindingTag.SLIDE_NOTES_CONTRADICTION]
     if omission:
         tags.append(FindingTag.CRITICAL_OMISSION)
-    corrected = (
-        " The notes present their figure as the corrected or audited one."
-        if Cue.CORRECTION in noted.cues
-        else ""
-    )
+    if part:
+        reading = (
+            " The notes figure is smaller and is not presented as a corrected or total figure, "
+            "so it may be part of the slide figure (one store, channel, customer or product line)."
+        )
+    elif Cue.CORRECTION in noted.cues:
+        reading = " The notes present their figure as the corrected or audited one."
+    else:
+        reading = ""
     metric = shown.label
     return make_finding(
         engine=EngineId.PPTX,
@@ -159,7 +181,7 @@ def _numeric_finding(deck: Deck, slide: Slide, shown: Fact, noted: Fact) -> Find
         explanation=(
             f"{where(deck, shown).capitalize()} states {shown.raw} for {metric} {when}. "
             f"{where(deck, noted).capitalize()} state {noted.raw} for the same metric and "
-            f"period.{corrected} The "
+            f"period.{reading} The "
             f"two differ by {format_value(abs(difference), shown)} "
             f"({plain_number(share * 100, 1)}% of the slide figure). Speaker notes are not shown "
             "to the audience; ask which figure is correct before relying on the slide."
