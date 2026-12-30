@@ -12,7 +12,7 @@ import os
 import re
 import shutil
 import subprocess
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from io import BytesIO
@@ -114,20 +114,33 @@ def _fontconfig(family: str) -> FontSpec | None:
 
 
 def find_font(env: Mapping[str, str] | None = None) -> FontSpec | None:
-    """The first available font with CJK glyphs, or None."""
+    """The first available font with CJK glyphs, or None.
+
+    HULANSIAO_FONT is honoured on every call; the system-wide search runs once per process,
+    since fonts are not installed while an audit runs.
+    """
     source = os.environ if env is None else env
     override = source.get("HULANSIAO_FONT", "").strip()
-    candidates: list[FontSpec] = []
-    if override:
-        candidates.append(_parse_spec(override))
-    candidates.extend(spec for family in FONT_FAMILIES if (spec := _fontconfig(family)))
+    if override and _usable(spec := _parse_spec(override)):
+        return spec
+    return _system_font()
+
+
+def _usable(spec: FontSpec) -> bool:
+    return Path(spec.path).is_file() and has_cjk_glyphs(spec)
+
+
+def _system_candidates() -> Iterator[FontSpec]:
+    for family in FONT_FAMILIES:
+        if spec := _fontconfig(family):
+            yield spec
     for path in FONT_PATHS:
-        index = _NOTO_TC_INDEX if "NotoSansCJK" in path else 0
-        candidates.append(FontSpec(path, index))
-    for spec in candidates:
-        if Path(spec.path).is_file() and has_cjk_glyphs(spec):
-            return spec
-    return None
+        yield FontSpec(path, _NOTO_TC_INDEX if "NotoSansCJK" in path else 0)
+
+
+@lru_cache(maxsize=1)
+def _system_font() -> FontSpec | None:
+    return next((spec for spec in _system_candidates() if _usable(spec)), None)
 
 
 @lru_cache(maxsize=64)
