@@ -117,13 +117,16 @@ def test_engine_options_carry_service_urls_and_user_ids(tmp_path: Path) -> None:
         {
             "XDG_DATA_HOME": str(tmp_path),
             "COFACTS_APP_ID": "app-123",
+            "HULANSIAO_FACTCHECK_SITES": " MyGoPen,tfc  mygopen ",
             "HULANSIAO_MBFC_CSV": str(tmp_path / "mbfc.csv"),
             "HULANSIAO_CONTACT_EMAIL": "someone@example.org",
         }
     )
+    assert settings.factcheck_sites == ("mygopen", "tfc")
     values = engine_options(settings, browser_profile=tmp_path / "profile")
     assert opt.service_url(values, "crossref") == "https://api.crossref.org"
     assert values[opt.COFACTS_APP_ID] == "app-123"
+    assert values[opt.FACTCHECK_SITES] == "mygopen,tfc"
     assert values[opt.MBFC_CSV] == str(tmp_path / "mbfc.csv")
     assert values[opt.CONTACT_EMAIL] == "someone@example.org"
     assert values[opt.BROWSER_PROFILE] == str(tmp_path / "profile")
@@ -138,6 +141,7 @@ def test_offline_engine_options_have_no_service_urls(tmp_path: Path) -> None:
     values = engine_options(settings)
     assert all(opt.service_url(values, name) is None for name in SERVICE_URLS)
     assert opt.COFACTS_APP_ID not in values
+    assert opt.FACTCHECK_SITES not in values
 
 
 def test_default_env_file_is_per_user_not_cwd(tmp_path: Path) -> None:

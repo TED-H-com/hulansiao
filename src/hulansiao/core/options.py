@@ -12,6 +12,8 @@ from typing import Final
 
 SERVICE_PREFIX: Final = "service."
 COFACTS_APP_ID: Final = "cofacts.app_id"
+#: Opt-in searches of fact-check sites that have no API, comma separated ("tfc", "mygopen").
+FACTCHECK_SITES: Final = "factcheck.sites"
 MBFC_CSV: Final = "mbfc.csv"
 CONTACT_EMAIL: Final = "contact.email"
 USER_AGENT: Final = "http.user_agent"

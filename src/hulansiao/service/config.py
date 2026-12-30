@@ -81,6 +81,8 @@ class Settings:
     services: Mapping[str, str] = field(default_factory=lambda: dict(SERVICE_URLS))
     mock_upstream: str | None = None
     cofacts_app_id: str | None = None
+    #: Opt-in fact-check site searches (HULANSIAO_FACTCHECK_SITES), e.g. ("tfc", "mygopen").
+    factcheck_sites: tuple[str, ...] = ()
     mbfc_csv: Path | None = None
     contact_email: str | None = field(default=None, repr=False)
     audit_timeout_s: float | None = DEFAULT_AUDIT_TIMEOUT_S
@@ -146,6 +148,8 @@ def engine_options(settings: Settings, *, browser_profile: Path | None = None) -
         options.update({opt.service_key(name): url for name, url in settings.services.items()})
     if settings.cofacts_app_id:
         options[opt.COFACTS_APP_ID] = settings.cofacts_app_id
+    if settings.factcheck_sites:
+        options[opt.FACTCHECK_SITES] = ",".join(settings.factcheck_sites)
     if settings.mbfc_csv is not None:
         options[opt.MBFC_CSV] = str(settings.mbfc_csv)
     if settings.contact_email:
@@ -239,6 +243,14 @@ def load_settings(env: Mapping[str, str] | None = None, *, dotenv: Path | None =
         services=services,
         mock_upstream=mock,
         cofacts_app_id=_optional(merged, "COFACTS_APP_ID"),
+        factcheck_sites=tuple(
+            dict.fromkeys(
+                name.lower()
+                for name in (_optional(merged, "HULANSIAO_FACTCHECK_SITES") or "")
+                .replace(",", " ")
+                .split()
+            )
+        ),
         mbfc_csv=Path(mbfc).expanduser() if mbfc else None,
         contact_email=_optional(merged, "HULANSIAO_CONTACT_EMAIL"),
         audit_timeout_s=_timeout(merged, "HULANSIAO_AUDIT_TIMEOUT"),

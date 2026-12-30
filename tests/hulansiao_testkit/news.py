@@ -17,9 +17,8 @@ from starlette.applications import Starlette
 from starlette.types import ASGIApp
 
 from hulansiao.core.models import Finding
-from hulansiao.core.options import COFACTS_APP_ID, MBFC_CSV, service_key
+from hulansiao.core.options import COFACTS_APP_ID, FACTCHECK_SITES, MBFC_CSV, service_key
 from hulansiao.core.ports import Clock, FetchResult, FixedClock
-from hulansiao.engines.news_forensics.sites import FACTCHECK_SITES
 from hulansiao.mock_upstream.server import create_app
 
 MOCK_BASE: Final = "http://mock-upstream.test"

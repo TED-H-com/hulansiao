@@ -78,6 +78,14 @@ def test_the_mock_upstream_needs_no_key(tmp_path: Path) -> None:
     assert check.detail.endswith("http://127.0.0.1:8791/gemini (mock upstream, placeholder key)")
 
 
+def test_lookups_name_cofacts_and_the_opt_in_site_searches(tmp_path: Path) -> None:
+    plain = checks_for(tmp_path)["lookups"].detail
+    assert "Cofacts off (no COFACTS_APP_ID)" in plain
+    assert "site searches off (HULANSIAO_FACTCHECK_SITES)" in plain
+    opted = checks_for(tmp_path, COFACTS_APP_ID="app-1", HULANSIAO_FACTCHECK_SITES="tfc,mygopen")
+    assert opted["lookups"].detail.endswith("Cofacts, site searches: tfc, mygopen")
+
+
 def test_offline_mock_and_mbfc_states(tmp_path: Path) -> None:
     assert checks_for(tmp_path, HULANSIAO_OFFLINE="1")["lookups"].detail.startswith("offline")
     mocked = checks_for(tmp_path, HULANSIAO_MOCK_UPSTREAM="http://127.0.0.1:8791")["lookups"]

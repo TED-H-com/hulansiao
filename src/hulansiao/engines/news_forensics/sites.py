@@ -27,7 +27,7 @@ from urllib.parse import urlsplit
 
 from hulansiao.core.errors import InputError, NetworkError
 from hulansiao.core.models import ExternalSourceAnchor, StageRecord, StageStatus
-from hulansiao.core.options import service_url
+from hulansiao.core.options import FACTCHECK_SITES, service_url
 from hulansiao.core.ports import Fetcher, FetchResult
 from hulansiao.core.text import truncate
 from hulansiao.core.xmlsafe import parse_xml
@@ -44,8 +44,6 @@ from hulansiao.engines.news_forensics.factcheck import (
     keywords,
 )
 
-#: Option key listing the opt-in site searches, comma separated: "tfc", "mygopen".
-FACTCHECK_SITES: Final = "factcheck.sites"
 SITES: Final = ("tfc", "mygopen")
 MATCH: Final = 0.5
 RESULTS_PER_QUERY: Final = 5
