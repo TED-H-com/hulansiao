@@ -700,10 +700,11 @@ def _parse_url(url: str, params: Mapping[str, str] | None = None) -> httpx.URL:
         raise LimitExceededError(f"the URL is longer than {MAX_URL_CHARS} characters")
     try:
         parsed = httpx.URL(url.strip())
-    except httpx.InvalidURL as exc:
+        if params:
+            parsed = parsed.copy_merge_params(dict(params))
+    except (httpx.InvalidURL, UnicodeError) as exc:
+        # UnicodeError: a lone surrogate (an undecodable byte) cannot be percent-encoded.
         raise InputError(f"not a valid URL ({exc})") from exc
-    if params:
-        parsed = parsed.copy_merge_params(dict(params))
     return _checked(parsed)
 
 
@@ -722,7 +723,9 @@ def _checked(url: httpx.URL) -> httpx.URL:
             f"blocked: only http and https URLs are fetched, not {url.scheme or 'relative'} URLs",
             hint=_BLOCKED_HINT,
         )
-    if not url.host:
+    # raw_host, never host: host decodes punycode and raises on labels the IDNA rules refuse
+    # (xn--53h, xn--a-), although DNS and browsers accept them. Requests use the ASCII form.
+    if not url.raw_host:
         raise InputError("the URL has no host name")
     host = _host(url)
     if ip_literal(host) is None and (len(host) > _MAX_HOST_CHARS or not _HOST_NAME.fullmatch(host)):

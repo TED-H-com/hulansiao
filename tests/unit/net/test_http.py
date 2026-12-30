@@ -391,6 +391,50 @@ def test_malformed_urls(url: str, error: type[HulansiaoError], message: str) -> 
     assert rig.upstream.requests == []
 
 
+#: Punycode names that pass DNS syntax but that the IDNA 2008 rules (the idna package) refuse.
+PUNYCODE_HOSTS = (
+    "xn--53h.example.org",  # a coffee-cup emoji: browsers accept it, IDNA 2008 does not
+    "xn--a.example.org",  # decodes to the control character U+0080
+    "xn--news-.example.org",  # an A-label that ends with a hyphen
+)
+
+
+@pytest.mark.parametrize("host", PUNYCODE_HOSTS)
+def test_a_punycode_name_is_vetted_and_fetched_by_its_ascii_form(host: str) -> None:
+    resolver = FakeResolver({host: [[NEWS_IP]]})
+    rig = make(script(Reply(200, b"<p>story</p>")), resolver=resolver)
+
+    result = rig.fetcher.get(f"https://{host.upper()}/2026/12/story")
+
+    assert (result.status, result.url) == (200, f"https://{host}/2026/12/story")
+    (request,) = rig.upstream.requests
+    assert request.url.host == str(NEWS_IP)
+    assert request.headers["host"] == host
+    assert request.extensions["sni_hostname"] == host
+    assert resolver.calls == [(host, 443)]
+    offline = make(script(Reply(200)), offline=True)
+    with pytest.raises(NetworkError, match="offline mode"):
+        offline.fetcher.get(f"http://{host}/2026/12/story")
+
+
+@pytest.mark.parametrize(
+    ("url", "params"),
+    [
+        # A byte that is not UTF-8 on a command line reaches Python as a lone surrogate.
+        ("https://news.example.org/2026/12/st\udcffory", None),
+        ("https://news.example.org/search", {"q": "headline \ud800"}),
+    ],
+)
+def test_a_lone_surrogate_in_a_url_is_an_input_error(
+    url: str, params: Mapping[str, str] | None
+) -> None:
+    rig = make(script(Reply(200)))
+    with pytest.raises(InputError, match="not a valid URL"):
+        rig.fetcher.get(url, params=params)
+    assert rig.upstream.requests == []
+    assert rig.resolver.calls == []
+
+
 # --------------------------------------------------------------------------- trust
 
 
@@ -477,6 +521,29 @@ def test_redirect_to_a_forbidden_destination_is_blocked(location: str, message: 
     with pytest.raises(BlockedDestinationError, match=message):
         rig.fetcher.get("https://news.example.org/out")
     assert len(rig.upstream.requests) == 1
+
+
+@pytest.mark.parametrize("host", PUNYCODE_HOSTS)
+def test_a_redirect_to_a_punycode_name_is_vetted_like_any_other(host: str) -> None:
+    resolver = default_resolver()
+    resolver.answers[host] = [[CDN_IP]]
+    table: dict[str, Step] = {
+        "https://news.example.org/out": Reply(302, headers={"location": f"http://{host}/story"}),
+        f"http://{host}/story": Reply(200, b"moved here"),
+        "https://news.example.org/inside": Reply(302, headers={"location": f"//{host}/admin"}),
+    }
+    rig = make(routes(table), resolver=resolver)
+
+    result = rig.fetcher.get("https://news.example.org/out")
+
+    assert (result.url, result.body) == (f"http://{host}/story", b"moved here")
+    assert rig.upstream.hosts == [str(NEWS_IP), str(CDN_IP)]
+    assert resolver.calls[-1] == (host, 80)
+    resolver.answers[host] = [[ip4(10, 20, 30, 40)]]
+    with pytest.raises(BlockedDestinationError, match="private network"):
+        rig.fetcher.get("https://news.example.org/inside")
+    assert resolver.calls[-1] == (host, 443)
+    assert len(rig.upstream.requests) == 3
 
 
 def test_a_same_host_redirect_is_resolved_again() -> None:
