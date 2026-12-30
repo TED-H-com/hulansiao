@@ -23,13 +23,20 @@ With hulansiao installed, the command is `hulansiao check <target> -f json,md -o
   post (quote it).
 - `-f/--format` takes any of `html,json,md,png` (default: all four). `-o/--out` is the output
   directory (default `hulansiao-out`). `--card portrait` renders a portrait share card.
-  `--timeout SECONDS` stops a long audit (default 600; `0` for no limit).
+  `--timeout SECONDS` stops a long audit (default 600; `0` for no limit). `--offline` makes
+  no network lookups (checks that need one are listed in `notices`).
 - Read `hulansiao-out/hulan-report.json` for the full result and `hulan-report.md` for a
   human-readable version. `hulan-report.html` is self-contained; `hulan-card.png` is a share card.
 - Exit codes: `0` audited (whatever the score), `2` bad input, `3` configuration error,
   `4` network error, `5` timeout, `6` missing optional dependency, `130` cancelled.
-- `hulansiao doctor` checks the installation (settings, which keys are set, fonts, extras)
-  and exits 1 when something needed is broken; `--json` gives the same as JSON.
+- Every finished report is saved to the local audit history (unless `--no-history`).
+  `hulansiao history list` shows saved reports newest first (`--query TEXT` filters by target,
+  title, report id or SHA-256 prefix; `--json` for machine-readable output);
+  `hulansiao history show <id> -f md -o DIR` writes a saved report's files again without
+  re-auditing; `hulansiao history delete <id>` removes one. `hulansiao cache purge` empties
+  the cache of fetched web responses.
+- `hulansiao doctor` checks the installation (settings, which keys are set, the audit store,
+  fonts, extras) and exits 1 when something needed is broken; `--json` gives the same as JSON.
 - API keys and settings come from environment variables or `~/.config/hulansiao/.env`
   (see `.env.example`); `--env-file PATH` picks another file. Never put keys on the command line.
 

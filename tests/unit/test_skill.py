@@ -36,17 +36,37 @@ def test_frontmatter_follows_the_agent_skills_format() -> None:
     assert 0 < len(fields["description"]) <= 1024
 
 
+def options_of(command: object) -> set[str]:
+    """Every option string of a command and, for a group, of all its subcommands."""
+    known = {opt for param in getattr(command, "params", []) for opt in getattr(param, "opts", [])}
+    for sub in getattr(command, "commands", {}).values():
+        known |= options_of(sub)
+    return known
+
+
 def test_every_flag_in_the_skill_exists_on_the_cli() -> None:
     group = typer.main.get_command(app)
     assert isinstance(group, TyperGroup)
-    known: set[str] = set()
-    for command in group.commands.values():
-        for param in command.params:
-            known.update(getattr(param, "opts", []))
+    known = options_of(group)
+    assert {"--query", "--offline", "--no-history"} <= known
     mentioned = set(re.findall(r"(?<![\w-])(--?[a-z][a-z-]*)\b", SKILL.read_text("utf-8")))
     flags = {flag for flag in mentioned if flag.startswith("-")} - UVX_FLAGS
     assert flags, "expected the skill to document CLI flags"
     assert flags <= known, f"undocumented or removed flags: {sorted(flags - known)}"
+
+
+def test_every_command_in_the_skill_exists() -> None:
+    group = typer.main.get_command(app)
+    assert isinstance(group, TyperGroup)
+    text = SKILL.read_text("utf-8")
+    for words in re.findall(r"`hulansiao ((?:[a-z]+ ?)+)", text):
+        command: object = group
+        for word in words.split():
+            commands = getattr(command, "commands", None)
+            if commands is None:
+                break  # an argument or flag of a leaf command
+            assert word in commands, f"SKILL.md names an unknown command: hulansiao {words}"
+            command = commands[word]
 
 
 def test_the_skill_names_every_mcp_tool() -> None:

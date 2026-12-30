@@ -99,3 +99,8 @@ def open_runtime(
         history=store if history else None,
     )
     return Runtime(service=service, store=store, fetcher=fetcher, store_error=store_error)
+
+
+def open_store(settings: Settings) -> AuditStore:
+    """The audit store on its own, for the history and cache commands."""
+    return AuditStore(settings.db_path)

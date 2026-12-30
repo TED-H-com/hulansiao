@@ -1,7 +1,8 @@
 """Environment checks behind `hulansiao doctor`: what works on this machine and how to fix the rest.
 
-Checks only look: nothing is created, downloaded or sent anywhere, and API keys are reported
-as set or not set, never shown.
+Checks only look: nothing is downloaded or sent anywhere, no file is created (an existing audit
+store is opened to count what it holds), and API keys are reported as set or not set, never
+shown.
 """
 
 from __future__ import annotations
@@ -15,9 +16,10 @@ from pathlib import Path
 from typing import Final, Literal
 
 from hulansiao import __version__
-from hulansiao.core.errors import HulansiaoError
+from hulansiao.core.errors import BusyError, HulansiaoError
 from hulansiao.report.card import find_font
 from hulansiao.service.config import PROVIDER_ENDPOINTS, Settings
+from hulansiao.store.audits import AuditStore
 
 Status = Literal["ok", "warn", "fail"]
 MIN_PYTHON: Final = (3, 12)
@@ -69,6 +71,29 @@ def _data_home(settings: Settings) -> Check:
         f"{settings.home}: {probe} is not writable",
         hint="Point HULANSIAO_HOME at a writable directory.",
     )
+
+
+def _megabytes(size: int) -> str:
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
+def _audit_store(settings: Settings) -> Check:
+    path = settings.db_path
+    if not path.is_file():
+        return Check("audit store", "ok", f"{path} (created by the first saved audit)")
+    try:
+        with AuditStore(path) as store:
+            stats = store.stats()
+    except BusyError as exc:
+        return Check("audit store", "warn", f"{exc.message} (in {path.parent})", hint=exc.hint)
+    except HulansiaoError as exc:
+        return Check("audit store", "fail", f"{exc.message} (in {path.parent})", hint=exc.hint)
+    reports = f"{stats.reports} saved report{'' if stats.reports == 1 else 's'}"
+    cache = (
+        f"HTTP cache {stats.cache_entries} entr{'y' if stats.cache_entries == 1 else 'ies'}, "
+        f"{_megabytes(stats.cache_bytes)} of {_megabytes(stats.cache_max_bytes)}"
+    )
+    return Check("audit store", "ok", f"{path}: {reports}; {cache}")
 
 
 def _font(env: Mapping[str, str]) -> Check:
@@ -185,7 +210,13 @@ def run_checks(
         _settings(env_file, settings_error),
     ]
     if settings is not None:
-        per_settings: tuple[Callable[[Settings], Check], ...] = (_data_home, _llm, _lookups, _mbfc)
+        per_settings: tuple[Callable[[Settings], Check], ...] = (
+            _data_home,
+            _audit_store,
+            _llm,
+            _lookups,
+            _mbfc,
+        )
         checks.extend(check(settings) for check in per_settings)
     checks.append(_font(source))
     checks.append(_extra("ocr", ("rapidocr", "onnxruntime"), "text in screenshots and video"))

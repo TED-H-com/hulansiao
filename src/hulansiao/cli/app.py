@@ -17,18 +17,21 @@ from rich.markup import escape
 from rich.table import Table
 
 from hulansiao import __version__
-from hulansiao.core.errors import ConfigError, HulansiaoError, InputError
+from hulansiao.core.errors import ConfigError, HulansiaoError, InputError, NotFoundError
 from hulansiao.core.models import AuditReport
 from hulansiao.core.ports import ProgressEvent
 from hulansiao.report import files as report_files
 from hulansiao.report.anchors import short_citation
 from hulansiao.report.card import Layout
 from hulansiao.report.labels import BAND_LABELS, SEVERITY_LABELS
-from hulansiao.service.compose import open_runtime
+from hulansiao.service.compose import open_runtime, open_store
 from hulansiao.service.config import Settings, default_env_file, load_settings
+from hulansiao.store.audits import MAX_LIST_LIMIT, AuditStore
 
 #: Findings listed in the terminal summary; the report files hold all of them.
 SUMMARY_ROWS = 10
+#: Reports listed by `history list` unless --limit says otherwise.
+HISTORY_ROWS = 20
 
 app = typer.Typer(
     name="hulansiao",
@@ -37,6 +40,12 @@ app = typer.Typer(
     no_args_is_help=True,
     pretty_exceptions_enable=False,
 )
+history_app = typer.Typer(
+    help="List, export and delete the reports saved by earlier audits.", no_args_is_help=True
+)
+app.add_typer(history_app, name="history")
+cache_app = typer.Typer(help="Manage the cache of fetched web responses.", no_args_is_help=True)
+app.add_typer(cache_app, name="cache")
 # Soft wrap: never break long paths and messages with hard newlines; the terminal wraps them.
 out_console = Console(highlight=False, soft_wrap=True)
 err_console = Console(stderr=True, highlight=False, soft_wrap=True)
@@ -271,6 +280,155 @@ def mcp(env_file: EnvFileOption = None) -> None:
         if runtime.store_error is not None:
             note_store_unavailable(runtime.store_error)
         create_server(runtime.service).run(transport="stdio")
+
+
+# ------------------------------------------------------------------- history and cache
+
+ReportIdArgument = Annotated[
+    str, typer.Argument(help="Report id, as shown by `hulansiao history list`.")
+]
+
+
+def existing_store(env_file: Path | None) -> AuditStore | None:
+    """The audit store, or None when no audit has created it yet (nothing is created here)."""
+    try:
+        settings = settings_from(env_file)
+        return open_store(settings) if settings.db_path.is_file() else None
+    except HulansiaoError as exc:
+        fail(exc)
+
+
+def unknown_report(report_ids: list[str]) -> NotFoundError:
+    noun = "report" if len(report_ids) == 1 else "reports"
+    return NotFoundError(
+        f"no saved {noun} with id {', '.join(report_ids)}",
+        hint="List the saved reports with `hulansiao history list`.",
+    )
+
+
+@history_app.command("list")
+def history_list(
+    query: Annotated[
+        str | None,
+        typer.Option(
+            "--query",
+            help="Only reports whose target or title contains this text, an exact report id, "
+            "or a target SHA-256 prefix (8+ hex digits).",
+        ),
+    ] = None,
+    limit: Annotated[
+        int,
+        typer.Option("--limit", min=1, max=MAX_LIST_LIMIT, help="Reports to list, newest first."),
+    ] = HISTORY_ROWS,
+    offset: Annotated[int, typer.Option("--offset", min=0, help="Skip this many reports.")] = 0,
+    as_json: Annotated[bool, typer.Option("--json", help="Print JSON instead of a table.")] = False,
+    env_file: EnvFileOption = None,
+) -> None:
+    """List saved reports, newest first."""
+    store = existing_store(env_file)
+    summaries = []
+    if store is not None:
+        with store:
+            try:
+                summaries = store.list_reports(limit=limit, offset=offset, query=query)
+            except HulansiaoError as exc:
+                fail(exc)
+    if as_json:
+        rows = [summary.model_dump(mode="json") for summary in summaries]
+        typer.echo(json.dumps(rows, ensure_ascii=False, indent=2))
+        return
+    if not summaries:
+        out_console.print("no saved reports match" if query else "no saved reports yet")
+        return
+    table = Table(show_header=True, header_style="bold")
+    table.add_column("Report id", no_wrap=True)
+    table.add_column("Saved (UTC)", no_wrap=True)
+    table.add_column("Target", overflow="fold")
+    table.add_column("Score", justify="right")
+    table.add_column("Band")
+    table.add_column("Findings", justify="right")
+    for summary in summaries:
+        table.add_row(
+            summary.id,
+            summary.created_at.strftime("%Y-%m-%d %H:%M"),
+            escape(summary.display_name),
+            f"{summary.score:.0f}",
+            BAND_LABELS[summary.band][0],
+            str(summary.finding_count),
+        )
+    out_console.print(table)
+
+
+@history_app.command("show")
+def history_show(
+    report_id: ReportIdArgument,
+    fmt: Annotated[
+        str,
+        typer.Option("--format", "-f", help="Comma-separated report formats: html,json,md,png."),
+    ] = "html,json,md,png",
+    out: Annotated[
+        Path, typer.Option("--out", "-o", help="Directory for the report files.")
+    ] = Path("hulansiao-out"),
+    quiet: Annotated[bool, typer.Option("--quiet", "-q", help="Print only errors.")] = False,
+    card: Annotated[
+        str,
+        typer.Option("--card", help="Share card layout: landscape (1200x630) or portrait."),
+    ] = "landscape",
+    env_file: EnvFileOption = None,
+) -> None:
+    """Write a saved report's files again, without auditing the target again."""
+    formats = parse_formats(fmt)
+    layout = parse_layout(card)
+    wanted = report_id.strip().upper()
+    store = existing_store(env_file)
+    report = None
+    if store is not None:
+        with store:
+            try:
+                report = store.get_report(wanted)
+            except HulansiaoError as exc:
+                fail(exc)
+    if report is None:
+        fail(unknown_report([wanted]))
+    deliver(report, out, formats, layout=layout, quiet=quiet)
+
+
+@history_app.command("delete")
+def history_delete(
+    report_ids: Annotated[
+        list[str], typer.Argument(help="Report ids, as shown by `hulansiao history list`.")
+    ],
+    env_file: EnvFileOption = None,
+) -> None:
+    """Delete saved reports."""
+    wanted = list(dict.fromkeys(report_id.strip().upper() for report_id in report_ids))
+    store = existing_store(env_file)
+    missing = wanted
+    if store is not None:
+        with store:
+            try:
+                missing = [report_id for report_id in wanted if not store.delete_report(report_id)]
+            except HulansiaoError as exc:
+                fail(exc)
+    for report_id in wanted:
+        if report_id not in missing:
+            out_console.print(f"deleted {report_id}")
+    if missing:
+        fail(unknown_report(missing))
+
+
+@cache_app.command("purge")
+def cache_purge(env_file: EnvFileOption = None) -> None:
+    """Remove every cached web response; later audits fetch fresh copies."""
+    store = existing_store(env_file)
+    removed = 0
+    if store is not None:
+        with store:
+            try:
+                removed = store.purge_cache()
+            except HulansiaoError as exc:
+                fail(exc)
+    out_console.print(f"removed {removed} cached response{'' if removed == 1 else 's'}")
 
 
 @app.command()

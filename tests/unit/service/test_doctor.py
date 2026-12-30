@@ -7,10 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from hulansiao.core.errors import ConfigError
+from hulansiao.core.errors import BusyError, ConfigError
 from hulansiao.service import doctor
+from hulansiao.service.audit import AuditService
 from hulansiao.service.config import load_settings
 from hulansiao.service.doctor import Check, run_checks
+from hulansiao.store.audits import AuditStore
+from hulansiao_testkit.decks import build_deck, numbered
 
 SECRET = "fixture-key-value-0123456789"
 
@@ -113,3 +116,47 @@ def test_browser_extra_looks_for_chromium(tmp_path: Path) -> None:
     check = doctor._browser(env)
     assert check.status == "ok"
     assert str(tmp_path) in check.detail
+
+
+def test_audit_store_is_counted_without_being_created(tmp_path: Path) -> None:
+    check = checks_for(tmp_path)["audit store"]
+    assert check.status == "ok"
+    assert (
+        check.detail
+        == f"{tmp_path / 'home' / 'hulansiao.sqlite3'} (created by the first saved audit)"
+    )
+    assert not (tmp_path / "home").exists()
+    deck = tmp_path / "deck.pptx"
+    deck.write_bytes(build_deck(numbered(3)))
+    with AuditStore(tmp_path / "home" / "hulansiao.sqlite3") as store:
+        store.save_report(AuditService().audit(str(deck)))
+    check = checks_for(tmp_path)["audit store"]
+    assert check.status == "ok"
+    assert check.detail.endswith(": 1 saved report; HTTP cache 0 entries, 0.0 MB of 256.0 MB")
+
+
+def test_damaged_audit_store_fails_with_a_hint(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "hulansiao.sqlite3").write_bytes(b"fictional bytes that are not SQLite " * 8)
+    check = checks_for(tmp_path)["audit store"]
+    assert check.status == "fail"
+    assert check.detail == (
+        f"hulansiao.sqlite3 is damaged or is not a hulansiao database (SQLITE_NOTADB) (in {home})"
+    )
+    assert check.hint is not None
+    assert "HULANSIAO_HOME" in check.hint
+
+
+def test_locked_audit_store_only_warns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "hulansiao.sqlite3").touch()
+
+    def locked(path: Path) -> AuditStore:
+        raise BusyError("hulansiao.sqlite3 is locked by another hulansiao process", hint="Wait.")
+
+    monkeypatch.setattr(doctor, "AuditStore", locked)
+    check = checks_for(tmp_path)["audit store"]
+    assert check.status == "warn"
+    assert check.hint == "Wait."

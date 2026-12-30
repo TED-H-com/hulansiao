@@ -36,7 +36,3 @@ numbers.Period.days
 numbers.parse_quantities
 numbers.ratio
 options.service_url
-from hulansiao.store import audits as store_audits  # noqa: E402
-
-store_audits.AuditStore.purge_cache
-store_audits.AuditStore.stats
