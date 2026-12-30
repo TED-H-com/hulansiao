@@ -68,9 +68,9 @@
             <h3 data-i18n="catches.deck.title">Pitch decks</h3>
             <ul class="detector-list">
               <li data-i18n="catches.deck.1">Printed page numbers that jump (15 → 20 means pages 16–19 are not in this file) and hidden slides.</li>
-              <li data-i18n="catches.deck.2">Speaker notes that contradict the slide, cropped images, and the full table behind a chart in embedded workbooks.</li>
-              <li data-i18n="catches.deck.3">Time windows that differ between charts (Mar–Aug vs Jan–Sep vs Jan–Nov), or total growth from new stores while same-store sales fell.</li>
-              <li data-i18n="catches.deck.4">A target set at a multiple (for example 3.2×) of the benchmark store cited earlier.</li>
+              <li data-i18n="catches.deck.2">Speaker notes that contradict the slide, cropped images, and charts whose figures differ from the workbook embedded behind them.</li>
+              <li data-i18n="catches.deck.3">Related metrics on one slide measured over different time windows (Mar–Aug vs Jan–Sep vs Jan–Nov), or total growth from new stores while same-store sales fell.</li>
+              <li data-i18n="catches.deck.4">A per-store target set at a multiple (for example 3.2×) of the benchmark store cited on the same slide.</li>
             </ul>
           </article>
 
@@ -78,9 +78,9 @@
             <span class="target-meta" data-i18n="catches.guru.meta">text, screenshots, short videos</span>
             <h3 data-i18n="catches.guru.title">Guru posts</h3>
             <ul class="detector-list">
-              <li data-i18n="catches.guru.1">AI-tool claims checked against a dated registry (a tool announced as read-only or shut down by its vendor cannot be "running your company").</li>
+              <li data-i18n="catches.guru.1">AI-tool claims checked against a dated registry (a tool its vendor had made read-only or shut down by the post's date cannot be "running your company").</li>
               <li data-i18n="catches.guru.2">"Demo" / 示意 badges and mock data on screenshots.</li>
-              <li data-i18n="catches.guru.3">Org charts that just line up vendor logos in boxes.</li>
+              <li data-i18n="catches.guru.3">Org charts that give departments or job titles to AI products and link no work those products produced.</li>
               <li data-i18n="catches.guru.4">Zero-artifact "100% zero-human" claims with no repo, commit or trace.</li>
             </ul>
           </article>
@@ -91,9 +91,9 @@
             <ul class="detector-list">
               <li data-i18n="catches.repo.1">README claims that have no code behind them.</li>
               <li><span data-i18n="catches.repo.2a">Stub functions (</span><code>pass</code><span>, </span><code>NotImplementedError</code><span data-i18n="catches.repo.2b">) in place of real logic.</span></li>
-              <li data-i18n="catches.repo.3">Hard-coded fake data and sleep timers pretending to be AI work.</li>
+              <li data-i18n="catches.repo.3">Hard-coded sample data and sleep timers in place of the work the README describes.</li>
               <li>
-                <span data-i18n="catches.repo.4">Tests that mock the unit under test.</span>
+                <span data-i18n="catches.repo.4">Tests that mock the unit under test, and CI that passes even when the tests fail.</span>
                 <span class="result-tag"><span data-i18n="catches.repo.label">Result label:</span> <code>VAPORWARE</code></span>
               </li>
             </ul>
@@ -105,12 +105,12 @@
             <ul class="detector-list">
               <li data-i18n="catches.paper.1">References that do not exist, checked against OpenAlex, Crossref, Semantic Scholar and arXiv.</li>
               <li data-i18n="catches.paper.2">Real papers cited for a conclusion they do not support.</li>
-              <li data-i18n="catches.paper.3">Abstract superlatives that the tables do not back up.</li>
+              <li data-i18n="catches.paper.3">Superiority or significance claims ("state-of-the-art", "significantly") with no baseline, variance or statistical test reported in the paper.</li>
             </ul>
           </article>
 
           <article class="card">
-            <span class="target-meta" data-i18n="catches.news.meta">URL / article text</span>
+            <span class="target-meta" data-i18n="catches.news.meta">URL / saved .html page</span>
             <h3 data-i18n="catches.news.title">News articles</h3>
             <ul class="detector-list">
               <li data-i18n="catches.news.1">Headline vs body mismatches.</li>
@@ -256,7 +256,7 @@
 
         <div class="band-insufficient-row">
           <span class="score-badge band-insufficient" data-i18n="band.INSUFFICIENT">Insufficient evidence</span>
-          <span data-i18n="score.insufficientDesc">Shown when nothing could be checked.</span>
+          <span data-i18n="score.insufficientDesc">Shown when the findings carry too little weight to give a score, for example when nothing in a deck was flagged.</span>
         </div>
       </div>
     </section>
@@ -265,7 +265,7 @@
       <div class="container">
         <div class="section-header">
           <h2 id="demos-heading" class="section-title" data-i18n="demos.title">Demos</h2>
-          <p class="section-lead" data-i18n="demos.lead">Demo inputs are fictional and generated in CI: invented people, companies and amounts. Each one is audited offline, without an LLM, when the site is built.</p>
+          <p class="section-lead" data-i18n="demos.lead">Demo inputs are fictional test fixtures from the repository: invented people, companies and amounts (real AI products and one real paper are named only so the checks have something to compare against). Each one is audited offline, without an LLM, when the site is built.</p>
         </div>
 
         <div id="demos-content" hidden>
@@ -325,7 +325,7 @@
           <div class="card try-findings-card">
             <h3 id="try-findings-heading" class="try-findings-heading" data-i18n="try.findingsTitle">Findings</h3>
             <ol id="try-findings" class="finding-list" aria-labelledby="try-findings-heading"></ol>
-            <p id="try-findings-empty" class="try-findings-empty" data-i18n="try.noFindings" hidden>No findings: nothing in this deck could be checked or flagged.</p>
+            <p id="try-findings-empty" class="try-findings-empty" data-i18n="try.noFindings" hidden>No findings: the deck checks flagged nothing in this file.</p>
             <div class="try-downloads">
               <span class="try-downloads-label" data-i18n="try.downloadLabel">Download the report:</span>
               <a id="try-download-html" class="btn btn-primary" data-i18n="try.downloadHtml">HTML</a>
@@ -357,7 +357,7 @@
 
           <article class="card install-item">
             <div class="install-item-head">
-              <h3 data-i18n="install.shTitle">Install the command (Linux/macOS)</h3>
+              <h3 data-i18n="install.shTitle">Install the command (Linux/macOS, needs uv)</h3>
               <button type="button" class="copy-btn" data-copy-target="cmd-sh" data-i18n="install.copy">Copy</button>
             </div>
             <pre><code id="cmd-sh">curl -LsSf https://raw.githubusercontent.com/TED-H-com/hulansiao/v0.1.0/scripts/install.sh | sh</code></pre>
@@ -453,7 +453,7 @@
         <a href="https://github.com/TED-H-com/hulansiao" rel="noopener noreferrer">GitHub</a>
       </div>
       <div class="footer-disclaimers">
-        <p data-i18n="footer.fictional">All demo inputs are fictional: invented people, companies and amounts.</p>
+        <p data-i18n="footer.fictional">All demo inputs are fictional: invented people, companies and amounts; real AI products and one real paper are named only so the checks have something to compare against.</p>
         <p data-i18n="footer.disclaimer">Findings are evidence for human review, not verdicts about people.</p>
       </div>
     </div>
