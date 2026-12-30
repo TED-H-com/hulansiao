@@ -103,7 +103,7 @@ def route(raw: str, *, base_dir: Path | None = None) -> Target:
         path = Path(value).expanduser()
         if base_dir is not None and not path.is_absolute():
             path = base_dir / path
-        if path.exists():
+        if _exists(path):
             return _route_path(raw, path)
         if _looks_like_path(value):
             raise InputError(f"file or directory not found: {value}")
@@ -114,6 +114,14 @@ def route(raw: str, *, base_dir: Path | None = None) -> Target:
         f"cannot interpret {value!r} as a file, URL, DOI, arXiv id or text post",
         hint="Paste at least a sentence of text, or give a path / URL.",
     )
+
+
+def _exists(path: Path) -> bool:
+    """False instead of OSError for inputs that cannot be paths (e.g. a name that is too long)."""
+    try:
+        return path.exists()
+    except OSError:
+        return False
 
 
 def _looks_like_path(value: str) -> bool:

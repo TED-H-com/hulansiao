@@ -127,7 +127,7 @@ def make_finding(
     key: str = "",
 ) -> Finding:
     """Build a Finding with a stable id and the shared severity rule."""
-    confidence = max(0.0, min(1.0, confidence))
+    confidence = round(max(0.0, min(1.0, confidence)), 3)
     return Finding(
         id=finding_id(detector, key or claim_text, title),
         engine=engine,
@@ -136,7 +136,7 @@ def make_finding(
         claim=Claim(text=claim_text, impact=impact, anchors=tuple(claim_anchors)),
         verdict=verdict,
         basis=basis,
-        confidence=round(confidence, 3),
+        confidence=confidence,
         severity=severity_for(verdict, impact, confidence, tags),
         explanation=explanation,
         evidence=tuple(evidence),
