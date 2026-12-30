@@ -11,7 +11,7 @@ down to each one, took time quadratic in the nesting depth.
 from __future__ import annotations
 
 import re
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
@@ -728,12 +728,37 @@ def handler_kind(src: Source, body: Node | None) -> HandlerKind | None:
     return HandlerKind.LOG_ONLY if logs else HandlerKind.EMPTY
 
 
+@dataclass(frozen=True)
+class _Named:
+    """The functions of one name, in the order the walk found them and by first line, for
+    finding the definition right above a handler by binary search."""
+
+    found: list[FunctionInfo]
+    ordered: list[FunctionInfo]  # by first line; equal lines keep the walk's order
+    starts: list[int]
+
+    @classmethod
+    def of(cls, found: list[FunctionInfo]) -> _Named:
+        ordered = sorted(found, key=lambda f: f.line_start)
+        return cls(found, ordered, [f.line_start for f in ordered])
+
+    def above(self, line: int) -> FunctionInfo | None:
+        """The definition starting last on or before line (the first found of those starting
+        on that same line), else the first found."""
+        end = bisect_right(self.starts, line)
+        if end == 0:
+            return self.found[0] if self.found else None
+        return self.ordered[bisect_left(self.starts, self.starts[end - 1])]
+
+
 def _handlers(
     src: Source, attributes: list[_Place], functions: list[FunctionInfo]
 ) -> list[HandlerInfo]:
-    by_name: dict[str, list[FunctionInfo]] = {}
+    grouped: dict[str, list[FunctionInfo]] = {}
     for function in functions:
-        by_name.setdefault(function.name, []).append(function)
+        grouped.setdefault(function.name, []).append(function)
+    by_name = {name: _Named.of(group) for name, group in grouped.items()}
+    labels: dict[int, tuple[str, str]] = {}  # opening element's node id -> (element, label)
     found: list[HandlerInfo] = []
     for place in attributes:
         attribute = place.node
@@ -760,7 +785,10 @@ def _handlers(
             detail = _quote(src, value, 160)
         if kind is None:
             continue
-        element, label = _element(src, place)
+        key = place.up.node.id if place.up is not None else -1
+        if key not in labels:
+            labels[key] = _element(src, place)
+        element, label = labels[key]
         found.append(
             HandlerInfo(
                 path=src.path,
@@ -807,7 +835,7 @@ def _delegate(body: Node | None) -> Node | None:
 
 
 def _resolve(
-    src: Source, value: Node, by_name: dict[str, list[FunctionInfo]], line: int
+    src: Source, value: Node, by_name: dict[str, _Named], line: int
 ) -> FunctionInfo | None:
     if value.type == "identifier":
         name = src.text(value)
@@ -815,11 +843,8 @@ def _resolve(
         name = src.text(value.child_by_field_name("property"))
     else:
         return None
-    candidates = by_name.get(name, [])
-    before = [c for c in candidates if c.line_start <= line]
-    if before:
-        return max(before, key=lambda c: c.line_start)
-    return candidates[0] if candidates else None
+    named = by_name.get(name)
+    return named.above(line) if named is not None else None
 
 
 def _is_this(src: Source, node: Node | None) -> bool:

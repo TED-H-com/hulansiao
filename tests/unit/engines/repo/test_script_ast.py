@@ -509,3 +509,56 @@ def test_declarators_share_the_comments_above_their_statement() -> None:
     many_statements = _analysis_cpu_time(_source(script(50) * 20))
     resolution = time.get_clock_info("process_time").resolution
     assert one_statement < 8 * many_statements + 10 * resolution
+
+
+def _components(handlers: int) -> str:
+    """A component whose one element carries `handlers` click handlers and no label."""
+    attributes = " ".join(["onClick={() => {}}"] * handlers)
+    return f"const A = () => <b {attributes} />;\n"
+
+
+def test_handlers_of_one_element_are_labelled_in_linear_time() -> None:
+    # Every handler attribute searched its element's other attributes for a label (and read
+    # its text) again: an element with thousands of handlers took time quadratic in their
+    # number. The label is now worked out once per element.
+    one_element = _analysis_cpu_time(_source(_components(2000), "tsx"))
+    many_elements = _analysis_cpu_time(_source(_components(50) * 40, "tsx"))
+    resolution = time.get_clock_info("process_time").resolution
+    assert one_element < 8 * many_elements + 10 * resolution
+
+
+def test_every_handler_of_an_element_gets_its_label() -> None:
+    code = (
+        "const A = () => (\n"
+        "  <button onClick={() => {}} onKeyDown={() => {}}>Save <b>now</b></button>\n"
+        ");\n"
+        'const B = () => <i onClick={() => {}} aria-label="Close" onFocus={() => {}} />;\n'
+    )
+    _functions, _classes, handlers = analyze_script(_source(code, "tsx"))
+    labels = [(h.attribute, h.element, h.label) for h in handlers]
+    assert labels == [
+        ("onClick", "button", "Save now"),
+        ("onKeyDown", "button", "Save now"),
+        ("onClick", "i", "Close"),
+        ("onFocus", "i", "Close"),
+    ]
+
+
+def test_a_handler_resolves_to_the_nearest_definition_above_it() -> None:
+    code = (
+        "function save() { console.log('first'); }\n"
+        "const A = () => <b onClick={save}>One</b>;\n"
+        "function save() {}\n"
+        "const B = () => <i onClick={save}>Two</i>;\n"
+        "const C = () => <u onClick={later}>Three</u>;\n"
+        "function later() { console.log('x'); }\n"
+    )
+    _functions, _classes, handlers = analyze_script(_source(code, "tsx"))
+    targets = {h.label: h.target for h in handlers}
+    first, second, third = targets["One"], targets["Two"], targets["Three"]
+    assert first is not None
+    assert first.line_start == 1
+    assert second is not None
+    assert second.line_start == 3
+    assert third is not None
+    assert third.line_start == 6  # none above: the first definition of the name
