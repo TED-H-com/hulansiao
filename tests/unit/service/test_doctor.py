@@ -175,6 +175,17 @@ def test_ffmpeg_is_looked_up_on_the_path(monkeypatch: pytest.MonkeyPatch) -> Non
     assert doctor._ffmpeg() == Check("ffmpeg", "ok", "/opt/bin/ffmpeg (frames of video files)")
 
 
+def test_git_is_looked_up_on_the_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    check = doctor._git()
+    assert check.status == "warn"
+    assert "repository URLs cannot be cloned" in check.detail
+    monkeypatch.setattr(shutil, "which", lambda name: f"/opt/bin/{name}")
+    assert doctor._git() == Check(
+        "git", "ok", "/opt/bin/git (clones of repository URLs and their history)"
+    )
+
+
 def test_audit_store_is_counted_without_being_created(tmp_path: Path) -> None:
     check = checks_for(tmp_path)["audit store"]
     assert check.status == "ok"

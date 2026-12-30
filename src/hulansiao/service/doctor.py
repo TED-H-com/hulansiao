@@ -195,6 +195,18 @@ def _ffmpeg() -> Check:
     )
 
 
+def _git() -> Check:
+    found = shutil.which("git")
+    if found is not None:
+        return Check("git", "ok", f"{found} (clones of repository URLs and their history)")
+    return Check(
+        "git",
+        "warn",
+        "not found: repository URLs cannot be cloned and git history is not inspected",
+        hint="Install git with your package manager and put it on PATH.",
+    )
+
+
 def _extra(name: str, modules: tuple[str, ...], purpose: str) -> Check:
     missing = [module for module in modules if importlib.util.find_spec(module) is None]
     if not missing:
@@ -261,5 +273,6 @@ def run_checks(
     checks.append(_font(source))
     checks.append(_extra("ocr", ("rapidocr", "onnxruntime"), "text in screenshots and video"))
     checks.append(_ffmpeg())
+    checks.append(_git())
     checks.append(_browser(source))
     return checks
