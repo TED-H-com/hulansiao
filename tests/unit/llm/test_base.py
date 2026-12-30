@@ -96,10 +96,22 @@ def test_scrub_removes_the_key_masked_keys_and_bounds_length() -> None:
     assert len(scrub("x" * 1000, None)) == 300
 
 
-def test_scrub_removes_key_fragments() -> None:
-    cleaned = scrub(f"key starts {KEY[:10]} and ends {KEY[-6:]}", Secret(KEY))
-    assert KEY[:10] not in cleaned
-    assert KEY[-6:] not in cleaned
+def test_scrub_removes_key_fragments_that_look_random() -> None:
+    key = "test-Q7xK2mPv-key-a1B2c3"
+    cleaned = scrub(f"key starts {key[:10]} and ends {key[-6:]}", Secret(key))
+    assert key[:10] not in cleaned
+    assert key[-6:] not in cleaned
+
+
+def test_scrub_keeps_ordinary_words_that_a_readable_key_contains() -> None:
+    key = Secret("hulansiao-mock-upstream")
+    cleaned = scrub("hulansiao-mock-upstream: the stream ended before message_stop", key)
+    assert cleaned == "[redacted]: the stream ended before message_stop"
+
+
+def test_scrub_removes_a_short_key_only_as_a_whole_word() -> None:
+    cleaned = scrub("Incorrect API key provided: k. Check the key and retry.", Secret("k"))
+    assert cleaned == "Incorrect API key provided: [redacted]. Check the key and retry."
 
 
 def test_retry_after_seconds_milliseconds_and_http_dates() -> None:

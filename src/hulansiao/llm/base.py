@@ -66,6 +66,8 @@ REFUSAL_HINT: Final = (
     "the material manually or try another provider with HULANSIAO_LLM."
 )
 _MESSAGE_LIMIT: Final = 300
+_MIN_PLAIN_KEY: Final = 8
+_MIN_FRAGMENT_KEY: Final = 16
 _ERROR_BODY_LIMIT: Final = 64 * 1024
 _MASKED_KEY: Final = re.compile(r"[\w.-]*\*{3,}[\w.-]*")
 _SPACE: Final = re.compile(r"\s+")
@@ -175,14 +177,31 @@ def require_key(info: ProviderInfo, api_key: str | None) -> Secret:
 
 
 def scrub(text: str, key: Secret | None, limit: int = _MESSAGE_LIMIT) -> str:
-    """Upstream text made safe for messages and logs: no key, no masked key, bounded length."""
+    """Upstream text made safe for messages and logs: no key, no masked key, bounded length.
+
+    The whole key is always removed (a key shorter than 8 characters only as a whole word, so
+    a mistyped one-letter key does not blank out every message). Providers also echo keys
+    partly ("sk-...AbC9"), so on keys of 16 or more characters the first 10 and the last 6
+    are removed too, but only when they look random (a digit, or upper and lower case):
+    a readable fragment such as "stream" also occurs in ordinary error text.
+    """
     if key is not None:
         value = key.reveal()
-        text = text.replace(value, "[redacted]")
-        if len(value) >= 16:
-            text = text.replace(value[:10], "[redacted]").replace(value[-6:], "[redacted]")
+        if len(value) >= _MIN_PLAIN_KEY:
+            text = text.replace(value, "[redacted]")
+        else:
+            text = re.sub(rf"(?<![\w-]){re.escape(value)}(?![\w-])", "[redacted]", text)
+        if len(value) >= _MIN_FRAGMENT_KEY:
+            for fragment in (value[:10], value[-6:]):
+                if _looks_random(fragment):
+                    text = text.replace(fragment, "[redacted]")
     text = _SPACE.sub(" ", _MASKED_KEY.sub("[redacted]", text)).strip()
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _looks_random(fragment: str) -> bool:
+    mixed_case = any(c.isupper() for c in fragment) and any(c.islower() for c in fragment)
+    return mixed_case or any(c.isdigit() for c in fragment)
 
 
 def safe_url(url: str) -> str:
