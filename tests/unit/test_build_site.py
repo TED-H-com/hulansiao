@@ -152,6 +152,7 @@ def test_demo_reports_are_dated_reproducible_and_carry_no_local_path(site: Path)
             text = (site / "reports" / demo.id / name).read_text(encoding="utf-8")
             assert report["id"] in text
             assert str(build_site.ROOT) not in text
+            assert "hulansiao-demo-" not in text  # the scratch directory of a built input
     assert len(set(ids)) == len(ids)
 
 

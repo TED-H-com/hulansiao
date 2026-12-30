@@ -62,18 +62,32 @@ USER_AGENT: Final = f"hulansiao-site-build/{__version__}"
 _CROCKFORD: Final = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 
+def vaporware_repo(workdir: Path) -> None:
+    """Fixture 3 as a git repository in workdir/ozzlewick. Its commits use a fixed, fictional
+    identity and fixed dates, so every build audits the same history."""
+    tests = str(ROOT / "tests")
+    if tests not in sys.path:
+        sys.path.insert(0, tests)
+    from hulansiao_testkit.repos import ozzlewick_repo
+
+    ozzlewick_repo(workdir / "ozzlewick")
+
+
 @dataclass(frozen=True)
 class Demo:
-    """A fictional fixture audited for the site; `path` is relative to the repository."""
+    """A fictional fixture audited for the site. `path` is relative to the repository, or,
+    when `build` is set, to the scratch directory that `build` creates the input in."""
 
     id: str
     path: str
+    build: Callable[[Path], None] | None = None
 
 
 #: The demo reports, in the order the page shows them. Adding a demo is one entry here.
 DEMOS: Final = (
     Demo("pitch-deck", "tests/fixtures/fixture_pitch_deck_forensics.pptx"),
     Demo("guru-post", "tests/fixtures/guru_25d_office"),
+    Demo("vaporware-repo", "ozzlewick", build=vaporware_repo),
     Demo("paper", "tests/fixtures/paper_citations/paper.pdf"),
     Demo("news-article", "tests/fixtures/news_article/article.html"),
 )
@@ -239,7 +253,12 @@ def demo_report_id(demo: Demo, report: AuditReport) -> str:
 
 
 def audit_demo(demo: Demo, service: AuditService) -> AuditReport:
-    report = service.audit(demo.path, base_dir=ROOT)
+    if demo.build is None:
+        report = service.audit(demo.path, base_dir=ROOT)
+    else:
+        with tempfile.TemporaryDirectory(prefix="hulansiao-demo-") as tmp:
+            demo.build(Path(tmp))
+            report = service.audit(demo.path, base_dir=Path(tmp))
     return report.model_copy(
         update={
             "id": demo_report_id(demo, report),
