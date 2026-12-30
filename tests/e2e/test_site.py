@@ -1,0 +1,373 @@
+"""The project site in headless Chromium, served from a loopback HTTP server.
+
+scripts/build_site.py builds the site (demo reports and perf.json, without the in-browser
+checker) and the page is checked at desktop (1440 px) and phone (390 px) widths: no
+horizontal overflow, every same-origin link and image answers 200 and other links are https,
+the language toggle translates every data-i18n element, the demo cards come from
+reports/index.json, and the console stays free of errors. The Try section's own refusals (not
+a .pptx, too large) are checked against a stand-in try.json, before any runtime loads.
+
+The in-browser audit needs Pyodide on disk: set HULANSIAO_PYODIDE_DIR to a Pyodide 314.0.8
+directory (for example node_modules/pyodide). Wheels it lacks (openpyxl and et-xmlfile, as
+pinned by uv.lock) are then downloaded and checked against their pinned digests.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import functools
+import http.server
+import json
+import os
+import shutil
+import threading
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from playwright.sync_api import (
+    Browser,
+    BrowserContext,
+    ConsoleMessage,
+    Page,
+    Request,
+    expect,
+    sync_playwright,
+)
+
+from hulansiao import __version__
+from hulansiao.browser import audit_pptx
+from hulansiao_testkit.pitch_deck import FIXTURE
+from hulansiao_testkit.scripts import load_script
+
+if TYPE_CHECKING:
+    from scripts import build_site
+else:
+    build_site = load_script("build_site")
+
+pytestmark = [pytest.mark.browser, pytest.mark.sockets]
+WIDTHS = [(1440, 900), (390, 844)]
+MB = 1024 * 1024
+PYODIDE_ENV = "HULANSIAO_PYODIDE_DIR"
+#: data-i18n keys whose text is the same in both languages (file types and product names).
+LANGUAGE_NEUTRAL = {
+    "catches.deck.meta",
+    "install.dockerTitle",
+    "try.downloadHtml",
+    "try.downloadJson",
+    "try.downloadMd",
+}
+COLLECT_LINKS = """
+() => [
+  ...[...document.querySelectorAll("a[href]")].map((node) => node.href),
+  ...[...document.querySelectorAll("img[src]")].map((node) => node.src),
+  ...[...document.querySelectorAll("link[href]")].map((node) => node.href),
+  ...[...document.querySelectorAll("script[src]")].map((node) => node.src),
+]
+"""
+I18N_TEXTS = """
+() => [...document.querySelectorAll("[data-i18n]")].map((node) => [
+  node.getAttribute("data-i18n"),
+  node.textContent,
+])
+"""
+
+
+#: The media types GitHub Pages sends for the checker's files (module scripts need one).
+MEDIA_TYPES = {
+    ".js": "text/javascript",
+    ".mjs": "text/javascript",
+    ".json": "application/json",
+    ".wasm": "application/wasm",
+    ".whl": "application/octet-stream",
+}
+
+
+class _SiteHandler(http.server.SimpleHTTPRequestHandler):
+    def guess_type(self, path: str | os.PathLike[str]) -> str:
+        return MEDIA_TYPES.get(Path(path).suffix.lower()) or super().guess_type(path)
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+
+@contextlib.contextmanager
+def serve(directory: Path) -> Iterator[str]:
+    handler = functools.partial(_SiteHandler, directory=str(directory))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+@dataclass
+class Visit:
+    page: Page
+    problems: list[str] = field(default_factory=list)
+    requests: list[str] = field(default_factory=list)
+
+
+@pytest.fixture(scope="module")
+def site(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    out = tmp_path_factory.mktemp("site") / "out"
+    return build_site.build(out, bench_runs=1, bench_warmup=0, browser_checker=False)
+
+
+@pytest.fixture(scope="module")
+def base_url(site: Path) -> Iterator[str]:
+    with serve(site) as url:
+        yield url
+
+
+@pytest.fixture(scope="module")
+def browser() -> Iterator[Browser]:
+    with sync_playwright() as playwright:
+        chromium = playwright.chromium.launch()
+        yield chromium
+        chromium.close()
+
+
+@pytest.fixture
+def visit(browser: Browser) -> Iterator[Callable[..., Visit]]:
+    contexts: list[BrowserContext] = []
+
+    def open_page(
+        url: str,
+        width: int = 1440,
+        height: int = 900,
+        *,
+        before: Callable[[Page], None] | None = None,
+    ) -> Visit:
+        context = browser.new_context(viewport={"width": width, "height": height}, locale="en-US")
+        contexts.append(context)
+        page = context.new_page()
+        seen = Visit(page)
+
+        def console(message: ConsoleMessage) -> None:
+            if message.type == "error":
+                seen.problems.append(f"console: {message.text}")
+
+        def request(sent: Request) -> None:
+            seen.requests.append(sent.url)
+
+        page.on("console", console)
+        page.on("pageerror", lambda error: seen.problems.append(f"pageerror: {error}"))
+        context.on("request", request)
+        if before is not None:
+            before(page)
+        page.goto(url)
+        return seen
+
+    yield open_page
+    for context in contexts:
+        context.close()
+
+
+def index(site: Path) -> dict[str, Any]:
+    data: dict[str, Any] = json.loads((site / "reports" / "index.json").read_text("utf-8"))
+    return data
+
+
+def wait_for_demos(page: Page, site: Path) -> None:
+    expect(page.locator("#demos-grid .demo-card")).to_have_count(len(index(site)["reports"]))
+
+
+def assert_fits(page: Page) -> None:
+    width = page.evaluate("window.innerWidth")
+    scroll_width = page.evaluate("document.documentElement.scrollWidth")
+    assert scroll_width <= width, f"page is {scroll_width}px wide in a {width}px viewport"
+
+
+def foreign(requests: list[str], base_url: str) -> list[str]:
+    local = (base_url, "blob:", "data:", "about:")
+    return [url for url in requests if not url.startswith(local)]
+
+
+@pytest.mark.parametrize(("width", "height"), WIDTHS)
+def test_page_fits_and_every_link_resolves(
+    visit: Callable[..., Visit], site: Path, base_url: str, width: int, height: int
+) -> None:
+    seen = visit(base_url, width, height)
+    page = seen.page
+    wait_for_demos(page, site)
+    expect(page.locator("#performance")).to_be_visible()
+    expect(page.locator("#perf-tbody tr").first).to_be_visible()
+    expect(page.locator("#try-unavailable")).to_be_visible()
+    expect(page.locator("#try-file-input")).to_be_disabled()
+    assert_fits(page)
+
+    links: list[str] = page.evaluate(COLLECT_LINKS)
+    assert len(links) > 20
+    for link in sorted(set(links)):
+        if not link.startswith(base_url):
+            assert link.startswith("https://"), link
+            continue
+        target, _, fragment = link.partition("#")
+        if fragment:
+            assert page.locator(f"[id='{fragment}']").count() == 1, link
+        response = page.request.get(target)
+        assert response.status == 200, link
+
+    page.locator("#lang-toggle").click()
+    expect(page.locator("html")).to_have_attribute("lang", "zh-TW")
+    assert_fits(page)
+    assert foreign(seen.requests, base_url) == []
+    assert seen.problems == []
+
+
+def test_language_toggle_translates_every_element(
+    visit: Callable[..., Visit], site: Path, base_url: str
+) -> None:
+    seen = visit(base_url)
+    page = seen.page
+    wait_for_demos(page, site)
+    english: list[list[str]] = page.evaluate(I18N_TEXTS)
+    aria = page.locator("#lang-toggle").get_attribute("aria-label")
+
+    page.locator("#lang-toggle").click()
+    expect(page.locator("html")).to_have_attribute("lang", "zh-TW")
+    chinese: list[list[str]] = page.evaluate(I18N_TEXTS)
+    assert len(english) == len(chinese) > 100
+    unchanged = {key for (key, en), (_, zh) in zip(english, chinese, strict=True) if en == zh}
+    assert unchanged <= LANGUAGE_NEUTRAL
+    assert page.locator("#lang-toggle").get_attribute("aria-label") != aria
+    entries = index(site)["reports"]
+    titles = page.locator("#demos-grid .demo-title").all_text_contents()
+    assert titles == [entry["title"]["zh-TW"] for entry in entries]
+    assert "lang=zh-TW" in page.url
+
+    page.reload()
+    expect(page.locator("html")).to_have_attribute("lang", "zh-TW")
+    page.locator("#lang-toggle").click()
+    expect(page.locator("html")).to_have_attribute("lang", "en")
+    wait_for_demos(page, site)
+    assert page.evaluate(I18N_TEXTS) == english
+    assert seen.problems == []
+
+
+def test_demo_cards_render_from_the_index(
+    visit: Callable[..., Visit], site: Path, base_url: str
+) -> None:
+    seen = visit(base_url)
+    page = seen.page
+    wait_for_demos(page, site)
+    data = index(site)
+    meta = page.locator("#demos-meta").inner_text()
+    assert data["version"] in meta
+    assert data["generated_at"] in meta
+    cards = page.locator("#demos-grid .demo-card")
+    for number, entry in enumerate(data["reports"]):
+        card = cards.nth(number)
+        assert card.get_attribute("data-demo") == entry["id"]
+        assert card.locator(".demo-title").inner_text() == entry["title"]["en"]
+        assert card.locator(".demo-summary").inner_text() == entry["summary"]["en"]
+        assert card.locator(".score-badge").inner_text().startswith(f"{round(entry['score'])} · ")
+        findings = entry["findings"]
+        expected = "1 finding" if findings == 1 else f"{findings} findings"
+        assert card.locator(".demo-findings").inner_text() == expected
+        assert card.locator("img").get_attribute("src") == entry["card"]
+        hrefs = [link.get_attribute("href") for link in card.locator(".demo-links a").all()]
+        assert hrefs == [entry["report"], entry["json"], entry["markdown"]]
+    assert seen.problems == []
+
+
+def test_try_refuses_other_files_before_loading_the_checker(
+    visit: Callable[..., Visit], base_url: str
+) -> None:
+    manifest = {
+        "version": __version__,
+        "included": True,
+        "max_deck_bytes": MB,
+        "download_bytes": 18 * MB,
+        "pyodide": {"version": "314.0.8", "url": "pyodide/", "packages": ["micropip"]},
+        "wheels": [
+            {"name": "x.whl", "url": "wheels/x.whl", "bytes": 1, "integrity": "sha256-AA=="}
+        ],
+    }
+
+    def stand_in(page: Page) -> None:
+        page.route(
+            "**/try.json",
+            lambda route: route.fulfill(json=manifest, content_type="application/json"),
+        )
+
+    seen = visit(base_url, 390, 844, before=stand_in)
+    page = seen.page
+    expect(page.locator("#try-file-input")).to_be_enabled()
+    expect(page.locator("#try-size")).to_contain_text("about 18 MB")
+    expect(page.locator("#try-limit")).to_have_text("Up to 1 MB.")
+    expect(page.locator("#try-unavailable")).to_be_hidden()
+
+    page.locator("#try-file-input").set_input_files(
+        {"name": "notes.txt", "mimeType": "text/plain", "buffer": b"fictional notes"}
+    )
+    error = page.locator("#try-error-text")
+    expect(error).to_have_text(
+        "Only .pptx files can be checked in the browser. Use the command line for other formats."
+    )
+    page.locator("#lang-toggle").click()
+    expect(error).to_have_text("瀏覽器內只能檢驗 .pptx 檔案，其他格式請改用命令列工具。")
+    page.locator("#lang-toggle").click()
+
+    page.locator("#try-file-input").set_input_files(
+        {"name": "big.pptx", "mimeType": "application/octet-stream", "buffer": bytes(MB + 1)}
+    )
+    expect(error).to_contain_text("larger than 1 MB")
+    expect(page.locator("#try-result")).to_be_hidden()
+    assert_fits(page)
+    loaded = [url for url in seen.requests if "/pyodide/" in url or "try-worker" in url]
+    assert loaded == []
+    assert seen.problems == []
+
+
+def test_in_browser_audit_matches_the_native_facade(
+    visit: Callable[..., Visit], site: Path, tmp_path: Path
+) -> None:
+    pyodide_dir = os.environ.get(PYODIDE_ENV)
+    if not pyodide_dir:
+        pytest.skip(
+            f"set {PYODIDE_ENV} to a local Pyodide {build_site.PYODIDE.version} directory "
+            "(for example node_modules/pyodide) to run the in-browser audit"
+        )
+    checker_site = tmp_path / "site"
+    shutil.copytree(site, checker_site)
+    lock_text = (build_site.ROOT / "uv.lock").read_text(encoding="utf-8")
+    build_site.write_browser_checker(
+        checker_site,
+        pyodide_dir=Path(pyodide_dir),
+        wheel=None,
+        pypi=build_site.pypi_artifacts(build_site.PYPI_WHEELS, lock_text),
+    )
+    native = json.loads(audit_pptx(FIXTURE.read_bytes(), FIXTURE.name)["json"])
+
+    with serve(checker_site) as base_url:
+        seen = visit(base_url)
+        page = seen.page
+        expect(page.locator("#try-size")).to_be_visible()
+        page.locator("#try-file-input").set_input_files(str(FIXTURE))
+        expect(page.locator("#try-result")).to_be_visible(timeout=180_000)
+
+        score = native["score"]
+        badge = page.locator("#try-result-badge").inner_text()
+        assert badge.startswith(f"{round(score['value'])} · ")
+        titles = page.locator("#try-findings .finding-title").all_text_contents()
+        assert titles == [finding["title"] for finding in native["findings"]]
+        frame = page.frame_locator("#try-iframe")
+        expect(frame.locator("h1").first).to_have_text(native["title"])
+        assert page.locator("#try-iframe").get_attribute("sandbox") == ""
+
+        with page.expect_download() as download:
+            page.locator("#try-download-json").click()
+        browser_report = json.loads(Path(download.value.path()).read_text(encoding="utf-8"))
+        assert download.value.suggested_filename == "fixture_pitch_deck_forensics-hulan-report.json"
+        for key in ("target", "title", "score", "findings", "labels", "notices"):
+            assert browser_report[key] == native[key], key
+        assert foreign(seen.requests, base_url) == []
+        assert seen.problems == []
