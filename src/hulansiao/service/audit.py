@@ -51,6 +51,10 @@ def engine_for(engine_id: EngineId) -> Engine:
         from hulansiao.engines.pptx_forensics import PptxEngine
 
         return PptxEngine()
+    if engine_id is EngineId.NEWS:
+        from hulansiao.engines.news_forensics import NewsEngine
+
+        return NewsEngine()
     raise UnsupportedTargetError(f"no engine is available for {engine_id.value} targets")
 
 
