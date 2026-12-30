@@ -193,7 +193,7 @@ name = "Layered architecture: cli -> web | mcp -> service -> engines | adapters 
 type = "layers"
 layers = [
   "hulansiao.cli",
-  "hulansiao.web | (hulansiao.mcp)",
+  "hulansiao.web | hulansiao.mcp",
   "hulansiao.service",
   "hulansiao.engines | hulansiao.llm | hulansiao.report | hulansiao.store | hulansiao.net | hulansiao.vision | hulansiao.mock_upstream",
   "hulansiao.core",
