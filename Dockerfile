@@ -2,10 +2,14 @@
 #
 #   docker build -t hulansiao .
 #   docker run --rm -p 127.0.0.1:8790:8790 -v hulansiao-data:/data hulansiao
-#   docker run --rm -v "$PWD:/work" -w /work hulansiao check deck.pptx -o hulansiao-out
+#   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work \
+#       hulansiao check deck.pptx -o hulansiao-out
 #
 # The web app has no login: publish the port on 127.0.0.1 only. Inside the container it must
 # listen on 0.0.0.0 to be reachable through the published port, hence --allow-remote.
+# The CLI runs as your own user (--user) so that it can read the deck and write the reports in
+# the mounted directory. That user cannot write /data, so these runs keep no audit history and
+# say so in a note.
 
 ARG PYTHON_IMAGE=python:3.12-slim
 

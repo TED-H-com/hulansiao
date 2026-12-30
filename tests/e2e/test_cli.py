@@ -146,6 +146,28 @@ def test_env_file_option_is_read_and_validated(tmp_path: Path) -> None:
     assert f"--env-file {nope} does not exist\n" in missing.stderr
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes to read-only directories")
+def test_a_read_only_working_directory_ends_in_a_clean_error(tmp_path: Path) -> None:
+    # As in `docker run -v "$PWD:/work"` when the container's user cannot write $PWD.
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    (locked / "deck.pptx").write_bytes(build_deck(numbered(3)))
+    locked.chmod(0o555)
+    try:
+        result = _run("check", "deck.pptx", "-f", "json", cwd=locked)
+    finally:
+        locked.chmod(0o755)
+    assert result.returncode == 2, result.stderr
+    assert "note: the audit store is unavailable" in result.stderr  # so nothing is saved
+    assert result.stderr.endswith(
+        "error (input_error): cannot create the report directory hulansiao-out: "
+        "permission denied\n"
+        "hint: -o/--out names a directory you can write to; it is created when it does not "
+        "exist.\n"
+    )
+    assert "Traceback" not in result.stderr
+
+
 def test_dotenv_in_working_directory_is_ignored(tmp_path: Path) -> None:
     deck = tmp_path / "deck.pptx"
     deck.write_bytes(build_deck(numbered(3)))

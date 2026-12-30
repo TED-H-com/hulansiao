@@ -1,7 +1,13 @@
-"""Report files on disk: hulan-report.{html,json,md} and hulan-card.png, written atomically."""
+"""Report files on disk: hulan-report.{html,json,md} and hulan-card.png, written atomically.
+
+A directory that cannot be created or written (the name of an existing file, a read-only or
+missing parent, a full disk) is an InputError naming the path and the reason, never a bare
+OSError; a partly written file is removed.
+"""
 
 from __future__ import annotations
 
+import contextlib
 import os
 from collections.abc import Iterable
 from pathlib import Path
@@ -43,8 +49,14 @@ def write_reports(
     layout: Layout = "landscape",
     notices: list[str] | None = None,
 ) -> list[Path]:
-    """Write the requested report files; share-card notices are appended to `notices`."""
-    out.mkdir(parents=True, exist_ok=True)
+    """Write the requested report files; share-card notices are appended to `notices`.
+
+    Raises InputError when `out` cannot be created or a file in it cannot be written.
+    """
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise _unwritable(f"cannot create the report directory {out}", exc) from exc
     written: list[Path] = []
     for fmt in formats:
         if fmt == "html":
@@ -60,7 +72,20 @@ def write_reports(
             data = render_markdown(report).encode("utf-8")
         path = out / REPORT_NAMES[fmt]
         tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-        tmp.write_bytes(data)
-        tmp.replace(path)
+        try:
+            tmp.write_bytes(data)
+            tmp.replace(path)
+        except OSError as exc:
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)
+            raise _unwritable(f"cannot write {path}", exc) from exc
         written.append(path)
     return written
+
+
+def _unwritable(what: str, exc: OSError) -> InputError:
+    reason = exc.strerror or str(exc)
+    return InputError(
+        f"{what}: {reason[:1].lower()}{reason[1:]}",
+        hint="Name a directory you can write to; it is created when it does not exist.",
+    )

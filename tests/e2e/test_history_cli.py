@@ -83,6 +83,31 @@ def test_saved_reports_can_be_listed_shown_and_deleted(workdir: Path) -> None:
     assert _run("cache", "purge", cwd=workdir).stdout.strip() == "removed 0 cached responses"
 
 
+def test_report_files_that_cannot_be_written_point_at_the_saved_report(workdir: Path) -> None:
+    taken = workdir / "report.json"
+    taken.write_text("fictional notes\n", encoding="utf-8")
+    result = _run("check", "deck.pptx", "-q", "-f", "json", "-o", "report.json", cwd=workdir)
+    assert result.returncode == 2, result.stderr
+    (saved,) = json.loads(_run("history", "list", "--json", cwd=workdir).stdout)
+    assert result.stderr == (
+        "error (input_error): cannot create the report directory report.json: file exists; "
+        f"report {saved['id']} is saved in the history\n"
+        "hint: -o/--out names a directory you can write to; it is created when it does not "
+        f"exist. Write its files with `hulansiao history show {saved['id']} -o DIR`.\n"
+    )
+
+    shown = _run("history", "show", saved["id"], "-q", "-o", "report.json", cwd=workdir)
+    assert shown.returncode == 2, shown.stderr
+    assert shown.stderr.startswith(
+        "error (input_error): cannot create the report directory report.json: file exists; "
+    )
+    assert "Traceback" not in shown.stderr
+    again = _run("history", "show", saved["id"], "-q", "-f", "json", "-o", "again", cwd=workdir)
+    assert again.returncode == 0, again.stderr
+    assert (workdir / "again" / "hulan-report.json").is_file()
+    assert taken.read_text(encoding="utf-8") == "fictional notes\n"
+
+
 def test_reading_commands_create_no_store(workdir: Path) -> None:
     assert _run("history", "list", "--json", cwd=workdir).stdout.strip() == "[]"
     missing = _run("history", "show", "01ABC", cwd=workdir)

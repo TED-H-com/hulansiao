@@ -236,9 +236,20 @@ def check(
             if runtime.store_error is not None and not quiet:
                 note_store_unavailable(runtime.store_error)
             report = runtime.service.audit(target, base_dir=Path.cwd(), progress=progress)
+            saved = not no_history and in_history(runtime.store, report.id)
     except HulansiaoError as exc:
         fail(exc)
-    deliver(report, out, formats, layout=layout, quiet=quiet)
+    deliver(report, out, formats, layout=layout, quiet=quiet, saved=saved)
+
+
+def in_history(store: AuditStore | None, report_id: str) -> bool:
+    """Whether the history holds the report, so `history show` can write its files again."""
+    if store is None:
+        return False
+    try:
+        return any(row.id == report_id for row in store.list_reports(query=report_id))
+    except HulansiaoError:
+        return False
 
 
 def note_store_unavailable(error: HulansiaoError) -> None:
@@ -251,15 +262,39 @@ def note_store_unavailable(error: HulansiaoError) -> None:
 
 
 def deliver(
-    report: AuditReport, out: Path, formats: list[str], *, layout: Layout, quiet: bool
+    report: AuditReport,
+    out: Path,
+    formats: list[str],
+    *,
+    layout: Layout,
+    quiet: bool,
+    saved: bool,
 ) -> None:
-    """Write the report files, then print the notes and the summary unless quiet."""
+    """Write the report files, then print the notes and the summary unless quiet.
+
+    `saved` says whether the history holds the report: when the files cannot be written, the
+    error then names the `hulansiao history show` command that writes them again.
+    """
     notices: list[str] = []
-    written = report_files.write_reports(report, out, formats, layout=layout, notices=notices)
+    try:
+        written = report_files.write_reports(report, out, formats, layout=layout, notices=notices)
+    except InputError as exc:
+        fail(not_written(exc, report.id if saved else None))
     if not quiet:
         for notice in notices:
             err_console.print(f"[yellow]note[/yellow]: {shown(notice)}")
         print_summary(report, written)
+
+
+def not_written(error: InputError, saved_id: str | None) -> InputError:
+    """The error for report files that could not be written, with what to do about it."""
+    hint = "-o/--out names a directory you can write to; it is created when it does not exist."
+    if saved_id is None:
+        return InputError(error.message, hint=hint)
+    return InputError(
+        f"{error.message}; report {saved_id} is saved in the history",
+        hint=f"{hint} Write its files with `hulansiao history show {saved_id} -o DIR`.",
+    )
 
 
 @app.command()
@@ -481,7 +516,7 @@ def history_show(
                 fail(exc)
     if report is None:
         fail(unknown_report([wanted]))
-    deliver(report, out, formats, layout=layout, quiet=quiet)
+    deliver(report, out, formats, layout=layout, quiet=quiet, saved=True)
 
 
 @history_app.command("delete")
