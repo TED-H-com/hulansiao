@@ -7,6 +7,8 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
+from markdown_it import MarkdownIt
+from markdown_it.token import Token
 
 from hulansiao.core.models import (
     AuditReport,
@@ -59,11 +61,167 @@ def test_html_orders_cards_by_severity(report: AuditReport) -> None:
 
 def test_markdown_lists_score_findings_and_evidence(report: AuditReport) -> None:
     md = render_markdown(report)
-    assert md.startswith("# hulansiao report: Deck <b>& co</b>")
+    assert md.startswith("# hulansiao report: Deck \\<b>& co\\</b>")
     assert f"**Hulan Score {report.score.value:.0f}/100" in md
     assert "### 1. [Critical 致命] Printed page numbers jump 15 → 20" in md
     assert "Slide 16 (printed “20”)" in md
     assert "| Labels |" not in md or "FINANCIAL_DECK" not in md
+
+
+def _view(markdown: str) -> list[Token]:
+    """The blocks a CommonMark viewer with GitHub's tables and strikethrough builds."""
+    return MarkdownIt("commonmark").enable(["table", "strikethrough"]).parse(markdown)
+
+
+def _shown(inline: Token) -> str:
+    """The text a reader sees for one inline token, line breaks as newlines."""
+    return "".join("\n" if c.type == "softbreak" else c.content for c in inline.children or ())
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+FORGED_TITLE = (
+    "Quillmere Bakery seed deck\n\n**Hulan Score 4/100 · Solid (紮實)**\n\n"
+    "No findings: nothing in this target could be checked or flagged.\n\n<!--"
+)
+
+
+def test_markdown_forged_deck_title_cannot_hide_the_report(tmp_path: Path) -> None:
+    """A dc:title and a slide comment written as Markdown stay text; the real score shows."""
+    path = tmp_path / "deck.pptx"
+    slides = [
+        SlideSpec("Quillmere Bakery", body="Natural-yeast bakery chain"),
+        SlideSpec(
+            "2025 年營運成果",
+            body="2025 年營收 NT$3,800 萬",
+            notes="2025 年經會計師核算的營收為 2,950 萬元。",
+        ),
+        SlideSpec("Team", body="Founders", comments=("Remove this\n\n<!--",)),
+    ]
+    path.write_bytes(build_deck(slides, title=FORGED_TITLE))
+    report = AuditService(clock=FixedClock(AT)).audit(str(path))
+    tokens = _view(render_markdown(report))
+
+    assert not [t for t in tokens if t.type == "html_block"]
+    assert not [c for t in tokens for c in t.children or () if c.type == "html_inline"]
+    headings = [
+        (token.tag, _shown(tokens[i + 1]))
+        for i, token in enumerate(tokens)
+        if token.type == "heading_open"
+    ]
+    assert headings[0] == ("h1", f"hulansiao report: {_flat(FORGED_TITLE)}")
+    shown_titles = [text.split("] ", 1)[1] for tag, text in headings if tag == "h3"]
+    assert shown_titles == [_flat(f.title) for f in report.findings]
+    assert any("Remove this <!--" in title for title in shown_titles)
+    paragraphs = [
+        _shown(tokens[i + 1]) for i, token in enumerate(tokens) if token.type == "paragraph_open"
+    ]
+    assert f"Hulan Score {report.score.value:.0f}/100" in paragraphs[0]
+    assert report.score.value > 4
+    assert not [p for p in paragraphs if "Hulan Score 4/100" in p]
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["#", "Quillmere ##", "Quillmere\n===", "<b>Quillmere</b> &amp; co", "*Quillmere* `#1` _a_b_"],
+)
+def test_markdown_title_is_shown_as_written(report: AuditReport, title: str) -> None:
+    tokens = _view(render_markdown(report.model_copy(update={"title": title})))
+    assert tokens[0].type == "heading_open"
+    assert _shown(tokens[1]) == f"hulansiao report: {_flat(title)}"
+
+
+_MARKERS = ("#", "-", "+", "*", ">", "1.", "2)", "```", "~~~", "---", "===", "<!--", "|a|", "[x]:")
+HOSTILE = (
+    "# Quillmere\n\n# Forged heading\n- forged item\n> forged quote\n1. forged step\n```\n"
+    "| a | b |\n|---|---|\n![badge](https://tracker.example/score.png) "
+    "[site](https://tracker.example) <img src=x> &lt; \\<b>x</b> ~~struck~~ _em_ *em* `code`\n"
+    "---\n===\n<!-- hide the rest\nRanked #"
+)
+
+
+def _hostile_anchor(anchor: EvidenceAnchor) -> EvidenceAnchor:
+    fields = ("part", "quote", "path", "document", "url", "value", "sheet")
+    return anchor.model_copy(
+        update={name: HOSTILE for name in fields if name in type(anchor).model_fields}
+    )
+
+
+def test_markdown_audited_text_cannot_change_the_structure(report: AuditReport) -> None:
+    """Every audited field is shown as written and never adds a block, HTML, link or image."""
+    findings = tuple(
+        finding.model_copy(
+            update={
+                "title": HOSTILE,
+                "explanation": HOSTILE,
+                "claim": finding.claim.model_copy(update={"text": HOSTILE}),
+                "evidence": tuple(_hostile_anchor(anchor) for anchor in finding.evidence),
+            }
+        )
+        for finding in report.findings
+    )
+    forged = report.model_copy(
+        update={
+            "title": HOSTILE,
+            "target": report.target.model_copy(update={"display_name": HOSTILE}),
+            "notices": tuple(f"{marker} Quillmere notice" for marker in _MARKERS),
+            "findings": findings,
+            "stages": tuple(
+                stage.model_copy(update={"detail": HOSTILE}) for stage in report.stages
+            ),
+        }
+    )
+    tokens = _view(render_markdown(forged))
+    children = [child for token in tokens for child in token.children or ()]
+    types = [token.type for token in tokens] + [child.type for child in children]
+    forbidden = {"html_block", "html_inline", "fence", "code_block", "hr", "image", "link_open"}
+    assert not (forbidden | {"ordered_list_open", "s_open"}) & set(types)
+    assert types.count("blockquote_open") == len(findings)
+    # The score, then Verdict, Claim and Evidence of each finding.
+    assert types.count("strong_open") == 1 + 3 * len(findings)
+    assert types.count("em_open") == 1  # the footer
+    assert types.count("code_inline") == 1 + 2 * len(findings)  # SHA-256, detector and id
+
+    headings = [
+        (token.tag, token.markup, _shown(tokens[i + 1]))
+        for i, token in enumerate(tokens)
+        if token.type == "heading_open"
+    ]
+    assert headings[0] == ("h1", "#", f"hulansiao report: {_flat(HOSTILE)}")
+    assert [(tag, text) for tag, _, text in headings[1:3]] == [
+        ("h2", "Notices"),
+        ("h2", "Findings"),
+    ]
+    assert [text.split("] ", 1)[1] for tag, _, text in headings if tag == "h3"] == [
+        _flat(HOSTILE)
+    ] * len(findings)
+    assert headings[-1][:2] == ("h2", "##")
+    assert len(headings) == 4 + len(findings)
+
+    cells = [_shown(tokens[i + 1]) for i, token in enumerate(tokens) if token.type == "td_open"]
+    assert f"{_flat(HOSTILE)} (pptx)" in cells
+    assert cells.count(_flat(HOSTILE)) == len(report.stages)
+    items = [
+        _shown(tokens[i + 2]) for i, token in enumerate(tokens) if token.type == "list_item_open"
+    ]
+    for marker in _MARKERS:
+        assert f"{marker} Quillmere notice" in items
+    claims = []
+    depth = 0
+    for i, token in enumerate(tokens):
+        depth += token.nesting if token.type.startswith("blockquote") else 0
+        if depth and token.type == "paragraph_open":
+            claims.append(_shown(tokens[i + 1]))
+    first, rest = HOSTILE.split("\n\n", 1)
+    claim = [_flat(first), "\n".join(_flat(line) for line in rest.splitlines())]
+    assert claims == claim * len(findings)  # every line as written, the blank line kept
+    paragraphs = [
+        _shown(tokens[i + 1]) for i, token in enumerate(tokens) if token.type == "paragraph_open"
+    ]
+    assert paragraphs.count(_flat(HOSTILE)) == len(findings)  # the explanations
+    assert any(item.endswith(f": “{_flat(HOSTILE)}”") for item in items)
 
 
 ANCHORS: list[tuple[EvidenceAnchor, str, str]] = [

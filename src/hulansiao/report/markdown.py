@@ -1,30 +1,61 @@
-"""Markdown report: the same content as the HTML report, for terminals, PRs and chat."""
+"""Markdown report: the same content as the HTML report, for terminals, PRs and chat.
+
+Audited text (the deck title, notices, finding titles and explanations, claims, evidence
+locations and quotes) is shown as written but can never change the report's structure: it is
+kept on one line (the claim keeps its lines, each one quoted), and every character that could
+start a block, open raw HTML, a link, an image or code, or split a table cell is escaped.
+"""
 
 from __future__ import annotations
+
+import re
+from typing import Final
 
 from hulansiao.core.models import AuditReport, Finding
 from hulansiao.report.anchors import describe, quote_of
 from hulansiao.report.labels import BAND_LABELS, SEVERITY_LABELS, VERDICT_LABELS
 
+#: Anywhere in a line: backslash escapes, code, emphasis and strikethrough, links and images, raw
+#: HTML and autolinks, table cells; `_` unless inside a word (where it cannot emphasise, so file
+#: names and URLs stay as they are); `&` where it would start a character reference.
+_ANYWHERE: Final = re.compile(r"[\\`*~\[\]<|]|_(?![^\W_])|(?<![^\W_])_|&(?=#?\w+;)")
+#: At the start of a line: a heading, block quote, list item, rule or setext underline.
+_LINE_START: Final = re.compile(r"^(?:[#>+=-]|(?P<digits>\d{1,9})(?=[.)]))")
+#: A closing sequence of `#`s that a heading would silently drop (the text follows a space).
+_CLOSING_HASHES: Final = re.compile(r"(?<!\S)#+$")
 
-def _cell(text: str) -> str:
-    return text.replace("|", "\\|").replace("\n", " ")
+
+def _inline(text: str) -> str:
+    """Audited text on one line, shown as written: it cannot end a heading, item or table row."""
+    escaped = _ANYWHERE.sub(r"\\\g<0>", " ".join(text.split()))
+    return _CLOSING_HASHES.sub(r"\\\g<0>", escaped)
+
+
+def _escape_start(match: re.Match[str]) -> str:
+    digits = match.group("digits")
+    return f"{digits}\\" if digits else f"\\{match.group()}"
+
+
+def _line(text: str) -> str:
+    """Audited text that begins a line (paragraph, list item, quoted line): never a new block."""
+    return _LINE_START.sub(_escape_start, _inline(text))
 
 
 def _quote_block(text: str) -> list[str]:
-    return [f"> {line}" if line else ">" for line in text.strip().splitlines()]
+    lines = [_line(line) for line in text.strip().splitlines()]
+    return [f"> {line}" if line else ">" for line in lines]
 
 
 def render_markdown(report: AuditReport) -> str:
     band_en, band_zh = BAND_LABELS[report.score.band]
     lines = [
-        f"# hulansiao report: {report.title}",
+        f"# hulansiao report: {_inline(report.title)}",
         "",
         f"**Hulan Score {report.score.value:.0f}/100 · {band_en} ({band_zh})**",
         "",
         "| | |",
         "|---|---|",
-        f"| Target | {_cell(report.target.display_name)} ({report.target.kind.value}) |",
+        f"| Target | {_inline(report.target.display_name)} ({report.target.kind.value}) |",
         f"| Engine | {report.engine.value} |",
         f"| Findings | {len(report.findings)} |",
         f"| Raw score | {report.score.raw:.1f} |",
@@ -42,7 +73,7 @@ def render_markdown(report: AuditReport) -> str:
     lines.append("")
     if report.notices:
         lines.extend(["## Notices", ""])
-        lines.extend(f"- {notice}" for notice in report.notices)
+        lines.extend(f"- {_line(notice)}" for notice in report.notices)
         lines.append("")
     lines.extend(["## Findings", ""])
     if not report.findings:
@@ -53,7 +84,7 @@ def render_markdown(report: AuditReport) -> str:
         lines.extend(["## Stages", "", "| Stage | Status | ms | Detail |", "|---|---|---|---|"])
         lines.extend(
             f"| {stage.name} | {stage.status.value} | {stage.duration_ms:.0f} | "
-            f"{_cell(stage.detail)} |"
+            f"{_inline(stage.detail)} |"
             for stage in report.stages
         )
         lines.append("")
@@ -68,7 +99,7 @@ def _finding(number: int, finding: Finding) -> list[str]:
     sev_en, sev_zh = SEVERITY_LABELS[finding.severity]
     ver_en, ver_zh = VERDICT_LABELS[finding.verdict]
     lines = [
-        f"### {number}. [{sev_en} {sev_zh}] {finding.title}",
+        f"### {number}. [{sev_en} {sev_zh}] {_inline(finding.title)}",
         "",
         (
             f"- Verdict: **{ver_en}** ({ver_zh}) · basis {finding.basis.value} · "
@@ -79,10 +110,10 @@ def _finding(number: int, finding: Finding) -> list[str]:
     if finding.tags:
         lines.append(f"- Tags: {', '.join(tag.value for tag in finding.tags)}")
     lines.extend(["", "**Claim**", "", *_quote_block(finding.claim.text), ""])
-    lines.extend([finding.explanation, "", "**Evidence**", ""])
+    lines.extend([_line(finding.explanation), "", "**Evidence**", ""])
     for anchor in finding.evidence:
         quote = quote_of(anchor).strip()
-        suffix = f": “{_cell(quote)}”" if quote else ""
-        lines.append(f"- {describe(anchor)}{suffix}")
+        suffix = f": “{_inline(quote)}”" if quote else ""
+        lines.append(f"- {_line(describe(anchor))}{suffix}")
     lines.append("")
     return lines
