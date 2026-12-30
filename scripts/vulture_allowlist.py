@@ -40,3 +40,6 @@ numbers.ratio
 config.Settings.db_path
 config.Settings.provider
 options.service_url
+from hulansiao.net import http as net_http  # noqa: E402
+
+net_http.HttpFetcher.with_cancel
