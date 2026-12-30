@@ -175,7 +175,28 @@ def test_empty_or_short_input_is_invalid(tmp_path: Path, raw: str) -> None:
         route(raw, base_dir=tmp_path)
 
 
-@pytest.mark.parametrize("raw", ["/etc/hosts", "./deck.pptx", "deck.pptx", "~/notes.md"])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        r"C:\Decks\Q3 plan.pptx",
+        "C:/Decks/Q3 plan.pptx",
+        r"\\fileserver\share\Q3 plan.pptx",
+        r".\Q3 plan.pptx",
+        r"..\decks\Q3 plan.pptx",
+        r"~\Q3 plan.pptx",
+    ],
+)
+def test_missing_windows_paths_with_spaces_are_reported_as_missing(
+    tmp_path: Path, raw: str
+) -> None:
+    with pytest.raises(InputError, match="file or directory not found"):
+        route(raw, base_dir=tmp_path)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    ["/etc/hosts", "./deck.pptx", "deck.pptx", "~/notes.md", r"C:\Users\Pat Doe\deck.pptx"],
+)
 def test_local_paths_are_refused_when_not_allowed(raw: str) -> None:
     with pytest.raises(InputError, match="local file paths are not accepted"):
         route(raw, allow_local=False)
@@ -187,6 +208,13 @@ def test_remote_targets_still_route_when_local_paths_are_refused() -> None:
     text = route("這家公司說營收翻倍，詳見 report.pdf", allow_local=False)
     assert text.kind is TargetKind.SOCIAL
     assert text.locator is LocatorKind.INLINE_TEXT
+
+
+def test_tilde_text_is_a_post_and_unknown_home_is_a_missing_path(tmp_path: Path) -> None:
+    post = route("~50% of our users renewed, says the founder", base_dir=tmp_path)
+    assert post.locator is LocatorKind.INLINE_TEXT
+    with pytest.raises(InputError, match="file or directory not found"):
+        route("~no-such-user-hls/deck.pptx", base_dir=tmp_path)
 
 
 def test_sentence_ending_in_a_domain_is_text_not_a_missing_file() -> None:

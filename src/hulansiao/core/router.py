@@ -102,7 +102,7 @@ def route(raw: str, *, base_dir: Path | None = None, allow_local: bool = True) -
         return Target(raw, TargetKind.PAPER, LocatorKind.ARXIV, f"arXiv:{ident}", identifier=ident)
     single_line = "\n" not in value and len(value) < 4096
     if single_line and allow_local:
-        path = Path(value).expanduser()
+        path = _expand_user(value)
         if base_dir is not None and not path.is_absolute():
             path = base_dir / path
         if _exists(path):
@@ -131,11 +131,24 @@ def _exists(path: Path) -> bool:
         return False
 
 
+#: Path starts: /, ./, ../, ~, ~/ and ~user/, plus the Windows forms C:\, C:/, \\server, .\, ..\.
+_PATH_START = re.compile(r"^(?:\.{0,2}/|~[^\s/\\]*(?:[/\\]|$)|[A-Za-z]:[\\/]|\\\\|\.{1,2}\\)")
+
+
 def _looks_like_path(value: str) -> bool:
-    """Path-shaped input: starts like a path, or is one token ending in a file extension."""
-    if value.startswith(("/", "./", "../", "~")):
+    """Path-shaped input: a POSIX or Windows path start, or one token ending in a file extension."""
+    if _PATH_START.match(value):
         return True
     return not any(ch.isspace() for ch in value) and bool(re.search(r"\.[A-Za-z0-9]{2,5}$", value))
+
+
+def _expand_user(value: str) -> Path:
+    """`~` and `~user` expanded; left as typed when that home directory cannot be determined."""
+    path = Path(value)
+    try:
+        return path.expanduser()
+    except RuntimeError:
+        return path
 
 
 def _route_url(url: str) -> Target:
