@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
 
 from hulansiao.core.errors import ConfigError
-from hulansiao.service.config import DEFAULT_MODELS, LLM_PROVIDERS, load_settings, read_dotenv
+from hulansiao.service.config import (
+    DEFAULT_MODELS,
+    LLM_PROVIDERS,
+    choose_llm,
+    load_settings,
+    read_dotenv,
+)
 
 
 def test_defaults_without_any_variable(tmp_path: Path) -> None:
@@ -83,6 +90,51 @@ def test_invalid_values_raise_config_error(env: dict[str, str], message: str) ->
 
 def test_llm_none_disables_the_second_stage() -> None:
     assert load_settings({"HULANSIAO_LLM": "none"}).llm_provider is None
+
+
+def test_llm_and_model_options_override_the_environment_for_one_run() -> None:
+    loaded = load_settings({"HULANSIAO_LLM": "gemini", "HULANSIAO_OPENAI_MODEL": "gpt-from-env"})
+    assert choose_llm(loaded) is loaded
+    assert not loaded.llm_from_option
+    chosen = choose_llm(loaded, llm=" OpenAI ", model=" mock-model ")
+    assert chosen.llm_provider == "openai"
+    assert chosen.llm_from_option
+    selected = chosen.provider()
+    assert selected is not None
+    assert selected.model == "mock-model"
+    assert chosen.providers["gemini"].model == DEFAULT_MODELS["gemini"]
+    assert loaded.providers["openai"].model == "gpt-from-env"  # the loaded settings stay as read
+
+
+def test_the_model_option_applies_to_the_provider_the_environment_selects() -> None:
+    chosen = choose_llm(load_settings({"HULANSIAO_LLM": "ollama"}), model="llama-test")
+    assert not chosen.llm_from_option
+    selected = chosen.provider()
+    assert selected is not None
+    assert (selected.name, selected.model) == ("ollama", "llama-test")
+
+
+def test_llm_option_none_turns_the_review_off() -> None:
+    chosen = choose_llm(load_settings({"HULANSIAO_LLM": "openai"}), llm="none")
+    assert chosen.llm_provider is None
+    assert chosen.provider() is None
+
+
+@pytest.mark.parametrize(
+    ("llm", "model", "message"),
+    [
+        ("bard", None, f"--llm must be one of {', '.join(LLM_PROVIDERS)} or none, not 'bard'"),
+        (None, "  ", "--model needs a model name"),
+        (None, "gpt-x", "--model gpt-x needs an LLM provider, and none is selected"),
+        ("none", "gpt-x", "--model gpt-x needs an LLM provider, and none is selected"),
+    ],
+)
+def test_invalid_llm_options_raise_config_error(
+    llm: str | None, model: str | None, message: str
+) -> None:
+    with pytest.raises(ConfigError, match=re.escape(message)) as caught:
+        choose_llm(load_settings({}), llm=llm, model=model)
+    assert caught.value.exit_code == 3
 
 
 def test_dotenv_fills_but_never_overrides(tmp_path: Path) -> None:

@@ -42,6 +42,11 @@ With hulansiao installed, the command is `hulansiao check <target> -f json,md -o
   fonts, extras) and exits 1 when something needed is broken; `--json` gives the same as JSON.
 - API keys and settings come from environment variables or `~/.config/hulansiao/.env`
   (see `.env.example`); `--env-file PATH` picks another file. Never put keys on the command line.
+- The adversarial LLM review is opt-in. `HULANSIAO_LLM` selects its provider; for one run of
+  `check`, `serve` or `mcp`, `--llm PROVIDER` overrides it (`gemini`, `anthropic`, `openai`,
+  `openrouter`, `ollama`, or `none` to turn the review off) and `--model MODEL` replaces the
+  selected provider's model. The provider's key is still read from the environment or the
+  `.env` file; a missing key stops the run with exit code `3` and names the variable.
 
 ## Use it as an MCP server
 

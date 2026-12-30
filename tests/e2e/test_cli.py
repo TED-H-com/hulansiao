@@ -146,6 +146,30 @@ def test_a_provider_without_its_key_stops_check_and_serve_with_a_hint(tmp_path: 
     assert not (tmp_path / ".xdg-data").exists()
 
 
+def test_the_llm_option_takes_the_providers_key_only_from_the_environment(tmp_path: Path) -> None:
+    deck = tmp_path / "deck.pptx"
+    deck.write_bytes(build_deck(numbered(3)))
+    for args in (("check", str(deck), "-q"), ("serve", "--port", "1"), ("mcp",)):
+        result = _run(*args, "--llm", "anthropic", "--model", "claude-test", cwd=tmp_path)
+        assert result.returncode == 3, result.stderr
+        assert "error (config_error): --llm anthropic needs ANTHROPIC_API_KEY" in result.stderr
+        assert (
+            "hint: Set ANTHROPIC_API_KEY in the environment or the per-user .env file, "
+            "or pass --llm none." in result.stderr
+        )
+        assert "Traceback" not in result.stderr
+    bad = _run("check", str(deck), "-q", "--llm", "bard", cwd=tmp_path)
+    assert bad.returncode == 3
+    assert "--llm must be one of gemini, anthropic, openai, openrouter, ollama or none" in (
+        bad.stderr
+    )
+    orphan = _run("check", str(deck), "-q", "--model", "claude-test", cwd=tmp_path)
+    assert orphan.returncode == 3
+    assert "--model claude-test needs an LLM provider" in orphan.stderr
+    assert "hint: Choose one with --llm or HULANSIAO_LLM." in orphan.stderr
+    assert not (tmp_path / "hulansiao-out").exists()
+
+
 def test_a_missing_browser_profile_stops_check_and_serve_with_a_hint(tmp_path: Path) -> None:
     deck = tmp_path / "deck.pptx"
     deck.write_bytes(build_deck(numbered(3)))

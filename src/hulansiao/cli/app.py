@@ -25,7 +25,7 @@ from hulansiao.report.anchors import short_citation
 from hulansiao.report.card import Layout
 from hulansiao.report.labels import BAND_LABELS, SEVERITY_LABELS
 from hulansiao.service.compose import open_runtime, open_store
-from hulansiao.service.config import Settings, default_env_file, load_settings
+from hulansiao.service.config import Settings, choose_llm, default_env_file, load_settings
 from hulansiao.store.audits import MAX_LIST_LIMIT, AuditStore
 
 #: Findings listed in the terminal summary; the report files hold all of them.
@@ -94,12 +94,36 @@ EnvFileOption = Annotated[
 ]
 
 
-def settings_from(env_file: Path | None) -> Settings:
-    """Environment variables, filled in by --env-file or the per-user .env when present."""
+LlmOption = Annotated[
+    str | None,
+    typer.Option(
+        "--llm",
+        metavar="PROVIDER",
+        help="LLM provider for the adversarial review in this run: gemini, anthropic, openai, "
+        "openrouter, ollama or none (overrides HULANSIAO_LLM). Its API key is read only from "
+        "the environment or the .env file, never from the command line.",
+    ),
+]
+ModelOption = Annotated[
+    str | None,
+    typer.Option(
+        "--model",
+        metavar="MODEL",
+        help="Model of the selected LLM provider in this run "
+        "(overrides HULANSIAO_<PROVIDER>_MODEL).",
+    ),
+]
+
+
+def settings_from(
+    env_file: Path | None, *, llm: str | None = None, model: str | None = None
+) -> Settings:
+    """Environment variables, filled in by --env-file or the per-user .env when present, with
+    the LLM provider and model chosen by --llm and --model."""
     dotenv = env_file if env_file is not None else default_env_file()
     if env_file is not None and not env_file.is_file():
         raise ConfigError(f"--env-file {env_file} does not exist")
-    return load_settings(dotenv=dotenv)
+    return choose_llm(load_settings(dotenv=dotenv), llm=llm, model=model)
 
 
 def parse_formats(value: str) -> list[str]:
@@ -183,6 +207,8 @@ def check(
             "that need a login (same as HULANSIAO_BROWSER_PROFILE; needs the browser extra).",
         ),
     ] = None,
+    llm: LlmOption = None,
+    model: ModelOption = None,
     env_file: EnvFileOption = None,
 ) -> None:
     """Audit one target and write hulan-report.{html,json,md} and hulan-card.png."""
@@ -190,7 +216,7 @@ def check(
     layout = parse_layout(card)
     progress = None if quiet else ConsoleProgress(err_console)
     try:
-        settings = settings_from(env_file)
+        settings = settings_from(env_file, llm=llm, model=model)
         if timeout is not None:
             settings = replace(settings, audit_timeout_s=timeout or None)
         if offline:
@@ -252,6 +278,8 @@ def serve(
     no_history: Annotated[
         bool, typer.Option("--no-history", help="Do not save finished reports to the history.")
     ] = False,
+    llm: LlmOption = None,
+    model: ModelOption = None,
     env_file: EnvFileOption = None,
 ) -> None:
     """Run the local web app: drop UI, REST API, SSE and WebSocket progress."""
@@ -263,7 +291,7 @@ def serve(
     bare = host.strip("[]")
     try:
         check_bind(bare, allow_remote=allow_remote)
-        settings = settings_from(env_file)
+        settings = settings_from(env_file, llm=llm, model=model)
         preflight(settings)  # fail here, with a hint, rather than in the server's startup
         config = WebConfig(
             settings=settings,
@@ -281,12 +309,12 @@ def serve(
 
 
 @app.command()
-def mcp(env_file: EnvFileOption = None) -> None:
+def mcp(llm: LlmOption = None, model: ModelOption = None, env_file: EnvFileOption = None) -> None:
     """Run the MCP server on stdio for Claude Code, Codex and other MCP clients."""
     from hulansiao.mcp.server import create_server
 
     try:
-        runtime = open_runtime(settings_from(env_file))
+        runtime = open_runtime(settings_from(env_file, llm=llm, model=model))
     except HulansiaoError as exc:
         fail(exc)
     with runtime:

@@ -39,7 +39,7 @@ class ClosableLLM(LLMClient, Protocol):
 
 
 def usable_provider(settings: Settings) -> ProviderSettings | None:
-    """The provider HULANSIAO_LLM selects, or None when none is selected.
+    """The provider HULANSIAO_LLM (or --llm) selects, or None when none is selected.
 
     Sending audited documents to a third party is opt-in: an API key in the environment never
     selects a provider by itself. Raises ConfigError as check_provider does.
@@ -60,17 +60,23 @@ def check_provider(provider: ProviderSettings, settings: Settings) -> None:
     name = provider.name
     key_env = PROVIDER_ENDPOINTS[name][0]
     if key_env is not None and not provider.configured:
+        set_none = "pass --llm none" if settings.llm_from_option else "set HULANSIAO_LLM=none"
         raise ConfigError(
-            f"HULANSIAO_LLM={name} needs {key_env}",
-            hint=f"Set {key_env} in the environment or the per-user .env file, "
-            "or set HULANSIAO_LLM=none.",
+            f"{_choice(settings, name)} needs {key_env}",
+            hint=f"Set {key_env} in the environment or the per-user .env file, or {set_none}.",
         )
     if settings.offline and not _is_loopback(provider.base_url):
         raise ConfigError(
             f"HULANSIAO_OFFLINE keeps the audited material on this machine, but "
-            f"HULANSIAO_LLM={name} would send it to {_host(provider.base_url)}",
-            hint="Use HULANSIAO_LLM=ollama with a local Ollama, or HULANSIAO_LLM=none.",
+            f"{_choice(settings, name)} would send it to {_host(provider.base_url)}",
+            hint=f"Use {_choice(settings, 'ollama')} with a local Ollama, "
+            f"or {_choice(settings, 'none')}.",
         )
+
+
+def _choice(settings: Settings, value: str) -> str:
+    """A provider choice written the way the user made it: `--llm X` or `HULANSIAO_LLM=X`."""
+    return f"--llm {value}" if settings.llm_from_option else f"HULANSIAO_LLM={value}"
 
 
 def build_llm(

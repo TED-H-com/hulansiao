@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Final
 
@@ -77,6 +77,9 @@ class Settings:
     home: Path
     offline: bool = False
     llm_provider: str | None = None
+    #: True when --llm chose llm_provider for this run, so messages name the option the user
+    #: typed rather than HULANSIAO_LLM.
+    llm_from_option: bool = False
     providers: Mapping[str, ProviderSettings] = field(default_factory=dict)
     services: Mapping[str, str] = field(default_factory=lambda: dict(SERVICE_URLS))
     mock_upstream: str | None = None
@@ -130,6 +133,45 @@ def _timeout(env: Mapping[str, str], name: str) -> float | None:
     if not 0 < seconds < float("inf"):
         raise ConfigError(f"{name} must be a number of seconds, 0 or none, not {value!r}")
     return seconds
+
+
+def parse_llm(value: str, *, setting: str = "HULANSIAO_LLM") -> str | None:
+    """The provider a HULANSIAO_LLM (or --llm) value selects, or None for `none`."""
+    chosen = value.strip().lower()
+    if chosen == "none":
+        return None
+    if chosen not in LLM_PROVIDERS:
+        raise ConfigError(
+            f"{setting} must be one of {', '.join(LLM_PROVIDERS)} or none, not {chosen!r}"
+        )
+    return chosen
+
+
+def choose_llm(settings: Settings, *, llm: str | None = None, model: str | None = None) -> Settings:
+    """Settings with the LLM provider and model given on the command line for one run.
+
+    `llm` (--llm) replaces HULANSIAO_LLM and is validated the same way; `model` (--model)
+    replaces HULANSIAO_<PROVIDER>_MODEL of the provider that ends up selected. API keys still
+    come only from the environment or the .env file, never from the command line.
+    """
+    if llm is not None:
+        settings = replace(
+            settings, llm_provider=parse_llm(llm, setting="--llm"), llm_from_option=True
+        )
+    if model is None:
+        return settings
+    chosen = model.strip()
+    if not chosen:
+        raise ConfigError("--model needs a model name")
+    provider = settings.provider()
+    if provider is None:
+        raise ConfigError(
+            f"--model {chosen} needs an LLM provider, and none is selected",
+            hint="Choose one with --llm or HULANSIAO_LLM.",
+        )
+    providers = dict(settings.providers)
+    providers[provider.name] = replace(provider, model=chosen)
+    return replace(settings, providers=providers)
 
 
 def default_env_file(env: Mapping[str, str] | None = None) -> Path:
@@ -217,15 +259,8 @@ def load_settings(env: Mapping[str, str] | None = None, *, dotenv: Path | None =
             api_key=_optional(merged, key_var) if key_var else None,
         )
 
-    llm = _optional(merged, "HULANSIAO_LLM")
-    if llm is not None:
-        llm = llm.lower()
-        if llm == "none":
-            llm = None
-        elif llm not in LLM_PROVIDERS:
-            raise ConfigError(
-                f"HULANSIAO_LLM must be one of {', '.join(LLM_PROVIDERS)} or none, not {llm!r}"
-            )
+    llm_value = _optional(merged, "HULANSIAO_LLM")
+    llm = None if llm_value is None else parse_llm(llm_value)
 
     services = {
         name: (

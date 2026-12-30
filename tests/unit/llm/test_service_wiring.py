@@ -15,7 +15,7 @@ from hulansiao.llm.ollama import OllamaClient
 from hulansiao.llm.openai import OpenAIClient
 from hulansiao.llm.openrouter import OpenRouterClient
 from hulansiao.service.adapters import MOCK_UPSTREAM_KEY, build_llm
-from hulansiao.service.config import DEFAULT_MODELS, load_settings
+from hulansiao.service.config import DEFAULT_MODELS, choose_llm, load_settings
 
 KEYS = {
     "ANTHROPIC_API_KEY": "test-key-anthropic-0001",
@@ -57,6 +57,22 @@ def test_a_selected_provider_without_its_key_is_a_config_error() -> None:
         build_llm(settings)
     assert "GEMINI_API_KEY" in caught.value.message
     assert "HULANSIAO_LLM=none" in caught.value.hint
+
+
+def test_errors_name_the_llm_option_when_it_chose_the_provider() -> None:
+    env = {"HULANSIAO_HOME": "hls-home", "HULANSIAO_LLM": "none"}
+    keyless = choose_llm(load_settings(env=env), llm="anthropic")
+    with pytest.raises(ConfigError) as caught:
+        build_llm(keyless)
+    assert caught.value.message == "--llm anthropic needs ANTHROPIC_API_KEY"
+    assert caught.value.hint == (
+        "Set ANTHROPIC_API_KEY in the environment or the per-user .env file, or pass --llm none."
+    )
+    offline = choose_llm(load_settings(env={**env, "HULANSIAO_OFFLINE": "1", **KEYS}), llm="openai")
+    with pytest.raises(ConfigError) as caught:
+        build_llm(offline)
+    assert caught.value.message.endswith("but --llm openai would send it to api.openai.com")
+    assert caught.value.hint == "Use --llm ollama with a local Ollama, or --llm none."
 
 
 def test_offline_mode_refuses_remote_providers_but_allows_a_local_ollama() -> None:

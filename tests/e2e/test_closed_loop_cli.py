@@ -30,6 +30,7 @@ from hulansiao.core.models import (
     Verdict,
 )
 from hulansiao.engines.adversarial import MAX_CONFIDENCE, STAGE
+from hulansiao_testkit.decks import build_deck, numbered
 from hulansiao_testkit.news import FIXTURE as NEWS_FIXTURE
 from hulansiao_testkit.pdfs import FIXTURE_PATH as PAPER_FIXTURE
 from hulansiao_testkit.server import isolated_env
@@ -66,12 +67,15 @@ def mock_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
             process.wait(timeout=15)
 
 
-def check(workdir: Path, mock_url: str, target: str, extra: Mapping[str, str]) -> AuditReport:
+def check(
+    workdir: Path, mock_url: str, target: str, extra: Mapping[str, str], *options: str
+) -> AuditReport:
     env = isolated_env(
         workdir, {"HULANSIAO_MOCK_UPSTREAM": mock_url, "HULANSIAO_LLM": "openai", **extra}
     )
+    command = ["check", target, "-q", "-f", "json", "-o", "out", *options]
     result = subprocess.run(
-        [sys.executable, "-m", "hulansiao", "check", target, "-q", "-f", "json", "-o", "out"],
+        [sys.executable, "-m", "hulansiao", *command],
         cwd=workdir,
         env=env,
         capture_output=True,
@@ -119,6 +123,19 @@ def test_paper_with_scholarly_lookups_and_an_llm_review(mock_url: str, tmp_path:
     assert looked_up
     assert all(url.startswith(f"{mock_url}/") for url in looked_up)
     assert_reviewed_by_the_llm(report, adds_findings=True)
+
+
+def test_llm_options_choose_the_review_for_one_run(mock_url: str, tmp_path: Path) -> None:
+    (tmp_path / "deck.pptx").write_bytes(build_deck(numbered(3)))
+    env = {"HULANSIAO_LLM": "gemini"}
+    chosen = check(tmp_path, mock_url, "deck.pptx", env, "--llm", "openai", "--model", "mock-model")
+    (stage,) = [record for record in chosen.stages if record.name == STAGE]
+    assert stage.status is StageStatus.RAN, stage.detail
+    assert stage.detail.startswith("openai mock-model as ")
+    off = check(tmp_path, mock_url, "deck.pptx", {}, "--llm", "none")  # HULANSIAO_LLM=openai
+    (stage,) = [record for record in off.stages if record.name == STAGE]
+    assert stage.status is StageStatus.SKIPPED
+    assert stage.detail == "no LLM provider configured"
 
 
 def test_news_with_fact_checks_and_an_llm_review(mock_url: str, tmp_path: Path) -> None:
