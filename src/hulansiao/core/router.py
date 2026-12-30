@@ -272,11 +272,15 @@ def _head(path: Path, size: int = 64) -> bytes:
 
 
 def _zip_has(path: Path, member: str) -> bool:
+    """Whether the ZIP lists `member`; InputError when its directory cannot be read at all."""
     try:
         with zipfile.ZipFile(path) as archive:
             return member in archive.namelist()
-    except (zipfile.BadZipFile, OSError):
+    except OSError:
         return False
+    except (zipfile.BadZipFile, NotImplementedError, ValueError) as exc:
+        # A truncated download, a name that is not the UTF-8 it claims, an unknown ZIP version.
+        raise InputError(f"{path.name} is not a valid ZIP container: {exc}") from exc
 
 
 def _image_type(head: bytes) -> str | None:

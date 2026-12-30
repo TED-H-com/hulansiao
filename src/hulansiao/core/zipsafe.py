@@ -6,14 +6,43 @@ capped, so a member that lies about its size is still stopped.
 
 from __future__ import annotations
 
+import importlib
 import io
 import zipfile
+import zlib
 from dataclasses import dataclass
+from typing import Final
 
 from hulansiao.core.errors import InputError, LimitExceededError, UnsafeInputError
 from hulansiao.core.limits import DEFAULT_LIMITS, Limits
 
 _CHUNK = 1024 * 1024
+
+
+def _codec_error(module: str, name: str) -> tuple[type[Exception], ...]:
+    """The error type of an optional decompressor, if this Python has it (zipfile uses it then).
+
+    lzma is a separate package in some Pyodide builds, and zstd members arrived in Python 3.14.
+    """
+    try:
+        return (getattr(importlib.import_module(module), name),)
+    except ImportError:
+        return ()
+
+
+#: What zipfile raises for damaged bytes besides BadZipFile: a name that is not the UTF-8 it
+#: claims (UnicodeDecodeError, a ValueError), a ZIP version, compression method or encryption
+#: it cannot read (NotImplementedError, RuntimeError), and a corrupt or truncated stream.
+_DAMAGED: Final[tuple[type[Exception], ...]] = (
+    zipfile.BadZipFile,
+    ValueError,
+    RuntimeError,
+    OSError,
+    EOFError,
+    zlib.error,
+    *_codec_error("lzma", "LZMAError"),
+    *_codec_error("compression.zstd", "ZstdError"),
+)
 
 
 @dataclass(frozen=True)
@@ -35,7 +64,7 @@ class SafeZip:
             )
         try:
             self._zip = zipfile.ZipFile(io.BytesIO(data))
-        except zipfile.BadZipFile as exc:
+        except _DAMAGED as exc:
             raise InputError(f"{label} is not a valid ZIP container: {exc}") from exc
         self._limits = limits
         self._label = label
@@ -99,7 +128,7 @@ class SafeZip:
                         raise LimitExceededError(
                             f"{self._label} member {name} is larger than it declares"
                         )
-        except (zipfile.BadZipFile, OSError) as exc:
+        except _DAMAGED as exc:
             raise InputError(f"{self._label} member {name} cannot be read: {exc}") from exc
         self._read_total += len(out)
         if self._read_total > self._limits.zip_max_total_bytes:

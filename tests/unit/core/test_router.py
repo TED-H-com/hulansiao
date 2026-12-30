@@ -1,5 +1,7 @@
 """Route identifiers, remote locations and local artifacts without fetching them."""
 
+import struct
+from collections.abc import Callable
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo
 
@@ -105,6 +107,40 @@ def test_zip_without_presentation_is_unsupported(tmp_path: Path) -> None:
         archive.writestr(ZipInfo("word/document.xml"), b"<doc/>")
     with pytest.raises(UnsupportedTargetError):
         route(str(path))
+
+
+def _name_not_utf8(data: bytearray) -> bytearray:
+    """Flag the last member name as UTF-8 in the central directory, then break one byte."""
+    entry = data.rindex(b"PK\x01\x02")
+    flags = struct.unpack_from("<H", data, entry + 8)[0]
+    data[entry + 8 : entry + 10] = struct.pack("<H", flags | 0x800)
+    data[entry + 46 + 3] = 0xFF
+    return data
+
+
+def _future_version(data: bytearray) -> bytearray:
+    entry = data.rindex(b"PK\x01\x02")
+    data[entry + 6 : entry + 8] = struct.pack("<H", 64)  # "version needed to extract" 6.4
+    return data
+
+
+def _truncated(data: bytearray) -> bytearray:
+    return data[: len(data) // 2]
+
+
+@pytest.mark.parametrize("damage", [_name_not_utf8, _future_version, _truncated])
+def test_damaged_zip_is_reported_as_such(
+    tmp_path: Path, damage: Callable[[bytearray], bytearray]
+) -> None:
+    """A damaged deck is neither a crash nor called 'not a PowerPoint file'."""
+    path = tmp_path / "Quillmere seed deck.pptx"
+    with ZipFile(path, "w") as archive:
+        archive.writestr(ZipInfo("ppt/presentation.xml"), b"<presentation/>")
+        archive.writestr(ZipInfo("docProps/app.xml"), b"<Properties/>")
+    path.write_bytes(damage(bytearray(path.read_bytes())))
+    with pytest.raises(InputError, match="is not a valid ZIP container") as caught:
+        route(str(path))
+    assert not isinstance(caught.value, UnsupportedTargetError)
 
 
 @pytest.mark.parametrize("data", [b'{"post":42}', b'{"article":"text"}', b"invalid"])
