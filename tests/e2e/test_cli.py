@@ -35,8 +35,12 @@ def _run(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
 
 def test_check_writes_all_report_formats(tmp_path: Path) -> None:
     (tmp_path / "deck.pptx").write_bytes(build_deck(numbered(20, skip=range(16, 20))))
-    result = _run("check", "deck.pptx", "--out", "out", "--format", "json,md,html", cwd=tmp_path)
+    long_out = "reports-" * 16
+    result = _run("check", "deck.pptx", "--out", long_out, "--format", "json,md,html", cwd=tmp_path)
     assert result.returncode == 0, result.stderr
+    for name in ("hulan-report.json", "hulan-report.md", "hulan-report.html"):
+        assert f"wrote {Path(long_out) / name}\n" in result.stdout
+    (tmp_path / long_out).rename(tmp_path / "out")
     report = AuditReport.model_validate_json((tmp_path / "out" / "hulan-report.json").read_text())
     assert [f.detector for f in report.findings] == ["pptx.pagination"]
     assert report.target.display_name == "deck.pptx"
@@ -90,9 +94,11 @@ def test_env_file_option_is_read_and_validated(tmp_path: Path) -> None:
     result = _run("check", str(deck), "-q", "--env-file", str(bad), cwd=tmp_path)
     assert result.returncode == 3
     assert "HULANSIAO_LLM" in result.stderr
-    missing = _run("check", str(deck), "-q", "--env-file", str(tmp_path / "nope.env"), cwd=tmp_path)
+    nope = tmp_path / ("long-directory-name-" * 6) / "nope.env"
+    missing = _run("check", str(deck), "-q", "--env-file", str(nope), cwd=tmp_path)
     assert missing.returncode == 3
-    assert "does not exist" in missing.stderr
+    # Longer than COLUMNS, yet printed on one line so it can be copied or parsed.
+    assert f"--env-file {nope} does not exist\n" in missing.stderr
 
 
 def test_dotenv_in_working_directory_is_ignored(tmp_path: Path) -> None:
