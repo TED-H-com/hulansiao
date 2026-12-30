@@ -496,6 +496,59 @@ def test_files_frameworks_load_by_name_are_entry_points(tmp_path: Path) -> None:
     assert "search_engine/engine.py" in result.reached
 
 
+#: A Streamlit multipage app: `streamlit run Home.py` also runs every script in pages/.
+STREAMLIT_HOME = "import streamlit as st\n\nst.title('Ozzlewick')\n"
+STREAMLIT_PAGE = (
+    "import streamlit as st\n\nfrom ozzlewick.agents.orchestrator import Orchestrator\n\n"
+    "st.write(Orchestrator().dispatch(st.text_input('Task')))\n"
+)
+STREAMLIT_RUN = "# Ozzlewick\n\n```\nstreamlit run Home.py\n```\n"
+#: The page without streamlit: it calls code that draws on the page itself.
+PLAIN_PAGE = (
+    "from ozzlewick.agents.orchestrator import Orchestrator\n\nOrchestrator().dispatch('daily')\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("readme", "home", "page"),
+    [
+        (STREAMLIT_RUN, STREAMLIT_HOME, STREAMLIT_PAGE),
+        ("# Ozzlewick\n", STREAMLIT_HOME, PLAIN_PAGE),
+        ("# Ozzlewick\n", "print('Ozzlewick')\n", STREAMLIT_PAGE),
+        (STREAMLIT_RUN, "print('Ozzlewick')\n", PLAIN_PAGE),
+    ],
+    ids=["streamlit app", "home imports streamlit", "page imports streamlit", "readme runs it"],
+)
+def test_scripts_in_the_pages_directory_of_a_streamlit_app_are_entry_points(
+    tmp_path: Path, readme: str, home: str, page: str
+) -> None:
+    files = {
+        "README.md": readme,
+        "app/Home.py": home,
+        "app/pages/1_Planner.py": page,
+        "ozzlewick/__init__.py": "",
+        "ozzlewick/agents/__init__.py": "",
+        "ozzlewick/agents/orchestrator.py": ORCHESTRATOR,
+    }
+    result = _reach(tmp_path, files)
+    assert result.findings == []
+    assert "ozzlewick/agents/orchestrator.py" in result.reached
+    assert "a Streamlit page, which Streamlit runs by its location (app/pages/1_Planner.py:1)" in [
+        e.describe() for e in result.entries
+    ]
+
+
+def test_a_pages_package_outside_a_streamlit_app_is_not_an_entry_point(tmp_path: Path) -> None:
+    report = (
+        "from ozzlewick.agents.orchestrator import Orchestrator\n\n\n"
+        "def render():\n    return Orchestrator().dispatch('report')\n"
+    )
+    files = {**SCRIPT_APP, "ozzlewick/pages/__init__.py": "", "ozzlewick/pages/report.py": report}
+    result = _reach(tmp_path, files)
+    assert "ozzlewick/pages/report.py" not in result.reached
+    assert _titles(result) == ["Package ozzlewick/agents/ is not reached from any entry point"]
+
+
 def test_main_guard_makes_a_module_an_entry_point(tmp_path: Path) -> None:
     files = {
         "tools_x/run_jobs.py": "from orchestrator import plan\n\n"

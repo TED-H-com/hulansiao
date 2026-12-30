@@ -363,6 +363,39 @@ def test_agents_a_package_loads_at_run_time_back_the_headline(tmp_path: Path, lo
     assert not any(FindingTag.DEAD_MODULE in f.tags for f in result.findings)
 
 
+def test_agents_a_streamlit_page_runs_back_the_headline(tmp_path: Path) -> None:
+    files = {
+        "README.md": (
+            "# Ozzlewick\n\nOzzlewick summarises meeting notes with an AI agent and shows the "
+            "result in a\nStreamlit app.\n\n## Run\n\n```\npip install -r requirements.txt\n"
+            "streamlit run Home.py\n```\n"
+        ),
+        "requirements.txt": "streamlit==1.40.0\nopenai==1.55.0\n",
+        "Home.py": "import streamlit as st\n\nst.title('Ozzlewick')\nst.write('Pick a page.')\n",
+        "pages/1_Welcome.py": "import streamlit as st\n\nst.header('Welcome')\n",
+        # Streamlit runs every script in pages/ by its location; nothing imports this one.
+        "pages/2_Notes_Agent.py": (
+            "import streamlit as st\n\nfrom ozzlewick.agent import summarize_notes\n\n"
+            "notes = st.text_area('Meeting notes')\n"
+            "if st.button('Summarise') and notes:\n    st.markdown(summarize_notes(notes))\n"
+        ),
+        "ozzlewick/__init__.py": "",
+        "ozzlewick/agent.py": (
+            "from openai import OpenAI\n\nPROMPT = 'Summarise these notes in five bullets.'\n\n\n"
+            "def summarize_notes(notes):\n"
+            "    reply = OpenAI().responses.create(model='m', instructions=PROMPT, input=notes)\n"
+            "    return reply.output_text\n"
+        ),
+    }
+    result = _claims(tmp_path / "ozzlewick", files)
+    assert result.labels == ()
+    assert _summary(result) is None
+    claims = list(_by_line(result).values())
+    assert claims
+    assert all(f.verdict is Verdict.VERIFIED for f in claims)
+    assert not any(FindingTag.DEAD_MODULE in f.tags for f in result.findings)
+
+
 def test_code_that_reached_discovery_may_load_is_not_called_dead(tmp_path: Path) -> None:
     files = {
         "README.md": "# Ozzlewick: Multi-Agent Ledger Engine\n",

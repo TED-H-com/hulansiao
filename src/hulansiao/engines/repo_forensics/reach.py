@@ -10,7 +10,8 @@ Entry points are what starts the code, as declared or by convention:
   of the README and docs (a file tree in a code block runs nothing);
 * `__main__.py`, files with an `if __name__ == "__main__":` block, conventional script names
   (main, app, server, index...), files frameworks load by name (Django settings, urls,
-  models...) or by location (pages, app, routes and api directories of web frameworks);
+  models...) or by location (pages, app, routes and api directories of web frameworks, and
+  the scripts in the pages/ directory of a Streamlit app);
 * the top-level packages of a Python distribution, which its users import.
 
 The static import graph is followed from them. Component files that are not parsed (.vue,
@@ -91,6 +92,8 @@ _SCRIPT_STEMS: Final = frozenset(
 _SCRIPT_DIRS: Final = frozenset({"scripts", "bin", "tools"})
 #: Directories whose JavaScript files web frameworks load by location.
 _ROUTE_DIRS: Final = frozenset({"pages", "app", "routes", "api"})
+#: A command that starts a Streamlit app (`streamlit run`, or "streamlit", "run" in a list).
+_STREAMLIT_RUN = re.compile(r"""\bstreamlit['",\s]+run\b""")
 _COMMAND_NAMES: Final = frozenset(
     {"procfile", "makefile", "gnumakefile", "justfile", "tox.ini", "taskfile.yml",
      "taskfile.yaml", "fly.toml", "render.yaml", "app.yaml", "app.json", "netlify.toml",
@@ -597,10 +600,12 @@ def _entries(tree: RepoTree, graph: _Graph, distribution: bool) -> list[Entry]:
         if file.name in _DISTRIBUTION_FILES:
             for module, line, why in _declared(file):
                 add(graph.modules(module), file.path, line, why)
+    streamlit_run = False
     for file in tree.readable():
         if file.name.lower() == "package.json":
             _package_json(file, graph, add)
         if _is_command_file(file):
+            streamlit_run = streamlit_run or _STREAMLIT_RUN.search(file.text) is not None
             for paths, line, why in _commands(file, graph):
                 add(paths, file.path, line, why)
         elif file.path.endswith((".html", ".htm")):
@@ -608,12 +613,13 @@ def _entries(tree: RepoTree, graph: _Graph, distribution: bool) -> list[Entry]:
                 line = file.text.count("\n", 0, match.start()) + 1
                 base = posixpath.normpath(posixpath.join(file.directory, match.group(1)))
                 add(graph.script_file(base.lstrip("/")), file.path, line, "<script> in HTML")
+    pages = _streamlit_pages(graph, streamlit_run)
     for path in sorted(graph.paths):
         if is_test_path(path):
             continue
         code = tree.get(path)
         language = graph.language(path)
-        why = _conventional(path, language, distribution, graph)
+        why = _conventional(path, language, distribution, graph, pages)
         if why:
             add([path], path, 1, why)
         elif language == "python" and code is not None:
@@ -624,7 +630,26 @@ def _entries(tree: RepoTree, graph: _Graph, distribution: bool) -> list[Entry]:
     return sorted(found.values(), key=lambda e: (e.source == e.path, e.path))
 
 
-def _conventional(path: str, language: str, distribution: bool, graph: _Graph) -> str:
+def _streamlit_pages(graph: _Graph, streamlit_run: bool) -> set[str]:
+    """pages/ directories ("app/pages") whose scripts Streamlit runs by their location: those
+    of a Streamlit app, where a script in the directory or beside it imports streamlit, or a
+    README or command runs `streamlit run`."""
+    pages: set[str] = set()
+    users: set[str] = set()
+    for path in graph.paths:
+        if graph.language(path) != "python":
+            continue
+        directory = path.rpartition("/")[0]
+        if directory.rpartition("/")[2] == "pages":
+            pages.add(directory)
+        if any(ref.target.split(".")[0] == "streamlit" for ref in graph.imports(path)):
+            users.add(directory)
+    return {d for d in pages if streamlit_run or d in users or d.rpartition("/")[0] in users}
+
+
+def _conventional(
+    path: str, language: str, distribution: bool, graph: _Graph, pages: set[str]
+) -> str:
     parts = path.split("/")
     name, dirs = parts[-1], parts[:-1]
     stem = name.rsplit(".", 1)[0].lower()
@@ -636,6 +661,8 @@ def _conventional(path: str, language: str, distribution: bool, graph: _Graph) -
             return "a top-level script"
         if name == "__init__.py" and distribution and _top_package(dirs, graph):
             return f"package {dirs[-1]}, {_LIBRARY_ENTRY}"
+        if "/".join(dirs) in pages:
+            return "a Streamlit page, which Streamlit runs by its location"
     else:
         if top and (stem in _SCRIPT_STEMS or ".config" in name or stem.endswith("config")):
             return "a top-level script or configuration"
