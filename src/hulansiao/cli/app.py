@@ -16,10 +16,14 @@ from hulansiao.core.errors import ConfigError, HulansiaoError, InputError
 from hulansiao.core.models import AuditReport
 from hulansiao.core.ports import ProgressEvent
 from hulansiao.report import files as report_files
+from hulansiao.report.anchors import short_citation
 from hulansiao.report.card import Layout
 from hulansiao.report.labels import BAND_LABELS, SEVERITY_LABELS
 from hulansiao.service.audit import AuditService
 from hulansiao.service.config import Settings, default_env_file, engine_options, load_settings
+
+#: Findings listed in the terminal summary; the report files hold all of them.
+SUMMARY_ROWS = 10
 
 app = typer.Typer(
     name="hulansiao",
@@ -101,24 +105,25 @@ def parse_layout(value: str) -> Layout:
 
 def print_summary(report: AuditReport, written: list[Path]) -> None:
     band_en, band_zh = BAND_LABELS[report.score.band]
+    count = len(report.findings)
     out_console.print(
         f"[bold]{escape(report.title)}[/bold]\nHulan Score [bold]{report.score.value:.0f}[/bold]"
-        f"/100 · {band_en} ({band_zh}) · {len(report.findings)} findings"
+        f"/100 · {band_en} ({band_zh}) · {count} finding{'' if count == 1 else 's'}"
     )
     if report.findings:
         table = Table(show_header=True, header_style="bold")
         table.add_column("Severity")
         table.add_column("Finding", overflow="fold")
         table.add_column("Where", overflow="fold")
-        for finding in report.findings[:10]:
-            anchor = finding.evidence[0]
-            where = getattr(anchor, "slide_index", None)
+        for finding in report.findings[:SUMMARY_ROWS]:
             table.add_row(
                 SEVERITY_LABELS[finding.severity][0],
                 escape(finding.title),
-                f"slide {where}" if where is not None else anchor.kind,
+                escape(", ".join(dict.fromkeys(short_citation(a) for a in finding.evidence))),
             )
         out_console.print(table)
+        if count > SUMMARY_ROWS:
+            out_console.print(f"… and {count - SUMMARY_ROWS} more in the report files")
     for path in written:
         out_console.print(f"wrote {escape(str(path))}")
 

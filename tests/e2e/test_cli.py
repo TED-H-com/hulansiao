@@ -147,3 +147,13 @@ def test_brackets_in_titles_paths_and_errors_print_verbatim(tmp_path: Path) -> N
     missing = _run("check", "gone[final].pptx", cwd=tmp_path)
     assert missing.returncode == 2
     assert "gone[final].pptx" in missing.stderr
+
+
+def test_summary_lists_findings_with_their_evidence_locations(tmp_path: Path) -> None:
+    (tmp_path / "deck.pptx").write_bytes(build_deck(numbered(20, skip=range(16, 20))))
+    result = _run("check", "deck.pptx", "-f", "json", cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "Hulan Score 75/100 · Hype (過度炒作) · 1 finding\n" in result.stdout
+    row = next(line for line in result.stdout.splitlines() if "Printed page numbers" in line)
+    assert "slide 15" in row
+    assert "slide 16" in row
