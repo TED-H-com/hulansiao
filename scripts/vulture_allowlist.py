@@ -24,6 +24,3 @@ ports.RepoCloner.clone
 ports.PageCapturer.capture
 text.clean_whitespace
 text.find_all
-from hulansiao.net import clone  # noqa: E402 (imported here so this list stays append-only)
-
-clone.GitCloner  # RepoCloner adapter; the entry points build it into service Adapters

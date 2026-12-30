@@ -2,7 +2,8 @@
 
 `open_runtime` builds the adapters an audit may use (the SSRF-guarded fetcher with its SQLite
 response cache, the audit history, the LLM provider HULANSIAO_LLM selects, OCR when the ocr
-extra is installed, video frames, and page capture through the user's own browser profile)
+extra is installed, video frames, shallow clones of public repositories, and page capture
+through the user's own browser profile)
 and hands them to an AuditService. The Runtime owns those resources; entry points close it
 when they stop.
 
@@ -22,6 +23,7 @@ from hulansiao.net.http import HttpFetcher
 from hulansiao.service.adapters import (
     ClosableLLM,
     build_capturer,
+    build_cloner,
     build_frames,
     build_llm,
     build_ocr,
@@ -119,6 +121,7 @@ def open_runtime(
             llm=llm,
             ocr=build_ocr(),
             frames=build_frames(limits),
+            cloner=build_cloner(settings, limits),
             capturer=capturer,
         ),
         timeout_s=settings.audit_timeout_s,

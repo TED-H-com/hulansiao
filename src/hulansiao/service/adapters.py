@@ -15,13 +15,14 @@ import httpx
 
 from hulansiao.core.errors import ConfigError
 from hulansiao.core.limits import Limits
-from hulansiao.core.ports import FrameExtractor, LLMClient, OcrEngine, PageCapturer
+from hulansiao.core.ports import FrameExtractor, LLMClient, OcrEngine, PageCapturer, RepoCloner
 from hulansiao.llm.anthropic import AnthropicClient
 from hulansiao.llm.base import HttpOptions
 from hulansiao.llm.gemini import GeminiClient
 from hulansiao.llm.ollama import OllamaClient
 from hulansiao.llm.openai import OpenAIClient
 from hulansiao.llm.openrouter import OpenRouterClient
+from hulansiao.net.clone import GitCloner
 from hulansiao.service.config import PROVIDER_ENDPOINTS, ProviderSettings, Settings
 from hulansiao.vision.capture import PlaywrightCapture
 from hulansiao.vision.frames import FfmpegFrames
@@ -129,6 +130,14 @@ def build_frames(limits: Limits) -> FrameExtractor:
     """Frames of a video with ffmpeg, which is looked up when a video arrives; animated GIFs
     are decoded without it."""
     return FfmpegFrames(max_bytes=limits.video_max_bytes, max_pixels=limits.image_max_pixels)
+
+
+def build_cloner(settings: Settings, limits: Limits) -> RepoCloner | None:
+    """Shallow https clones of public repositories for repository URLs; git is looked up when
+    a URL arrives. None in offline mode, where only local directories can be audited."""
+    if settings.offline:
+        return None
+    return GitCloner(limits=limits)
 
 
 def build_capturer(settings: Settings) -> PageCapturer | None:

@@ -16,6 +16,7 @@ from hulansiao.core.ports import CancelToken, Fetcher, FetchResult
 from hulansiao.core.router import Target
 from hulansiao.engines.base import EngineContext, EngineResult
 from hulansiao.llm.ollama import OllamaClient
+from hulansiao.net.clone import GitCloner
 from hulansiao.net.http import HttpFetcher
 from hulansiao.service import audit as audit_module
 from hulansiao.service import compose
@@ -293,6 +294,15 @@ def test_frames_join_every_runtime_and_ocr_only_with_the_extra(
     monkeypatch.setattr(importlib.util, "find_spec", find_installed)
     with open_runtime(settings_in(tmp_path), history=False, cache=False) as runtime:
         assert isinstance(runtime.service.adapters.ocr, RapidOcrEngine)
+
+
+def test_repositories_are_cloned_except_offline(tmp_path: Path) -> None:
+    settings = settings_in(tmp_path)
+    with open_runtime(settings, history=False, cache=False) as runtime:
+        assert isinstance(runtime.service.adapters.cloner, GitCloner)
+    offline = replace(settings, offline=True)
+    with open_runtime(offline, history=False, cache=False) as runtime:
+        assert runtime.service.adapters.cloner is None
 
 
 def test_a_browser_profile_captures_pages_except_offline(tmp_path: Path) -> None:
