@@ -68,10 +68,6 @@ class EngineContext:
         self.cancel.raise_if_cancelled()
         self.progress.emit(ProgressEvent(stage=stage, message=message, fraction=fraction))
 
-    @property
-    def online(self) -> bool:
-        return self.fetcher is not None
-
 
 @dataclass(frozen=True)
 class AuditDocument:

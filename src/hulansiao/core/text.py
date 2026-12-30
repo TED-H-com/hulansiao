@@ -6,7 +6,6 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-_WS = re.compile(r"[ \t 　]+")
 # The bullet lookahead stays on its own line ([^\S\n]): scanning on through a run of blank
 # lines from every newline in it would take time quadratic in the length of the run.
 _SENTENCE_END = re.compile(
@@ -19,12 +18,6 @@ class Sentence:
     text: str
     start: int
     end: int
-
-
-def clean_whitespace(text: str) -> str:
-    """Collapse runs of horizontal whitespace; keep line breaks."""
-    lines = [_WS.sub(" ", line).strip() for line in text.splitlines()]
-    return "\n".join(lines).strip()
 
 
 def fold(text: str) -> str:
@@ -52,18 +45,6 @@ def _append(out: list[Sentence], text: str, start: int, end: int) -> None:
     lead = len(chunk) - len(chunk.lstrip())
     s = start + lead
     out.append(Sentence(stripped, s, s + len(stripped)))
-
-
-def find_all(text: str, needle: str) -> list[int]:
-    """All start offsets of needle in text (non-overlapping)."""
-    if not needle:
-        return []
-    hits: list[int] = []
-    pos = text.find(needle)
-    while pos != -1:
-        hits.append(pos)
-        pos = text.find(needle, pos + len(needle))
-    return hits
 
 
 def counted(n: int, noun: str) -> str:

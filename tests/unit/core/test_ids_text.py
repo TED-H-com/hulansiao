@@ -8,7 +8,7 @@ import pytest
 
 from hulansiao.core.ids import finding_id, report_id, sha256_hex
 from hulansiao.core.ports import FixedClock
-from hulansiao.core.text import clean_whitespace, find_all, fold, split_sentences, truncate
+from hulansiao.core.text import fold, split_sentences, truncate
 
 CLOCK = FixedClock(datetime(2026, 1, 1, tzinfo=UTC))
 
@@ -33,11 +33,6 @@ def test_finding_id_is_stable_and_detector_specific() -> None:
 
 def test_sha256_known_digest() -> None:
     assert sha256_hex(b"abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-
-
-def test_clean_whitespace_preserves_line_breaks() -> None:
-    text = "  First\t  line \r\n  第二　　行 \n\n Third\u00a0 line  "
-    assert clean_whitespace(text) == "First line\n第二 行\n\nThird line"
 
 
 @pytest.mark.parametrize(
@@ -94,14 +89,6 @@ def test_blank_line_runs_split_in_linear_time(gap: str) -> None:
     # Linear work gives a ratio near 1, quadratic work a ratio near 64.
     resolution = time.get_clock_info("process_time").resolution
     assert long_text < 8 * short_texts + 10 * resolution
-
-
-@pytest.mark.parametrize(
-    ("text", "needle", "offsets"),
-    [("aaaaa", "aa", [0, 2]), ("營收與營收", "營收", [0, 3]), ("abc", "d", []), ("abc", "", [])],
-)
-def test_find_all_non_overlapping(text: str, needle: str, offsets: list[int]) -> None:
-    assert find_all(text, needle) == offsets
 
 
 @pytest.mark.parametrize(
