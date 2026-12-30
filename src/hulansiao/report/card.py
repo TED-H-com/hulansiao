@@ -12,7 +12,7 @@ import os
 import re
 import shutil
 import subprocess
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from io import BytesIO
@@ -35,6 +35,8 @@ BACKGROUND: Final = (15, 23, 42)
 PANEL: Final = (30, 41, 59)
 TEXT: Final = (241, 245, 249)
 MUTED: Final = (148, 163, 184)
+#: Empty pixels kept between the last smoking gun and the footer line.
+FOOTER_CLEARANCE: Final = 14
 
 #: fontconfig families tried in order; the first one that really has CJK glyphs wins.
 FONT_FAMILIES: Final = (
@@ -170,9 +172,28 @@ _TOKEN = re.compile(rf"[{_WIDE}]|\s+|[^\s{_WIDE}]+")
 MAX_WRAP_CHARS: Final = 400
 
 
+#: Closing CJK punctuation that must not start a line (kinsoku).
+NO_LINE_START: Final = frozenset("、。，．：；？！）］｝〉》」』】〕〗〙〛")
+
+
 def _tokens(text: str) -> list[str]:
     """Words for Latin text, single characters for CJK, so both wrap naturally."""
     return _TOKEN.findall(text)
+
+
+def _break_before(line: str, token: str) -> tuple[str, str]:
+    """Split `line` where it breaks before `token`: (kept line, text carried to the next line).
+
+    Closing punctuation such as "，" may not start a line, so the line's last word or
+    character moves down with it; a line of one word keeps everything.
+    """
+    body = line.rstrip()
+    if token not in NO_LINE_START or not body:
+        return line, ""
+    last = _tokens(body)[-1]
+    if len(last) >= len(body):
+        return line, ""
+    return body[: -len(last)], last
 
 
 def wrap(
@@ -192,8 +213,9 @@ def wrap(
         elif _width(draw, candidate.rstrip(), font) <= max_width:
             current = candidate
         else:
-            lines.append(current.strip())
-            current = token.lstrip()
+            head, carried = _break_before(current, token)
+            lines.append(head.strip())
+            current = (carried + token).lstrip()
         # A single token wider than the line (a long URL or path) is hard-broken.
         while len(current) > 1 and _width(draw, current, font) > max_width:
             cut = len(current) - 1
@@ -234,6 +256,75 @@ def _citation(finding: Finding) -> str:
     return " · ".join(dict.fromkeys(short_citation(a) for a in anchors[:2]))
 
 
+#: Band label sizes tried from largest to smallest until the label fits under the badge.
+BAND_FONT_SIZES: Final = (30, 28, 26, 24, 22)
+
+
+def band_label_lines(
+    draw: ImageDraw.ImageDraw, band_en: str, band_zh: str, spec: FontSpec | None, room: float
+) -> tuple[list[str], ImageFont.FreeTypeFont | ImageFont.ImageFont]:
+    """The band label as one line, else English and Chinese on two lines, within `room` px."""
+    joined = f"{band_en} · {band_zh}"
+    for size in BAND_FONT_SIZES:
+        font = _font(spec, size)
+        if _width(draw, joined, font) <= room:
+            return [joined], font
+        if max(_width(draw, band_en, font), _width(draw, band_zh, font)) <= room:
+            return [band_en, band_zh], font
+    font = _font(spec, BAND_FONT_SIZES[-1])
+    return [wrap(draw, band_en, font, room, 1)[0], wrap(draw, band_zh, font, room, 1)[0]], font
+
+
+@dataclass(frozen=True)
+class _Row:
+    finding: Finding
+    pill: str
+    lines: list[str]
+    citation: str
+
+
+def _row_height(row: _Row, line_step: int, cite_height: float) -> float:
+    return len(row.lines) * line_step + 2 + cite_height
+
+
+def fit_rows(
+    findings: Sequence[Finding],
+    room: Callable[[str], float],
+    wrap_title: Callable[[str, float, int], list[str]],
+    *,
+    available: float,
+    line_step: int,
+    cite_height: float,
+    row_gap: int,
+) -> list[_Row]:
+    """Rows for the smoking guns that fit in `available` px.
+
+    Titles get two lines each when everything fits, otherwise one line each; rows that still
+    do not fit are left off the card (the report lists every finding).
+    """
+
+    def plan(max_lines: int) -> list[_Row]:
+        rows = []
+        for finding in findings:
+            sev_en, sev_zh = SEVERITY_LABELS[finding.severity]
+            pill = f"{sev_en} {sev_zh}"
+            lines = wrap_title(finding.title, room(pill), max_lines)
+            rows.append(_Row(finding, pill, lines, _citation(finding)))
+        return rows
+
+    def height(rows: list[_Row]) -> float:
+        return sum(_row_height(row, line_step, cite_height) for row in rows) + row_gap * max(
+            0, len(rows) - 1
+        )
+
+    rows = plan(2)
+    if height(rows) > available:
+        rows = plan(1)
+    while rows and height(rows) > available:
+        rows.pop()
+    return rows
+
+
 def render_card(
     report: AuditReport, *, layout: Layout = "landscape", font: FontSpec | None = None
 ) -> CardResult:
@@ -251,15 +342,28 @@ def render_card(
     small = _font(spec, 24)
     draw.text((pad, pad - 8), "hulansiao 唬爛洨 · evidence-grounded audit", font=small, fill=MUTED)
 
-    # Score badge: right column in landscape, under the title in portrait.
+    # Title and meta line: full width in portrait, left of the badge in landscape.
     radius = 132 if portrait else 112
+    title_width = width - 2 * pad if portrait else width - 3 * pad - 2 * radius
+    title_font = _font(spec, 46 if portrait else 42)
+    y = pad + 34
+    for line in wrap(draw, report.title, title_font, title_width, 3 if portrait else 2):
+        draw.text((pad, y), line, font=title_font, fill=TEXT)
+        y += 58 if portrait else 54
+    count = len(report.findings)
+    meta = (
+        f"{report.target.display_name} · {report.engine.value} · "
+        f"{report.finished_at:%Y-%m-%d} · {count} finding{'' if count == 1 else 's'}"
+    )
+    meta_lines = wrap(draw, meta, small, title_width, 1)
+    draw.text((pad, y + 6), meta_lines[0], font=small, fill=MUTED)
+    meta_bottom = draw.textbbox((pad, y + 6), meta_lines[0], font=small)[3]
+
+    # Score badge: right column in landscape, under the meta line in portrait.
     if portrait:
-        badge_center = (width // 2, 440)
-        title_width = width - 2 * pad
+        cx, cy = width // 2, max(440, round(meta_bottom) + 36 + radius)
     else:
-        badge_center = (width - pad - radius, pad + 40 + radius)
-        title_width = width - 3 * pad - 2 * radius
-    cx, cy = badge_center
+        cx, cy = width - pad - radius, pad + 40 + radius
     draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius), fill=PANEL)
     draw.arc(
         (cx - radius, cy - radius, cx + radius, cy + radius),
@@ -278,57 +382,58 @@ def render_card(
     label_font = _font(spec, 19)
     draw.text((cx, cy + 40), "Hulan Score", font=label_font, fill=MUTED, anchor="mm")
     draw.text((cx, cy + 64), "唬爛指數", font=label_font, fill=MUTED, anchor="mm")
-    band_font = _font(spec, 30)
-    draw.text(
-        (cx, cy + radius + 34),
-        f"{band_en} · {band_zh}",
-        font=band_font,
-        fill=_hex(band_color),
-        anchor="mm",
-    )
+    # In landscape the label is centred under the badge and must end before the right margin.
+    band_room = width - 2 * pad if portrait else 2 * radius + pad
+    band_lines, band_font = band_label_lines(draw, band_en, band_zh, spec, band_room)
+    band_y = cy + radius + 34
+    for line in band_lines:
+        draw.text((cx, band_y), line, font=band_font, fill=_hex(band_color), anchor="mm")
+        band_y += 36
 
-    title_font = _font(spec, 46 if portrait else 42)
-    y = pad + 34
-    for line in wrap(draw, report.title, title_font, title_width, 3 if portrait else 2):
-        draw.text((pad, y), line, font=title_font, fill=TEXT)
-        y += 58 if portrait else 54
-    count = len(report.findings)
-    meta = (
-        f"{report.target.display_name} · {report.engine.value} · "
-        f"{report.finished_at:%Y-%m-%d} · {count} finding{'' if count == 1 else 's'}"
-    )
-    meta_lines = wrap(draw, meta, small, title_width, 1)
-    draw.text((pad, y + 6), meta_lines[0], font=small, fill=MUTED)
-
-    # Top three smoking guns.
+    # Top three smoking guns, kept clear of the footer.
+    footer_y = height - pad + 6
     top = [f for f in report.findings if f.severity.value != "INFO"][:3]
-    list_top = 700 if portrait else 300
+    list_top = max(700, band_y + 40) if portrait else meta_bottom + 40
     list_width = width - 2 * pad if portrait else title_width
     heading = _font(spec, 26)
     draw.text((pad, list_top), "Top smoking guns 關鍵疑點", font=heading, fill=TEXT)
-    row_y = list_top + 48
+    row_y = list_top + 46
     item_font = _font(spec, 30 if portrait else 26)
     cite_font = _font(spec, 22 if portrait else 20)
     pill_font = _font(spec, 18)
+    line_step = 36 if portrait else 32
+    cite_height = draw.textbbox((0, 0), "Ag 頁", font=cite_font)[3]
+    row_gap = 22 if portrait else 12
+
+    def text_room(pill: str) -> float:
+        return list_width - (_width(draw, pill, pill_font) + 24 + 14)
+
+    rows = fit_rows(
+        top,
+        text_room,
+        lambda text, room, lines: wrap(draw, text, item_font, room, lines),
+        available=footer_y - FOOTER_CLEARANCE - row_y,
+        line_step=line_step,
+        cite_height=cite_height,
+        row_gap=row_gap,
+    )
     if not top:
         draw.text((pad, row_y), "No flagged claims in this target.", font=item_font, fill=MUTED)
-    for finding in top:
-        sev_en, sev_zh = SEVERITY_LABELS[finding.severity]
+    for row in rows:
         pill_w = _pill(
-            draw, (pad, row_y), f"{sev_en} {sev_zh}", SEVERITY_COLORS[finding.severity], pill_font
+            draw, (pad, row_y), row.pill, SEVERITY_COLORS[row.finding.severity], pill_font
         )
         text_x = pad + pill_w + 14
-        lines = wrap(draw, finding.title, item_font, list_width - (text_x - pad), 2)
         line_y = row_y
-        for line in lines:
+        for line in row.lines:
             draw.text((text_x, line_y), line, font=item_font, fill=TEXT)
-            line_y += 36 if portrait else 32
-        citation = wrap(draw, _citation(finding), cite_font, list_width - (text_x - pad), 1)
+            line_y += line_step
+        citation = wrap(draw, row.citation, cite_font, list_width - (text_x - pad), 1)
         draw.text((text_x, line_y + 2), citation[0], font=cite_font, fill=MUTED)
-        row_y = line_y + (52 if portrait else 40)
+        row_y = line_y + 2 + cite_height + row_gap
 
     footer = "Findings flag claims for human review; they are not legal conclusions."
-    draw.text((pad, height - pad + 6), footer, font=_font(spec, 18), fill=MUTED)
+    draw.text((pad, footer_y), footer, font=_font(spec, 18), fill=MUTED)
 
     notices: list[str] = []
     if spec is None:

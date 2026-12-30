@@ -1,15 +1,16 @@
-"""Share card: sizes, colours, CJK font discovery, fallback and text wrapping."""
+"""Share card: sizes, colours, CJK font discovery, fallback, text wrapping and layout fit."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
+from typing import cast
 
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
-from hulansiao.core.models import AuditReport
+from hulansiao.core.models import AuditReport, ScoreBand
 from hulansiao.core.ports import FixedClock
 from hulansiao.report import card
 from hulansiao.report.labels import BAND_COLORS
@@ -95,3 +96,106 @@ def test_wrap_respects_line_budget_with_ellipsis() -> None:
     lines = card.wrap(draw, " ".join(["word"] * 200), font, 200, 2)
     assert len(lines) == 2
     assert lines[1].endswith("…")
+
+
+class _MonoDraw:
+    """A stand-in for ImageDraw where every character is 10 px wide."""
+
+    def textlength(self, text: str, font: object = None) -> float:
+        return 10.0 * len(text)
+
+
+def test_wrap_keeps_closing_punctuation_off_line_starts() -> None:
+    draw = cast(ImageDraw.ImageDraw, _MonoDraw())
+    font = ImageFont.load_default(24)
+    assert card.wrap(draw, "一二三四五、六七", font, 50, 3) == ["一二三四", "五、六七"]
+    assert card.wrap(draw, "甲乙丙丁戊，己", font, 50, 3) == ["甲乙丙丁", "戊，己"]
+    # A line that is one word keeps it; nothing is carried.
+    assert card.wrap(draw, "abcde，f", font, 50, 3) == ["abcde", "，f"]
+    for text in ("番薯星球現在是十三個員工、零真人的公司：每天自動寫程式，部署上線。",):
+        for line in card.wrap(draw, text, font, 70, 10)[1:]:
+            assert line[0] not in card.NO_LINE_START
+
+
+def _only_background(region: Image.Image) -> bool:
+    colors = region.getcolors(1)
+    return colors is not None and colors[0][1] == card.BACKGROUND
+
+
+def _footer_y(layout: card.Layout) -> int:
+    return card.CARD_SIZES[layout][1] - 56 + 6
+
+
+def _long_report(report: AuditReport) -> AuditReport:
+    """Two-line title and three smoking guns whose titles wrap and whose citations are long."""
+    long_title = "霧角烘焙 A 輪募資簡報：門市營收、同店成長與明年展店計畫的完整說明"
+    flagged = [f for f in report.findings if f.severity.value != "INFO"]
+    assert flagged
+    findings = tuple(
+        f.model_copy(
+            update={
+                "title": f"Slide {i} and its notes disagree on revenue, gross margin and "
+                "the number of stores open at the end of the quarter 營收與門市數不一致"
+            }
+        )
+        for i, f in enumerate([flagged[0]] * 3, start=1)
+    )
+    findings = tuple(
+        f.model_copy(update={"id": f"{f.id}-{i}"}) for i, f in enumerate(findings, start=1)
+    )
+    return report.model_copy(update={"title": long_title, "findings": findings})
+
+
+@pytest.mark.parametrize("layout", ["landscape", "portrait"])
+def test_smoking_guns_stay_clear_of_the_footer(report: AuditReport, layout: card.Layout) -> None:
+    result = card.render_card(_long_report(report), layout=layout)
+    image = Image.open(BytesIO(result.png)).convert("RGB")
+    footer_y = _footer_y(layout)
+    gap = image.crop((56, footer_y - card.FOOTER_CLEARANCE, result.width - 56, footer_y))
+    assert _only_background(gap)
+
+
+@pytest.mark.parametrize("band", list(ScoreBand))
+def test_band_label_stays_inside_the_landscape_card(report: AuditReport, band: ScoreBand) -> None:
+    score = report.score.model_copy(update={"band": band})
+    result = card.render_card(report.model_copy(update={"score": score}))
+    image = Image.open(BytesIO(result.png)).convert("RGB")
+    right_margin = image.crop((result.width - 24, 0, result.width, result.height))
+    assert _only_background(right_margin)
+
+
+def test_band_label_splits_then_shrinks_to_fit() -> None:
+    draw = cast(ImageDraw.ImageDraw, _MonoDraw())
+    lines, _ = card.band_label_lines(draw, "Pure hulansiao", "純唬爛", None, 280)
+    assert lines == ["Pure hulansiao · 純唬爛"]
+    lines, _ = card.band_label_lines(draw, "Pure hulansiao", "純唬爛", None, 199)
+    assert lines == ["Pure hulansiao", "純唬爛"]
+    lines, _ = card.band_label_lines(draw, "Insufficient evidence", "證據不足", None, 120)
+    assert len(lines) == 2
+    assert all(len(line) * 10 <= 120 for line in lines)
+    assert lines[0].endswith("…")
+
+
+def test_fit_rows_uses_one_line_titles_then_drops_rows(report: AuditReport) -> None:
+    flagged = [f for f in report.findings if f.severity.value != "INFO"][:1] * 3
+
+    def two_lines(text: str, room: float, max_lines: int) -> list[str]:
+        return ["line"] * min(max_lines, 2)
+
+    def fit(available: float) -> list[int]:
+        rows = card.fit_rows(
+            flagged,
+            lambda pill: 500.0,
+            two_lines,
+            available=available,
+            line_step=30,
+            cite_height=20,
+            row_gap=10,
+        )
+        return [len(row.lines) for row in rows]
+
+    # Two-line rows are 82 px, one-line rows 52 px, with 10 px between rows.
+    assert fit(266) == [2, 2, 2]
+    assert fit(265) == [1, 1, 1]
+    assert fit(114) == [1, 1]
+    assert fit(51) == []
