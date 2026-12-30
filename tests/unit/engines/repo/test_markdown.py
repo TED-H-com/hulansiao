@@ -2,7 +2,16 @@
 
 from __future__ import annotations
 
-from hulansiao.engines.repo_forensics.markdown import BlockKind, parse_markdown, strip_inline
+import time
+
+import pytest
+
+from hulansiao.engines.repo_forensics.markdown import (
+    INLINE_MAX_CHARS,
+    BlockKind,
+    parse_markdown,
+    strip_inline,
+)
 
 README = """\
 <h1 align="center">Quillmere</h1>
@@ -109,3 +118,96 @@ def test_strip_inline() -> None:
         "Bold and it with code link"
     )
     assert strip_inline("snake_case_name stays") == "snake_case_name stays"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("[Ledger](https://example.invalid/wiki/Ledger_(accounting)) tools", "Ledger tools"),
+        ("![logo](https://example.invalid/logo.png) Ledgerly", "Ledgerly"),
+        ("[Docs][docs] and <b>bold</b> text", "Docs and bold text"),
+        ("***Fast*** and ~~slow~~ and __init__", "Fast and slow and init"),
+        ("Ignores *.pyc *.log and 2 * 3 files", "Ignores *.pyc *.log and 2 * 3 files"),
+        ("[[draft](x) and [ref [x](y)", "[draft and [ref x"),
+    ],
+)
+def test_strip_inline_keeps_the_readable_text(text: str, expected: str) -> None:
+    assert strip_inline(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "text"),
+    [
+        ("# Ledgerly #", "Ledgerly"),
+        ("## Ledgerly ##   ", "Ledgerly"),
+        ("#\tLedgerly\t#\t", "Ledgerly"),
+        ("# Ledgerly#", "Ledgerly#"),
+        ("# C# tools", "C# tools"),
+        ("# ##", "##"),
+    ],
+)
+def test_atx_heading_closing_sequence(line: str, text: str) -> None:
+    doc = parse_markdown([line, "", "## Next"])
+    assert doc.headings[0].text == text
+    assert doc.headings[0].level == len(line) - len(line.lstrip("#"))
+
+
+def _parse_cpu_time(line: str, calls: int) -> float:
+    """Least CPU time of three runs of `calls` parses of a README holding one line."""
+    runs = []
+    for _ in range(3):
+        started = time.process_time()
+        for _ in range(calls):
+            parse_markdown([line])
+        runs.append(time.process_time() - started)
+    return min(runs)
+
+
+@pytest.mark.parametrize(
+    ("prefix", "unit", "chars"),
+    [
+        ("", "[", 4_000),
+        ("", "![", 4_000),
+        ("", "*a ", 4_000),
+        ("", "_a ", 4_000),
+        ("", "~~a ", 4_000),
+        ("", "**a ", 4_000),
+        ("", "![](x", 4_000),
+        ("", "<img src='x ", 4_000),
+        ("# x", " ", 4_000),
+        # Rescanning these takes a quick loop per opener, so a longer line shows it.
+        ("", "<", 16_000),
+        ("", "[a](", 32_000),
+    ],
+)
+def test_readme_markup_is_read_in_linear_time(prefix: str, unit: str, chars: int) -> None:
+    # A README of unmatched openers ("[", "*a ", "<img ..."), or a heading with a long gap
+    # before its last word: one long line costs about as much as many short ones of the same
+    # total length. Every opener rescanning to the end made it cost tens of times more.
+    def readme(size: int) -> str:
+        return prefix + unit * (size // len(unit)) + "y"
+
+    long_line = _parse_cpu_time(readme(chars), calls=1)
+    short_lines = _parse_cpu_time(readme(125), calls=chars // 125)
+    # Linear work gives a ratio near 1, quadratic work a ratio near chars / 125.
+    resolution = time.get_clock_info("process_time").resolution
+    assert long_line < 8 * short_lines + 10 * resolution
+
+
+def test_feature_list_of_file_globs_is_read_quickly_and_verbatim() -> None:
+    # An honest README whose features paragraph lists file patterns over many short lines:
+    # the lines join into one paragraph, and the patterns are not emphasis.
+    globs = "*.pyc *.log *.tmp *.bak *.swp *.orig"
+    lines = ["# Ledgerly", "", "## Features", "", "Cleans up", *([globs] * 600)]
+    started = time.process_time()
+    doc = parse_markdown(lines)
+    assert time.process_time() - started < 2.0
+    features = doc.blocks[-1]
+    assert features.text.startswith(f"Cleans up {globs} {globs}")
+    assert (features.line_start, features.line_end) == (5, 605)
+
+
+def test_inline_markup_is_stripped_from_a_bounded_prefix() -> None:
+    text = strip_inline("ledger " * 10_000)
+    assert len(text) <= INLINE_MAX_CHARS
+    assert text.startswith("ledger ledger")

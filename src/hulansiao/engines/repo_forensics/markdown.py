@@ -3,6 +3,9 @@
 Not a renderer: it keeps 1-based line numbers so every claim can be anchored to the exact
 README lines, understands ATX, setext, reStructuredText and single-line HTML headings, skips
 HTML comments (invisible on the rendered page), and strips inline markup for matching.
+
+Every pattern runs in time linear in its input: a scanned character class stops at the
+delimiter that opens the next match, so text is not rescanned from every unmatched opener.
 """
 
 from __future__ import annotations
@@ -65,21 +68,32 @@ class MarkdownDoc:
         return next((h for h in self.headings if h.level == 1), None)
 
 
-_ATX = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
+#: Inline markup is stripped from this much of a block; claims read its first sentences only.
+INLINE_MAX_CHARS: Final = 20_000
+_ATX = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*))?")
 _HTML_HEADING = re.compile(r"^\s*<h([1-6])\b[^>]*>(.*?)</h\1>\s*$", re.IGNORECASE)
 _FENCE_OPEN = re.compile(r"^\s*(`{3,}|~{3,})\s*([^`\s]*)")
 _BULLET = re.compile(r"^(\s*)(?:[-*+•▪◦]|\d{1,3}[.)])\s+(.*)$")
 _SETEXT = re.compile(r"^ {0,3}(=+|-+)\s*$")
 _RST_RULE = re.compile(r"^([=\-~^*#+`:.'\"_])\1{2,}\s*$")
 _THEMATIC = re.compile(r"^ {0,3}(?:[-*_]\s*){3,}$")
-_BADGE = re.compile(r"!\[([^\]]*)\]\((\S+?)(?:\s+\"[^\"]*\")?\)")
-_HTML_IMG = re.compile(r"<img\b[^>]*?\bsrc=[\"']([^\"']+)[\"'][^>]*>", re.IGNORECASE)
+# Link and badge targets may hold one level of parentheses, as in .../wiki/Ledger_(accounting).
+_TARGET = r"\([^()]*(?:\([^()]*\)[^()]*)*\)"
+_BADGE_URL = r"[^()\s]*(?:\([^()\s]*\)[^()\s]*)*"
+_BADGE = re.compile(rf"!\[([^\[\]]*)\]\(({_BADGE_URL})(?:\s+\"[^\"]*\")?\)")
+_HTML_IMG = re.compile(r"<img\b[^<>]*?\bsrc=[\"']([^\"'<>]+)[\"'][^<>]*>", re.IGNORECASE)
 _HTML_ALT = re.compile(r"\balt=[\"']([^\"']*)[\"']", re.IGNORECASE)
-_IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
-_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
-_REF_LINK = re.compile(r"\[([^\]]+)\]\[[^\]]*\]")
-_TAG = re.compile(r"<[^>]+>")
-_EMPHASIS = re.compile(r"(\*\*|\*|~~)(?=\S)(.+?)(?<=\S)\1|(?<!\w)(__|_)(?=\S)(.+?)(?<=\S)\3(?!\w)")
+_IMAGE = re.compile(rf"!\[([^\[\]]*)\]{_TARGET}")
+_LINK = re.compile(rf"\[([^\[\]]*)\]{_TARGET}")
+_REF_LINK = re.compile(r"\[([^\[\]]+)\]\[[^\[\]]*\]")
+_TAG = re.compile(r"<[^<>]+>")
+_EMPHASIS = re.compile(
+    r"\*\*(?=\S)([^*]+?)(?<=\S)\*\*"
+    r"|\*(?=\S)([^*]+?)(?<=\S)\*"
+    r"|~~(?=\S)([^~]+?)(?<=\S)~~"
+    r"|(?<!\w)__(?=\S)([^_]+?)(?<=\S)__(?!\w)"
+    r"|(?<!\w)_(?=\S)([^_]+?)(?<=\S)_(?!\w)"
+)
 _CODE_SPAN = re.compile(r"`+([^`]*)`+")
 _BADGE_HOSTS: Final = (
     "img.shields.io",
@@ -98,14 +112,17 @@ _BADGE_HOSTS: Final = (
 
 
 def strip_inline(text: str) -> str:
-    """Inline Markdown/HTML removed: images dropped, links and emphasis keep their text."""
-    text = _IMAGE.sub("", text)
+    """Inline Markdown/HTML removed: images dropped, links and emphasis keep their text.
+
+    Only the first INLINE_MAX_CHARS characters are read.
+    """
+    text = _IMAGE.sub("", text[:INLINE_MAX_CHARS])
     text = _LINK.sub(r"\1", text)
     text = _REF_LINK.sub(r"\1", text)
     text = _TAG.sub("", text)
     text = _CODE_SPAN.sub(r"\1", text)
     for _ in range(3):
-        text = _EMPHASIS.sub(lambda m: m.group(2) or m.group(4) or "", text)
+        text = _EMPHASIS.sub(lambda m: "".join(m.groups("")), text)
     return " ".join(text.split())
 
 
@@ -171,10 +188,10 @@ class _Parser:
     def _heading(self, i: int) -> int:
         """Emit a heading starting at line i; returns how many lines it used (0: none)."""
         line = self.lines[i]
-        atx = _ATX.match(line)
+        atx = _ATX.fullmatch(line)
         html = _HTML_HEADING.match(line)
         if atx and not self.rst:
-            self._add_heading(len(atx.group(1)), atx.group(2) or "", [i])
+            self._add_heading(len(atx.group(1)), _atx_text(atx.group(2) or ""), [i])
             return 1
         if html:
             self._add_heading(int(html.group(1)), html.group(2), [i])
@@ -279,3 +296,12 @@ class _Parser:
 
 def _indent(line: str) -> int:
     return len(line) - len(line.lstrip(" \t"))
+
+
+def _atx_text(text: str) -> str:
+    """An ATX heading's text without trailing blanks and a closing run of `#` after a blank."""
+    body = text.rstrip(" \t")
+    head = body.rstrip("#")
+    if len(head) < len(body) and head[-1:] in (" ", "\t"):
+        return head.rstrip(" \t")
+    return body
