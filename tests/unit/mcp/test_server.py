@@ -138,3 +138,14 @@ def test_single_engine_tools_refuse_other_kinds(
 def test_input_errors_come_back_as_tool_errors(server: MCPServer) -> None:
     message = error_text(call(server, "audit_target", {"target": "missing.pptx"}))
     assert "input_error: file or directory not found: missing.pptx" in message
+
+
+def test_an_out_dir_that_cannot_be_written_is_a_tool_error(
+    server: MCPServer, tmp_path: Path
+) -> None:
+    (tmp_path / "taken").write_text("a file, not a directory", encoding="utf-8")
+    result = call(server, "audit_target", {"target": "deck.pptx", "out_dir": "taken"})
+    message = error_text(result)
+    assert f"input_error: cannot create the report directory {tmp_path / 'taken'}" in message
+    assert "hint: Name a directory you can write to" in message
+    assert (tmp_path / "taken").read_text(encoding="utf-8") == "a file, not a directory"

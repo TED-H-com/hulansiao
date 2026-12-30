@@ -141,9 +141,12 @@ def create_server(service: AuditService, *, base_dir: Path | None = None) -> MCP
         if out_dir:
             directory = Path(out_dir).expanduser()
             directory = directory if directory.is_absolute() else root / directory
-            written = await anyio.to_thread.run_sync(
-                partial(report_files.write_reports, report, directory, report_files.FORMATS)
-            )
+            try:
+                written = await anyio.to_thread.run_sync(
+                    partial(report_files.write_reports, report, directory, report_files.FORMATS)
+                )
+            except HulansiaoError as exc:
+                raise _tool_error(exc) from exc
             summary["files"] = [str(path) for path in written]
         return summary
 
