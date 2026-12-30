@@ -1,4 +1,9 @@
-"""pptx_forensics engine: deterministic deck forensics before any LLM call."""
+"""pptx_forensics engine: deterministic deck forensics before any LLM call.
+
+The deck is read once (slide XML, notes, comments, chart caches, embedded workbooks), its
+facts are extracted once, and every detector works on those two structures. Detectors only
+compare what the file states; the facts table is also handed to the adversarial stage.
+"""
 
 from __future__ import annotations
 
@@ -18,13 +23,27 @@ from hulansiao.engines.base import (
     read_target_bytes,
 )
 from hulansiao.engines.pptx_forensics.deck import Deck, read_deck
+from hulansiao.engines.pptx_forensics.dual_track import dual_track_findings
+from hulansiao.engines.pptx_forensics.facts import FactTable, extract_facts
 from hulansiao.engines.pptx_forensics.pagination import hidden_slide_findings, pagination_findings
 
-Detector = Callable[[Deck], list[Finding]]
+Detector = Callable[[Deck, FactTable], list[Finding]]
 
-DETECTORS: Final[tuple[tuple[str, Detector], ...]] = (
-    ("pagination", pagination_findings),
-    ("hidden slides", hidden_slide_findings),
+
+def _deck_only(check: Callable[[Deck], list[Finding]]) -> Detector:
+    """Adapt a detector that reads the deck structure only."""
+
+    def run(deck: Deck, facts: FactTable) -> list[Finding]:
+        return check(deck)
+
+    return run
+
+
+#: (stage id, progress message, detector) in the order they run.
+DETECTORS: Final[tuple[tuple[str, str, Detector], ...]] = (
+    ("pptx.pagination", "checking typed page numbers", _deck_only(pagination_findings)),
+    ("pptx.hidden", "checking hidden slides", _deck_only(hidden_slide_findings)),
+    ("pptx.slide_notes", "comparing slides with their speaker notes", dual_track_findings),
 )
 
 FINANCIAL_TERMS: Final = tuple(
@@ -73,19 +92,23 @@ class PptxEngine:
         """Entry point shared by the CLI, the web app and the in-browser (Pyodide) build."""
         ctx.step("pptx.read", f"reading the slide XML of {name}", 0.1)
         deck = read_deck(data, limits=ctx.limits, name=name)
+        ctx.step("pptx.facts", "extracting figures from slides, notes, charts and tables", 0.2)
+        facts = extract_facts(deck, today=ctx.clock.today())
         findings: list[Finding] = []
-        for position, (label, detector) in enumerate(DETECTORS, start=1):
-            ctx.step(f"pptx.{label}", f"checking {label}", 0.1 + 0.8 * position / len(DETECTORS))
-            findings.extend(detector(deck))
+        for position, (stage, message, detector) in enumerate(DETECTORS, start=1):
+            ctx.step(stage, message, 0.2 + 0.75 * position / len(DETECTORS))
+            findings.extend(detector(deck, facts))
         labels = (ReportLabel.FINANCIAL_DECK,) if is_financial(deck) else ()
+        notices = [inventory(deck), fact_summary(facts)]
+        notices.extend(deck.problems)
         return EngineResult(
             title=deck.title or name,
             findings=dedupe(findings),
             labels=labels,
-            notices=(inventory(deck),),
+            notices=tuple(notices),
             target_sha256=deck.sha256,
             target_size=deck.size,
-            material=material(deck),
+            material=material(deck, facts),
         )
 
 
@@ -122,7 +145,18 @@ def inventory(deck: Deck) -> str:
     return "Inspected " + ", ".join(parts) + "."
 
 
-def material(deck: Deck) -> AuditMaterial:
+def fact_summary(facts: FactTable) -> str:
+    shown = sum(1 for f in facts.facts if f.shown)
+    text = (
+        f"Read {len(facts.facts)} figures ({shown} shown on slides, tables or charts; "
+        f"{len(facts.facts) - shown} only in notes, comments or embedded workbooks)."
+    )
+    if facts.truncated:
+        text += " The figure limit was reached; later figures were not compared."
+    return text
+
+
+def material(deck: Deck, facts: FactTable) -> AuditMaterial:
     documents: list[AuditDocument] = []
     for slide in deck.slides:
         hidden = " (hidden)" if slide.hidden else ""
@@ -143,6 +177,8 @@ def material(deck: Deck) -> AuditMaterial:
     ] + [f"[unattached] {c.author or 'unknown'}: {c.text}" for c in deck.orphan_comments]
     if comments:
         documents.append(AuditDocument("comments", "Reviewer comments", "\n".join(comments)))
+    if facts.facts:
+        documents.append(AuditDocument("facts", "Extracted facts", facts.document()))
     return AuditMaterial(
         persona="vc_due_diligence",
         documents=tuple(documents),

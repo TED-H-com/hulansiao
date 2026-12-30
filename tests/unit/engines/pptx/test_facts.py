@@ -1,0 +1,229 @@
+"""Fact tuples read from slide text, tables, charts, workbooks, notes and comments."""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+import pytest
+
+from hulansiao.core.models import SlideAnchor, TableCellAnchor
+from hulansiao.core.numbers import QuantityUnit
+from hulansiao.engines.pptx_forensics import facts as facts_module
+from hulansiao.engines.pptx_forensics.deck import Deck, read_deck
+from hulansiao.engines.pptx_forensics.facts import (
+    Aspect,
+    Channel,
+    Fact,
+    FactTable,
+    Modality,
+    Status,
+    extract_facts,
+    format_value,
+    plain_number,
+    slide_name,
+    unit_hint,
+    where,
+)
+from hulansiao.engines.pptx_forensics.lexicon import Assertion, Cue, Metric
+from hulansiao_testkit.decks import ChartSpec, SlideSpec, build_deck
+
+AUDIT_DAY = date(2026, 12, 30)
+
+
+def _read(*specs: SlideSpec) -> tuple[Deck, FactTable]:
+    deck = read_deck(build_deck(list(specs)))
+    return deck, extract_facts(deck, today=AUDIT_DAY)
+
+
+def _one(table: FactTable, metric: Metric, **match: object) -> Fact:
+    found = [
+        f
+        for f in table.facts
+        if f.metric is metric and all(getattr(f, k) == v for k, v in match.items())
+    ]
+    assert len(found) == 1, found
+    return found[0]
+
+
+def test_clauses_carry_years_into_their_own_figures() -> None:
+    _, table = _read(
+        SlideSpec("營收成長", body="2024 年營收 2,050 萬元 → 2025 年 3,800 萬元（年增 85%）")
+    )
+    levels = [f for f in table.facts if f.aspect is Aspect.LEVEL]
+    assert [(f.when, f.value) for f in levels] == [
+        ("2024", Decimal(20_500_000)),
+        ("2025", Decimal(38_000_000)),
+    ]
+    growth = _one(table, Metric.REVENUE, aspect=Aspect.CHANGE)
+    assert (growth.value, growth.when, growth.unit) == (Decimal(85), "2025", QuantityUnit.PERCENT)
+    assert growth.context == "（年增 85%）"
+    assert all(f.channel is Channel.SLIDE and f.shown for f in table.facts)
+    assert levels[1].shows() == "3,800萬"
+    assert levels[1].precision == Decimal(5000)
+
+
+def test_notes_figures_are_not_shown_and_keep_their_cues() -> None:
+    _, table = _read(
+        SlideSpec(
+            "2025 年營運成果",
+            body="2025 年營收 NT$3,800 萬\n零負債經營",
+            notes="經會計師核算的營收為 2,950 萬元。銀行貸款 1,500 萬元，負債合計 2,100 萬元。",
+        )
+    )
+    shown = _one(table, Metric.REVENUE, channel=Channel.SLIDE)
+    assert (shown.currency, shown.when, shown.visible) == ("TWD", "2025", True)
+    noted = _one(table, Metric.REVENUE, channel=Channel.NOTES)
+    assert not noted.shown
+    assert Cue.CORRECTION in noted.cues
+    assert noted.modality is Modality.ACTUAL
+    assert noted.period is not None
+    assert noted.period.inherited
+    assert noted.anchor.part.startswith("ppt/notesSlides/")
+    total = _one(table, Metric.DEBT, value=Decimal(21_000_000))
+    assert Cue.TOTAL in total.cues
+    (claim,) = table.assertions
+    assert (claim.assertion, claim.term, claim.channel) == (
+        Assertion.DEBT_FREE,
+        "零負債",
+        Channel.SLIDE,
+    )
+
+
+def test_table_rows_name_entities_and_statuses() -> None:
+    _, table = _read(
+        SlideSpec(
+            "附錄：門市明細",
+            table=(
+                ("門市", "狀態", "2025 同店營收 YoY"),
+                ("松丘本店", "營運中", "-48%"),
+                ("河灣店", "預計 2026/03 關閉", "新店"),
+            ),
+        )
+    )
+    assert set(table.entities) == {"松丘本店", "河灣店"}
+    decline = _one(table, Metric.SAME_STORE_SALES)
+    assert (decline.value, decline.entity, decline.when) == (Decimal(-48), "松丘本店", "2025")
+    assert decline.channel is Channel.TABLE
+    assert decline.cell == (1, 2)
+    statuses = {(s.entity, s.status) for s in table.statuses}
+    assert statuses == {("松丘本店", Status.ACTIVE), ("河灣店", Status.CLOSING)}
+
+
+def test_chart_points_and_workbook_cells_are_twins() -> None:
+    chart = ChartSpec("營收（萬元）", ("Q1", "Q2"), (760, 980), cached=((1, "1110"),))
+    deck, table = _read(SlideSpec("2025 各季營收", chart_spec=chart))
+    drawn = [f for f in table.facts if f.channel is Channel.CHART]
+    cells = [f for f in table.facts if f.channel is Channel.WORKBOOK]
+    assert [(f.when, f.value) for f in drawn] == [
+        ("Q1 2025", Decimal(7_600_000)),
+        ("Q2 2025", Decimal(11_100_000)),
+    ]
+    assert [f.value for f in cells] == [Decimal(7_600_000), Decimal(9_800_000)]
+    assert all(not f.shown for f in cells)
+    anchor = cells[1].anchor
+    assert isinstance(anchor, TableCellAnchor)
+    assert (anchor.sheet, anchor.cell, anchor.value) == ("Sheet1", "B3", "980")
+    point = drawn[1].anchor
+    assert isinstance(point, SlideAnchor)
+    assert point.part.startswith("ppt/charts/")
+    assert point.xpath is not None
+    assert point.xpath.endswith("c:pt[2]/c:v")
+    assert (drawn[1].series, drawn[1].point) == ("營收（萬元）", 1)
+    assert where(deck, cells[1]) == "the workbook embedded behind the chart on slide 1"
+
+
+def test_targets_benchmarks_and_qualifiers() -> None:
+    _, table = _read(
+        SlideSpec(
+            "2026 展店計畫",
+            body="2026 年預計新開 4 家門市\n新店首年目標月營收 320 萬元\n"
+            "對標門市：松丘本店月營收 100 萬元",
+        ),
+        SlideSpec("營運", body="2027 年營收 1.2 億元"),
+    )
+    stores = _one(table, Metric.STORES)
+    assert (stores.value, stores.modality, stores.qualifiers) == (
+        Decimal(4),
+        Modality.TARGET,
+        frozenset({"new-unit"}),
+    )
+    target = _one(table, Metric.REVENUE, modality=Modality.TARGET, slide_index=1)
+    assert target.qualifiers == frozenset({"monthly", "new-unit"})
+    reference = _one(table, Metric.REVENUE, modality=Modality.BENCHMARK)
+    assert (reference.value, reference.qualifiers) == (Decimal(1_000_000), frozenset({"monthly"}))
+    future = _one(table, Metric.REVENUE, slide_index=2)
+    assert future.modality is Modality.TARGET  # 2027 is after the audit date
+
+
+def test_short_samples_and_annualized_figures() -> None:
+    _, table = _read(SlideSpec("快閃店", body="8 天快閃活動營收 96 萬元，年化 4,380 萬元"))
+    sample = _one(table, Metric.REVENUE, value=Decimal(960_000))
+    assert sample.period is not None
+    assert sample.period.days == 8
+    annual = _one(table, Metric.REVENUE, value=Decimal(43_800_000))
+    assert "annualized" in annual.qualifiers
+
+
+def test_slide_title_period_is_inherited() -> None:
+    _, table = _read(SlideSpec("2025 各季營收", body="Q4 單季營收 1,110 萬元，創歷史新高"))
+    quarter = _one(table, Metric.REVENUE)
+    assert quarter.when == "Q4 2025"
+    assert quarter.period is not None
+    assert quarter.period.inherited
+    assert table.contexts[1].year == 2025
+
+
+def test_people_and_places_are_not_attached_to_other_metrics() -> None:
+    _, table = _read(SlideSpec("團隊", body="營收團隊 12 人，服務 3 家門市"))
+    assert [f.metric for f in table.facts] == [Metric.STORES]
+
+
+@pytest.mark.parametrize(
+    ("text", "power", "currency", "percent"),
+    [
+        ("營收（萬元）", 4, None, False),
+        ("Revenue (NT$M)", 6, "TWD", False),
+        ("毛利率 (%)", 0, None, True),
+        ("單位：千元", 3, None, False),
+        ("Figures in US$ thousands", 3, "USD", False),
+    ],
+)
+def test_unit_hints(text: str, power: int, currency: str | None, percent: bool) -> None:
+    hint = unit_hint(text)
+    assert hint is not None
+    assert (hint.power, hint.currency, hint.percent) == (power, currency, percent)
+
+
+def test_unit_hint_ignores_other_parentheses() -> None:
+    assert unit_hint("會員數 (人)") is None
+    assert unit_hint("No units here") is None
+
+
+def test_formatting_follows_the_deck() -> None:
+    _, table = _read(SlideSpec("營運", body="2025 年營收 3,800 萬元\n毛利率 62%"))
+    revenue = _one(table, Metric.REVENUE)
+    margin = _one(table, Metric.GROSS_MARGIN)
+    assert format_value(Decimal(8_500_000), revenue) == "850萬"
+    assert format_value(Decimal("22.44"), margin) == "22.4%"
+    assert plain_number(Decimal("12345.678")) == "12,345.68"
+    assert plain_number(Decimal("-0.001")) == "0"
+
+
+def test_document_lists_facts_and_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = SlideSpec("營運", body="2025 年營收 3,800 萬元\n毛利率 62%", notes="負債 100 萬元")
+    deck, table = _read(spec)
+    text = table.document()
+    assert "1 | notes (not shown) | debt | actual | 2025 | 100 萬元 | 負債 100 萬元" in text
+    assert table.document(limit=1).endswith("... 2 more facts not listed")
+    monkeypatch.setattr(facts_module, "MAX_FACTS", 1)
+    limited = extract_facts(deck, today=AUDIT_DAY)
+    assert limited.truncated
+    assert len(limited.facts) == 1
+
+
+def test_slide_names_mention_typed_page_numbers() -> None:
+    deck = read_deck(build_deck([SlideSpec("A", printed="1"), SlideSpec("B", printed="20")]))
+    assert slide_name(deck, 1) == "slide 1"
+    assert slide_name(deck, 2) == "slide 2 (printed page 20)"
+    assert slide_name(deck, 7) == "slide 7"

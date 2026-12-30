@@ -1,0 +1,1568 @@
+"""Deck facts: (entity, metric, period, value, unit, source) tuples with the anchor of each.
+
+Facts are read from slide text, tables, chart caches, the embedded workbooks behind charts,
+speaker notes and comments. Each fact records the channel it came from, so a detector can tell
+what the audience sees (slide text, tables, charts) from what only the file holds (workbook
+cells, notes, comments). Reading is literal: quantities and periods come from core.numbers,
+metric names and cues from the closed vocabulary in lexicon.py, and a fact is only recorded
+when the deck names its metric. Text is split into clauses so that "2024 年營收 2,050 萬元 →
+2025 年 3,800 萬元（年增 85%）" yields three facts with the right years; a clause without a
+metric or a period inherits them from the clause it continues, its parenthesis, or the slide.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import date
+from decimal import Decimal
+from enum import StrEnum
+from typing import Final
+
+from hulansiao.core.models import SlideAnchor, TableCellAnchor
+from hulansiao.core.numbers import (
+    Quantity,
+    QuantityUnit,
+    normalize_width,
+    parse_periods,
+    parse_quantities,
+)
+from hulansiao.core.text import truncate
+from hulansiao.engines.pptx_forensics.charts import ChartSeries, parse_ref
+from hulansiao.engines.pptx_forensics.deck import ChartRef, Deck, Slide, Table
+from hulansiao.engines.pptx_forensics.lexicon import (
+    ASSERTIONS,
+    CUES,
+    ENTITY_COLUMNS,
+    LOSS_TERMS,
+    METRIC_LABELS,
+    METRICS,
+    MONEY_METRICS,
+    RATIO_METRICS,
+    SEGMENTS,
+    STATUS_COLUMNS,
+    STORE_SUFFIXES,
+    Assertion,
+    Cue,
+    Metric,
+    TermHit,
+    has_cue,
+    negated,
+)
+
+#: Facts kept per deck; the rest are dropped and the table is marked truncated.
+MAX_FACTS: Final = 20_000
+#: Characters of one paragraph, cell or comment that are read.
+MAX_TEXT: Final = 4_000
+#: Longest quote copied into an anchor.
+QUOTE_CHARS: Final = 300
+
+
+class Aspect(StrEnum):
+    LEVEL = "level"  # an amount, count or ratio
+    CHANGE = "change"  # growth or decline (YoY 85%, -48%)
+    SHARE = "share"  # part of a whole (占比 60%)
+    RELATIVE = "relative"  # a multiple of something else (3.2 倍)
+
+
+class Modality(StrEnum):
+    ACTUAL = "actual"
+    TARGET = "target"  # plans, forecasts, goals
+    BENCHMARK = "benchmark"  # a reference the deck compares itself with
+
+
+class Channel(StrEnum):
+    SLIDE = "slide"
+    TABLE = "table"
+    CHART = "chart"
+    WORKBOOK = "workbook"
+    NOTES = "notes"
+    COMMENT = "comment"
+
+
+#: Channels the audience sees when the slide is shown.
+SHOWN: Final = frozenset({Channel.SLIDE, Channel.TABLE, Channel.CHART})
+
+
+class Status(StrEnum):
+    ACTIVE = "active"
+    CLOSING = "closing"  # a planned or announced closure
+    CLOSED = "closed"
+
+
+_MONTH_NAMES: Final = (
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+)
+_RELATIVE_LABELS: Final = {-1: "last year", 0: "this year", 1: "next year"}
+
+PeriodKey = tuple[int | None, int | None, int | None, int | None, int | None]
+
+
+@dataclass(frozen=True)
+class FactPeriod:
+    """An inclusive reporting period; `inherited` marks parts taken from the slide context."""
+
+    year: int | None = None
+    start_month: int | None = None
+    end_month: int | None = None
+    days: int | None = None
+    relative: int | None = None
+    raw: str = ""
+    inherited: bool = False
+    estimate: bool = False
+
+    @property
+    def key(self) -> PeriodKey:
+        return (self.year, self.relative, self.start_month, self.end_month, self.days)
+
+    @property
+    def months(self) -> int | None:
+        if self.start_month is None or self.end_month is None:
+            return None
+        count = self.end_month - self.start_month + 1
+        return count if count > 0 else None
+
+    @property
+    def window(self) -> bool:
+        """A stated span shorter than a year: 3–8月, Q1, 前 8 天."""
+        months = self.months
+        return self.days is not None or (months is not None and months < 12)
+
+    @property
+    def dated(self) -> bool:
+        return self.year is not None or self.relative is not None
+
+    def label(self) -> str:
+        if self.year is not None:
+            year = str(self.year)
+        elif self.relative is not None:
+            year = _RELATIVE_LABELS.get(self.relative, f"year {self.relative:+d}")
+        else:
+            year = ""
+        if self.days is not None:
+            return f"{self.days} day{'' if self.days == 1 else 's'} {year}".strip()
+        start, end = self.start_month, self.end_month
+        if start is None or end is None or (start == 1 and end == 12):
+            return year or "unspecified period"
+        if end - start == 2 and start % 3 == 1:
+            span = f"Q{(start + 2) // 3}"
+        elif end - start == 5 and start in {1, 7}:
+            span = "H1" if start == 1 else "H2"
+        elif start == end:
+            span = _MONTH_NAMES[start - 1]
+        else:
+            span = f"{_MONTH_NAMES[start - 1]}–{_MONTH_NAMES[end - 1]}"
+        return f"{span} {year}".strip()
+
+
+@dataclass(frozen=True)
+class Fact:
+    metric: Metric
+    aspect: Aspect
+    modality: Modality
+    value: Decimal
+    unit: QuantityUnit
+    currency: str | None
+    period: FactPeriod | None
+    channel: Channel
+    slide_index: int
+    visible: bool
+    raw: str
+    context: str
+    anchor: SlideAnchor | TableCellAnchor
+    block: str
+    precision: Decimal = Decimal(0)
+    approx: bool = False
+    entity: str | None = None
+    qualifiers: frozenset[str] = frozenset()
+    cues: frozenset[Cue] = frozenset()
+    scale_word: str | None = None
+    series: str | None = None
+    point: int | None = None
+    cell: tuple[int, int] | None = None
+
+    @property
+    def shown(self) -> bool:
+        """On a visible slide, in text, a table or a chart the audience sees."""
+        return self.visible and self.channel in SHOWN
+
+    @property
+    def subject(self) -> tuple[Metric, Aspect, str | None, frozenset[str]]:
+        """What is measured, independent of when and where it is stated."""
+        return (self.metric, self.aspect, self.entity, self.qualifiers)
+
+    @property
+    def period_key(self) -> PeriodKey:
+        return self.period.key if self.period else (None, None, None, None, None)
+
+    @property
+    def label(self) -> str:
+        text = " ".join([*sorted(self.qualifiers), METRIC_LABELS[self.metric]])
+        if self.aspect is Aspect.CHANGE:
+            text += " change"
+        elif self.aspect is Aspect.SHARE:
+            text += " share"
+        elif self.aspect is Aspect.RELATIVE:
+            text += " multiple"
+        if self.entity:
+            text += f" ({self.entity})"
+        return text
+
+    @property
+    def when(self) -> str:
+        return self.period.label() if self.period else "no stated period"
+
+    def shows(self) -> str:
+        """The value in the deck's own scale: 3,800萬, 62%, 3.2x."""
+        return format_value(self.value, self)
+
+    def tolerance(self, other: Fact) -> Decimal:
+        """Rounding allowance when comparing two stated values."""
+        scale = max(abs(self.value), abs(other.value))
+        allowance = max(self.precision + other.precision, scale * Decimal("0.005"))
+        if self.approx or other.approx:
+            allowance = max(allowance, scale * Decimal("0.05"))
+        return allowance
+
+    def same_value(self, other: Fact) -> bool:
+        return abs(self.value - other.value) <= self.tolerance(other)
+
+    def comparable(self, other: Fact) -> bool:
+        """Same unit and no conflicting currency."""
+        if self.unit is not other.unit:
+            return False
+        return self.currency is None or other.currency is None or self.currency == other.currency
+
+
+@dataclass(frozen=True)
+class Mention:
+    """A status or a yes/no statement found in the deck, with its anchor."""
+
+    term: str
+    text: str
+    slide_index: int
+    channel: Channel
+    visible: bool
+    anchor: SlideAnchor
+    block: str
+
+
+@dataclass(frozen=True)
+class StatusMention(Mention):
+    entity: str
+    status: Status
+
+
+@dataclass(frozen=True)
+class AssertionMention(Mention):
+    assertion: Assertion
+
+
+@dataclass(frozen=True)
+class FactTable:
+    facts: tuple[Fact, ...]
+    statuses: tuple[StatusMention, ...] = ()
+    assertions: tuple[AssertionMention, ...] = ()
+    entities: tuple[str, ...] = ()
+    contexts: Mapping[int, FactPeriod] = field(default_factory=dict)
+    truncated: bool = False
+
+    def document(self, limit: int = 400) -> str:
+        """The fact table as text for the adversarial stage, one fact per line."""
+        lines = [
+            (
+                "Facts read from the deck. Channels slide, table and chart are shown to the "
+                "audience; workbook, notes and comment are only in the file."
+            ),
+            "slide | channel | metric | kind | period | value | source text",
+        ]
+        for fact in self.facts[:limit]:
+            channel = fact.channel.value + ("" if fact.visible else " (not shown)")
+            lines.append(
+                " | ".join(
+                    (
+                        str(fact.slide_index),
+                        channel,
+                        fact.label,
+                        fact.modality.value,
+                        fact.when,
+                        fact.raw,
+                        truncate(fact.context, 160),
+                    )
+                )
+            )
+        if len(self.facts) > limit:
+            lines.append(f"... {len(self.facts) - limit} more facts not listed")
+        return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------- formatting
+
+_POWERS: Final = {
+    "千": 3,
+    "萬": 4,
+    "十萬": 5,
+    "百萬": 6,
+    "千萬": 7,
+    "億": 8,
+    "k": 3,
+    "thousand": 3,
+    "thousands": 3,
+    "m": 6,
+    "mn": 6,
+    "million": 6,
+    "millions": 6,
+    "b": 9,
+    "bn": 9,
+    "billion": 9,
+    "billions": 9,
+}
+_CADENCE_WORDS: Final = {Cue.MONTHLY: "monthly", Cue.DAILY: "daily"}
+
+
+def _power(word: str | None) -> int:
+    return _POWERS.get((word or "").strip().lower(), 0)
+
+
+def block_id(part: str, xpath: str) -> str:
+    """Identifies one text box, table or comment across the whole package."""
+    return f"{part}#{xpath}"
+
+
+def plain_number(value: Decimal, places: int = 2) -> str:
+    """12345.678 -> '12,345.68'; trailing zeros are dropped."""
+    text = f"{value.quantize(Decimal(1).scaleb(-places)):,f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return "0" if text in {"-0", ""} else text
+
+
+def decimal_text(value: Decimal) -> str:
+    """A value in plain notation for traces and reports: 38000000, never 3.800E+7."""
+    text = f"{value:f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return "0" if text in {"-0", ""} else text
+
+
+def format_value(value: Decimal, like: Fact) -> str:
+    """Format `value` the way `like` is written in the deck."""
+    if like.unit is QuantityUnit.PERCENT:
+        return f"{plain_number(value, 1)}%"
+    if like.unit is QuantityUnit.PERCENT_POINT:
+        return f"{plain_number(value, 1)} pp"
+    if like.unit is QuantityUnit.MULTIPLE:
+        return f"{plain_number(value, 2)}x"
+    power = _power(like.scale_word)
+    if power and like.scale_word:
+        word = like.scale_word.strip()
+        scaled = plain_number(value.scaleb(-power), 2)
+        return f"{scaled}{word}" if not word.isascii() else f"{scaled} {word}"
+    return plain_number(value, 2)
+
+
+# --------------------------------------------------------------------------- text analysis
+
+_SEPARATOR: Final = re.compile(
+    r"->|[，,、；;。！？!?|｜\n→⇒➔➜]|(?<![A-Za-z])vs\.?(?![A-Za-z])", re.IGNORECASE
+)
+_HARD: Final = frozenset("；;。！？!?|｜\n")
+_TRAILING: Final = " 　，,、；;。！？!?|｜→⇒➔➜->"
+_OPENERS: Final = "(（【["
+_CLOSERS: Final = ")）】]"
+_YEAR_TOKEN: Final = re.compile(
+    r"(?<![0-9A-Za-z$])(?:FY\s*(?P<fy>(?:19|20)[0-9]{2})|(?P<year>(?:19|20)[0-9]{2}))"
+    r"(?P<suffix>\s*年度|\s*年|[EFA](?![A-Za-z]))?(?![0-9/\-.:])",
+    re.IGNORECASE,
+)
+_EXTRA_PERIOD: Final = re.compile(
+    r"第\s*(?P<q>[一二三四1-4])\s*季|(?P<h1>上半年|前半年)|(?P<h2>下半年|後半年)|(?P<q1>首季)"
+    r"|(?P<rel>今年|本年度|本年|去年|上年度|前一年|明年|下年度|this\s+year|last\s+year|next\s+year)"
+    r"|(?P<week>首週|首周|第一週|第一周|first\s+week)|(?P<day>首日|第一天|first\s+day)"
+    r"|(?<![0-9月/.])(?P<days>[0-9]{1,3})\s*(?:天|days?(?![A-Za-z]))",
+    re.IGNORECASE,
+)
+_QUARTERS: Final = {"一": 1, "二": 2, "三": 3, "四": 4, "1": 1, "2": 2, "3": 3, "4": 4}
+_RELATIVE_WORDS: Final = {
+    "今年": 0,
+    "本年度": 0,
+    "本年": 0,
+    "this year": 0,
+    "去年": -1,
+    "上年度": -1,
+    "前一年": -1,
+    "last year": -1,
+    "明年": 1,
+    "下年度": 1,
+    "next year": 1,
+}
+_DIGITS: Final = re.compile(r"[0-9][0-9,]*(?:\.([0-9]+))?")
+_CJK: Final = re.compile(r"[㐀-鿿]")
+_STORE_COUNTERS: Final = frozenset({"店", "門市", "store", "stores", "outlets", "outlet"})
+_PLACE_COUNTERS: Final = frozenset({"家", "間"})
+_STORE_WORD: Final = re.compile(r"\s*(?:店|門市|門店|分店|據點|店舖|stores?|outlets?|locations?)")
+_PEOPLE_COUNTERS: Final = frozenset({"人", "位", "名", "people", "users", "employees", "staff"})
+_COUNT_METRICS: Final = frozenset(
+    {Metric.STORES, Metric.MEMBERS, Metric.CUSTOMERS, Metric.ORDERS, Metric.HEADCOUNT}
+)
+_PEOPLE_METRICS: Final = frozenset({Metric.MEMBERS, Metric.CUSTOMERS, Metric.HEADCOUNT})
+_CLOSED_TERMS: Final = frozenset(
+    {"已關閉", "結束營業", "歇業", "停業", "熄燈", "closed", "shut down"}
+)
+_GENERIC_STORES: Final = frozenset(
+    {
+        "新店",
+        "本店",
+        "分店",
+        "門市",
+        "旗艦店",
+        "該店",
+        "此店",
+        "各店",
+        "每店",
+        "單店",
+        "全店",
+        "舊店",
+        "老店",
+        "同店",
+        "直營店",
+        "加盟店",
+        "實體店",
+        "門店",
+        "新門市",
+        "旗艦門市",
+        "總店",
+        "首店",
+        "店",
+    }
+)
+_LIST_SPLIT: Final = re.compile(r"[、,，/]|以及|及|和|與|\band\b")
+_ENTITY_CHARS: Final = re.compile(r"^[\w㐀-鿿'’&.\- ]{2,24}$")
+_HINT_BODY: Final = re.compile(
+    r"[(\[]\s*(?:單位\s*[:：]\s*)?(?P<a>[^()\[\]\n]{1,24}?)\s*[)\]]"
+    r"|單位\s*[:：]?\s*(?P<b>[^,，;；\n)）]{1,24})"
+    r"|(?<![A-Za-z])in\s+(?P<c>(?:NT\$|US\$|HK\$|\$)?\s*(?:thousands|millions|billions))",
+    re.IGNORECASE,
+)
+_HINT_TOKEN: Final = re.compile(
+    r"\s*(?:(?P<cur>NT\$|US\$|HK\$|NTD|TWD|USD|HKD|RMB|CNY|新台幣|台幣|美元|美金|港幣|人民幣|\$)"
+    r"|(?P<scale>千萬|百萬|十萬|千|萬|億|thousands?|millions?|billions?|mn|bn|[KMB](?![a-z]))"
+    r"|(?P<yuan>元)|(?P<pct>%|percent))",
+    re.IGNORECASE,
+)
+_HINT_CURRENCY: Final = {
+    "NT$": "TWD",
+    "NTD": "TWD",
+    "TWD": "TWD",
+    "新台幣": "TWD",
+    "台幣": "TWD",
+    "US$": "USD",
+    "USD": "USD",
+    "美元": "USD",
+    "美金": "USD",
+    "$": "USD",
+    "HK$": "HKD",
+    "HKD": "HKD",
+    "港幣": "HKD",
+    "RMB": "CNY",
+    "CNY": "CNY",
+    "人民幣": "CNY",
+}
+
+
+@dataclass(frozen=True)
+class UnitHint:
+    """A unit stated once for many numbers: 營收（萬元）, (NT$K), 單位：千元, (%)."""
+
+    power: int
+    word: str | None
+    currency: str | None
+    money: bool
+    percent: bool
+
+
+def _hint_from(body: str) -> UnitHint | None:
+    position = 0
+    power, word, currency, money, percent = 0, None, None, False, False
+    while position < len(body):
+        token = _HINT_TOKEN.match(body, position)
+        if token is None or token.end() == position:
+            if body[position:].strip():
+                return None
+            break
+        if token["cur"]:
+            currency = _HINT_CURRENCY.get(token["cur"].upper(), currency)
+            money = True
+        elif token["scale"]:
+            word = token["scale"]
+            power = _power(word) or _power(word.rstrip("sS"))
+        elif token["yuan"]:
+            money = True
+        else:
+            percent = True
+        position = token.end()
+    if power or money or percent:
+        return UnitHint(power, word, currency, money, percent)
+    return None
+
+
+def unit_hint(text: str) -> UnitHint | None:
+    for match in _HINT_BODY.finditer(normalize_width(text)):
+        body = match["a"] or match["b"] or match["c"] or ""
+        if body.strip() and (hint := _hint_from(body)) is not None:
+            return hint
+    return None
+
+
+@dataclass(frozen=True)
+class _PeriodHit:
+    period: FactPeriod
+    start: int
+    end: int
+
+
+@dataclass(frozen=True)
+class _Clause:
+    parent: int | None
+    prev: int | None
+    enumerated: bool
+    start: int
+
+
+@dataclass
+class _Analysis:
+    """One paragraph, cell or label split into clauses, with every hit assigned to a clause."""
+
+    text: str
+    clauses: list[_Clause]
+    owner: list[int]
+    quantities: list[Quantity]
+    periods: list[_PeriodHit]
+    metrics: list[TermHit]
+    cues: list[TermHit]
+    segments: list[TermHit]
+    assertions: list[TermHit]
+    entities: list[tuple[str, int, int]]
+    texts: dict[int, str] = field(default_factory=dict)
+
+    def clause(self, position: int) -> int:
+        if not self.owner:
+            return 0
+        return self.owner[min(max(position, 0), len(self.owner) - 1)]
+
+    def own(self, hits: Iterable[TermHit], clause: int) -> list[TermHit]:
+        return [h for h in hits if self.clause(h.start) == clause]
+
+    def own_periods(self, clause: int) -> list[_PeriodHit]:
+        return [p for p in self.periods if self.clause(p.start) == clause]
+
+    def clause_text(self, clause: int) -> str:
+        if not self.texts:
+            parts: dict[int, list[str]] = {}
+            for char, owner in zip(self.text, self.owner, strict=True):
+                parts.setdefault(owner, []).append(char)
+            self.texts.update({k: "".join(v).strip().rstrip(_TRAILING) for k, v in parts.items()})
+        return self.texts.get(clause, "")
+
+    def cue_set(self, clause: int, depth: int = 0) -> set[Cue]:
+        """Cues of a clause, its parenthesis parents and the list it continues (A、B)."""
+        info = self.clauses[clause]
+        cues = {Cue(h.label) for h in self.own(self.cues, clause)}
+        if depth > 16:
+            return cues
+        if info.parent is not None:
+            cues |= self.cue_set(info.parent, depth + 1)
+        if info.enumerated and info.prev is not None:
+            cues |= self.cue_set(info.prev, depth + 1)
+        return cues
+
+    def carried_metric(
+        self, clause: int, before: int | None = None, depth: int = 0
+    ) -> TermHit | None:
+        hits = self.own(self.metrics, clause)
+        if before is not None:
+            hits = [h for h in hits if h.start < before]
+        if hits:
+            return hits[-1]
+        info = self.clauses[clause]
+        if depth > 16:
+            return None
+        if info.prev is not None:
+            return self.carried_metric(info.prev, None, depth + 1)
+        if info.parent is not None:
+            return self.carried_metric(info.parent, info.start, depth + 1)
+        return None
+
+    def carried_period(
+        self, clause: int, before: int | None = None, depth: int = 0
+    ) -> FactPeriod | None:
+        hits = self.own_periods(clause)
+        if before is not None:
+            hits = [h for h in hits if h.start < before]
+        if hits:
+            return hits[-1].period
+        info = self.clauses[clause]
+        if depth > 16:
+            return None
+        if info.prev is not None:
+            return self.carried_period(info.prev, None, depth + 1)
+        if info.parent is not None:
+            return self.carried_period(info.parent, info.start, depth + 1)
+        return None
+
+
+def _segment(text: str) -> tuple[list[_Clause], list[int]]:
+    separators: dict[int, tuple[int, str]] = {}
+    for match in _SEPARATOR.finditer(text):
+        mark, start, end = match.group(0), match.start(), match.end()
+        between_digits = start > 0 and end < len(text) and text[start - 1].isdigit()
+        if mark == "," and between_digits and text[end].isdigit():
+            continue
+        separators[start] = (end, mark)
+    clauses = [_Clause(parent=None, prev=None, enumerated=False, start=0)]
+    stack = [0]
+    owner = [0] * len(text)
+    index = 0
+    while index < len(text):
+        current = stack[-1]
+        if index in separators:
+            end, mark = separators[index]
+            for position in range(index, end):
+                owner[position] = current
+            clauses.append(
+                _Clause(
+                    parent=clauses[current].parent,
+                    prev=None if mark in _HARD else current,
+                    enumerated=mark == "、",
+                    start=end,
+                )
+            )
+            stack[-1] = len(clauses) - 1
+            index = end
+            continue
+        char = text[index]
+        if char in _OPENERS:
+            clauses.append(_Clause(parent=current, prev=None, enumerated=False, start=index))
+            stack.append(len(clauses) - 1)
+            current = stack[-1]
+        owner[index] = current
+        if char in _CLOSERS and len(stack) > 1:
+            stack.pop()
+        index += 1
+    return clauses, owner
+
+
+def _year_like(quantity: Quantity) -> bool:
+    raw = normalize_width(quantity.raw).strip()
+    return (
+        quantity.unit is QuantityUnit.PLAIN
+        and quantity.scale_word is None
+        and re.fullmatch(r"(?:19|20)[0-9]{2}", raw) is not None
+    )
+
+
+def _followed_by_cjk(text: str, end: int) -> bool:
+    rest = text[end : end + 4].lstrip()
+    return bool(rest) and _CJK.match(rest[0]) is not None
+
+
+def _keep_quantity(text: str, quantity: Quantity) -> bool:
+    counter = (quantity.counter or "").lower()
+    if quantity.unit is QuantityUnit.COUNT and counter in {"天", "日"}:
+        return False  # a duration or a date, read as a period instead
+    if quantity.unit is QuantityUnit.COUNT and counter in {"個", "次"}:
+        return not _followed_by_cjk(text, quantity.end)
+    if quantity.unit is QuantityUnit.PLAIN:
+        return not _followed_by_cjk(text, quantity.end)
+    return True
+
+
+def _overlaps(start: int, end: int, spans: Iterable[tuple[int, int]]) -> bool:
+    return any(start < b and a < end for a, b in spans)
+
+
+def _year_periods(text: str, taken: list[tuple[int, int]]) -> list[_PeriodHit]:
+    out: list[_PeriodHit] = []
+    for match in _YEAR_TOKEN.finditer(normalize_width(text)):
+        start, end = match.span()
+        if _overlaps(start, end, taken):
+            continue
+        suffix = (match["suffix"] or "").strip().upper()
+        period = FactPeriod(
+            year=int(match["fy"] or match["year"]),
+            start_month=1,
+            end_month=12,
+            raw=text[start:end],
+            estimate=suffix in {"E", "F"},
+        )
+        out.append(_PeriodHit(period, start, end))
+    return out
+
+
+def _extra_period(match: re.Match[str], raw: str) -> FactPeriod | None:
+    if match["q"]:
+        quarter = _QUARTERS[match["q"]]
+        return FactPeriod(start_month=3 * quarter - 2, end_month=3 * quarter, raw=raw)
+    if match["h1"]:
+        return FactPeriod(start_month=1, end_month=6, raw=raw)
+    if match["h2"]:
+        return FactPeriod(start_month=7, end_month=12, raw=raw)
+    if match["q1"]:
+        return FactPeriod(start_month=1, end_month=3, raw=raw)
+    if match["rel"]:
+        word = re.sub(r"\s+", " ", match["rel"].lower())
+        return FactPeriod(start_month=1, end_month=12, relative=_RELATIVE_WORDS[word], raw=raw)
+    if match["week"]:
+        return FactPeriod(days=7, raw=raw)
+    if match["day"]:
+        return FactPeriod(days=1, raw=raw)
+    days = int(match["days"])
+    return FactPeriod(days=days, raw=raw) if days >= 1 else None
+
+
+def _periods(text: str, quantities: list[Quantity]) -> list[_PeriodHit]:
+    hits: list[_PeriodHit] = []
+    for period in parse_periods(text):
+        if period.start_month is None:
+            fact_period = FactPeriod(days=period.days, raw=period.raw)
+        else:
+            fact_period = FactPeriod(
+                year=period.year,
+                start_month=period.start_month,
+                end_month=period.end_month,
+                days=period.days,
+                raw=period.raw,
+            )
+        hits.append(_PeriodHit(fact_period, period.start, period.end))
+    taken = [(h.start, h.end) for h in hits] + [(q.start, q.end) for q in quantities]
+    hits.extend(_year_periods(text, taken))
+    taken = [(h.start, h.end) for h in hits] + [(q.start, q.end) for q in quantities]
+    for match in _EXTRA_PERIOD.finditer(normalize_width(text)):
+        start, end = match.span()
+        if not _overlaps(start, end, taken):
+            extra = _extra_period(match, text[start:end])
+            if extra is not None:
+                hits.append(_PeriodHit(extra, start, end))
+    hits.sort(key=lambda h: h.start)
+    return hits
+
+
+def _find_entities(text: str, entities: Sequence[str]) -> list[tuple[str, int, int]]:
+    found: list[tuple[str, int, int]] = []
+    for name in entities:
+        start = text.find(name)
+        while start >= 0:
+            end = start + len(name)
+            if not _overlaps(start, end, [(a, b) for _, a, b in found]):
+                found.append((name, start, end))
+            start = text.find(name, end)
+    found.sort(key=lambda item: item[1])
+    return found
+
+
+def analyze(text: str, entities: Sequence[str] = ()) -> _Analysis:
+    """Split `text` into clauses and find its quantities, periods, terms and entities."""
+    text = text[:MAX_TEXT]
+    clauses, owner = _segment(text)
+    quantities = [
+        q for q in parse_quantities(text) if not _year_like(q) and _keep_quantity(text, q)
+    ]
+    periods = _periods(text, quantities)
+    spans = [(p.start, p.end) for p in periods]
+    cues = [
+        h
+        for h in CUES.find(text)
+        if not _overlaps(h.start, h.end, spans)
+        and not (h.label in {Cue.CLOSING.value, Cue.ACTIVE.value} and negated(text, h.start))
+    ]
+    return _Analysis(
+        text=text,
+        clauses=clauses,
+        owner=owner,
+        quantities=quantities,
+        periods=periods,
+        metrics=[h for h in METRICS.find(text) if not _overlaps(h.start, h.end, spans)],
+        cues=cues,
+        segments=SEGMENTS.find(text),
+        assertions=[h for h in ASSERTIONS.find(text) if not negated(text, h.start)],
+        entities=_find_entities(text, entities),
+    )
+
+
+# --------------------------------------------------------------------------- interpretation
+
+
+@dataclass(frozen=True)
+class _Reading:
+    aspect: Aspect
+    unit: QuantityUnit
+    value: Decimal
+    currency: str | None = None
+    scale_word: str | None = None
+
+
+_RATIOS: Final = frozenset(
+    {QuantityUnit.PERCENT, QuantityUnit.PERCENT_POINT, QuantityUnit.MULTIPLE}
+)
+
+
+def _signed(quantity: Quantity) -> bool:
+    return normalize_width(quantity.raw).lstrip("約近逾超過將大~ ").startswith(("+", "-"))
+
+
+def _relative_reading(quantity: Quantity, cues: set[Cue]) -> _Reading | None:
+    value, signed = quantity.value, _signed(quantity)
+    up_or_down = Cue.UP in cues or Cue.DOWN in cues
+    if Cue.SHARE in cues and not up_or_down:
+        return _Reading(Aspect.SHARE, quantity.unit, value)
+    if up_or_down or signed:
+        if Cue.DOWN in cues and value > 0 and not signed:
+            value = -value
+        return _Reading(Aspect.CHANGE, quantity.unit, value)
+    if quantity.unit is QuantityUnit.MULTIPLE:
+        return _Reading(Aspect.RELATIVE, quantity.unit, value)
+    return None
+
+
+def _read(
+    metric: Metric, quantity: Quantity, cues: set[Cue], hint: UnitHint | None
+) -> _Reading | None:
+    unit, value, currency, scale_word = (
+        quantity.unit,
+        quantity.value,
+        quantity.currency,
+        quantity.scale_word,
+    )
+    if unit is QuantityUnit.PLAIN and hint is not None:
+        if hint.percent:
+            unit = QuantityUnit.PERCENT
+            quantity = replace(quantity, unit=unit)
+        elif hint.money or hint.power:
+            value = value.scaleb(hint.power)
+            scale_word, currency = hint.word, currency or hint.currency
+            unit = QuantityUnit.CURRENCY if metric in MONEY_METRICS else QuantityUnit.COUNT
+    if unit in _RATIOS:
+        if metric in RATIO_METRICS:
+            if unit is QuantityUnit.MULTIPLE:
+                return None
+            aspect = Aspect.LEVEL if unit is QuantityUnit.PERCENT else Aspect.CHANGE
+            return _Reading(aspect, unit, value)
+        return _relative_reading(quantity, cues)
+    if metric in RATIO_METRICS:
+        return None
+    if metric in MONEY_METRICS:
+        if unit is QuantityUnit.CURRENCY:
+            return _Reading(Aspect.LEVEL, unit, value, currency, scale_word)
+        return None
+    # Counts: 2 家, 4.2萬人, 42000.
+    if unit is QuantityUnit.CURRENCY and currency is None and not re.search("[元塊]", quantity.raw):
+        unit = QuantityUnit.COUNT
+    if unit is QuantityUnit.PLAIN and value == value.to_integral_value():
+        unit = QuantityUnit.COUNT
+    if unit is QuantityUnit.COUNT:
+        return _Reading(Aspect.LEVEL, unit, value, None, scale_word)
+    return None
+
+
+def _precision(quantity: Quantity, reading: _Reading) -> Decimal:
+    digits = _DIGITS.search(normalize_width(quantity.raw))
+    if digits is None:
+        return abs(reading.value) * Decimal("0.05")
+    step = Decimal(1).scaleb(-len(digits.group(1) or ""))
+    if reading.unit in _RATIOS:
+        return step / 2
+    shown = Decimal(digits.group(0).replace(",", "") or "0")
+    scale = abs(reading.value / shown) if shown else Decimal(1)
+    return step * scale / 2
+
+
+def _store_count(text: str, quantity: Quantity, near: Metric | None) -> bool:
+    counter = (quantity.counter or "").lower()
+    if quantity.unit is not QuantityUnit.COUNT:
+        return False
+    if counter in _STORE_COUNTERS:
+        return True
+    if counter in _PLACE_COUNTERS:
+        return near is Metric.STORES or _STORE_WORD.match(text, quantity.end) is not None
+    return False
+
+
+def _foreign_counter(counter: str, metric: Metric | None) -> bool:
+    """A number counted in people or places that does not belong to the metric beside it."""
+    if counter in _PEOPLE_COUNTERS:
+        return metric not in _PEOPLE_METRICS
+    return counter in _PLACE_COUNTERS | _STORE_COUNTERS
+
+
+def _metric_for(analysis: _Analysis, quantity: Quantity) -> TermHit | None:
+    clause = analysis.clause(quantity.start)
+    own = analysis.own(analysis.metrics, clause)
+    before = [h for h in own if h.end <= quantity.start]
+    if before:
+        return before[-1]
+    after = [h for h in own if h.start >= quantity.end]
+    if after:
+        return after[0]
+    return analysis.carried_metric(clause, quantity.start)
+
+
+def _period_for(analysis: _Analysis, quantity: Quantity) -> FactPeriod | None:
+    clause = analysis.clause(quantity.start)
+    own = analysis.own_periods(clause)
+    before = [p for p in own if p.end <= quantity.start]
+    after = [p for p in own if p.start >= quantity.end]
+    chosen = before[-1] if before else (after[0] if after else None)
+    period = chosen.period if chosen else analysis.carried_period(clause, quantity.start)
+    if period is None or period.dated:
+        return period
+    years = [p.period for p in own if p.period.dated and p.period.months == 12]
+    if not years:
+        carried = analysis.carried_period(clause, quantity.start)
+        years = [carried] if carried is not None and carried.dated else []
+    if years:
+        return replace(period, year=years[-1].year, relative=years[-1].relative)
+    return period
+
+
+def _qualifiers(
+    analysis: _Analysis, metric_hit: TermHit | None, cues: set[Cue], annualized: bool
+) -> frozenset[str]:
+    out: set[str] = {"annualized"} if annualized else set()
+    if metric_hit is not None:
+        for segment in analysis.segments:
+            overlapping = segment.start < metric_hit.end and metric_hit.start < segment.end
+            if not overlapping and 0 <= metric_hit.start - segment.end <= 1:
+                out.add(normalize_width(segment.term).casefold())
+    out.update(word for cue, word in _CADENCE_WORDS.items() if cue in cues)
+    if Cue.NEW_UNIT in cues:
+        out.add("new-unit")
+    if Cue.PER_UNIT in cues:
+        out.add("per-unit")
+    return frozenset(out)
+
+
+def _entity_for(analysis: _Analysis, quantity: Quantity) -> str | None:
+    clause = analysis.clause(quantity.start)
+    before = [
+        name
+        for name, start, _ in analysis.entities
+        if start < quantity.start and analysis.clause(start) == clause
+    ]
+    if before:
+        return before[-1]
+    parent = analysis.clauses[clause].parent
+    if parent is not None:
+        opening = analysis.clauses[clause].start
+        inherited = [
+            name
+            for name, start, _ in analysis.entities
+            if analysis.clause(start) == parent and start < opening
+        ]
+        if inherited:
+            return inherited[-1]
+    return None
+
+
+def _modality(cues: Iterable[Cue], period: FactPeriod | None, planned: bool) -> Modality:
+    cue_set = set(cues)
+    if Cue.BENCHMARK in cue_set:
+        return Modality.BENCHMARK
+    if Cue.CORRECTION in cue_set:
+        return Modality.ACTUAL
+    if Cue.TARGET in cue_set or planned or (period is not None and period.estimate):
+        return Modality.TARGET
+    return Modality.ACTUAL
+
+
+def _quote(analysis: _Analysis, clause: int) -> str:
+    if len(analysis.text) <= QUOTE_CHARS:
+        return analysis.text.strip()
+    return truncate(analysis.clause_text(clause), QUOTE_CHARS)
+
+
+# --------------------------------------------------------------------------- extraction
+
+
+@dataclass(frozen=True)
+class _Source:
+    slide: Slide
+    channel: Channel
+    part: str
+    xpath: str
+    block: str
+    visible: bool
+    planned: bool
+    hint: UnitHint | None
+
+
+@dataclass(frozen=True)
+class _Labels:
+    """Table headers that qualify a cell: metric, period, cues, unit and entity."""
+
+    texts: tuple[_Analysis, ...] = ()
+    entity: str | None = None
+    cell: tuple[int, int] | None = None
+
+    def metric(self) -> TermHit | None:
+        for analysis in self.texts:
+            if analysis.metrics:
+                return analysis.metrics[-1]
+        return None
+
+    def period(self) -> FactPeriod | None:
+        for analysis in self.texts:
+            if analysis.periods:
+                return analysis.periods[-1].period
+        return None
+
+    def cues(self) -> set[Cue]:
+        return {Cue(h.label) for analysis in self.texts for h in analysis.cues}
+
+    def hint(self) -> UnitHint | None:
+        for analysis in self.texts:
+            hint = unit_hint(analysis.text)
+            if hint is not None:
+                return hint
+        return None
+
+    def describe(self) -> str:
+        return " / ".join(a.text for a in self.texts if a.text)
+
+
+def _slide_hint(slide: Slide) -> UnitHint | None:
+    """A unit line that applies to the whole slide: 單位：萬元, (in NT$ thousands)."""
+    for block in slide.content_blocks:
+        lowered = block.text.lower()
+        if "單位" in block.text or "unit" in lowered or " in " in lowered:
+            hint = unit_hint(block.text)
+            if hint is not None:
+                return hint
+    return None
+
+
+class _Extractor:
+    def __init__(self, deck: Deck, today: date) -> None:
+        self.deck = deck
+        self.today = today
+        self.facts: list[Fact] = []
+        self.statuses: list[StatusMention] = []
+        self.assertions: list[AssertionMention] = []
+        self.truncated = False
+        self.entities = tuple(sorted(_entities(deck), key=lambda n: (-len(n), n)))
+
+    def run(self) -> FactTable:
+        for slide in self.deck.slides:
+            self.slide(slide)
+        contexts = self.contexts()
+        return FactTable(
+            facts=tuple(self.complete(contexts)),
+            statuses=tuple(self.statuses),
+            assertions=tuple(self.assertions),
+            entities=self.entities,
+            contexts=contexts,
+            truncated=self.truncated,
+        )
+
+    # -- per slide
+
+    def slide(self, slide: Slide) -> None:
+        visible = not slide.hidden
+        title = slide.title
+        planned = has_cue(title, Cue.TARGET) and not has_cue(title, Cue.CORRECTION)
+        hint = _slide_hint(slide)
+        for block in slide.content_blocks:
+            if block.table is not None:
+                source = _Source(
+                    slide,
+                    Channel.TABLE,
+                    slide.part,
+                    block.xpath,
+                    block_id(slide.part, block.xpath),
+                    visible,
+                    planned,
+                    hint,
+                )
+                self.table(block.table, source)
+                continue
+            for paragraph in block.paragraphs:
+                source = _Source(
+                    slide,
+                    Channel.SLIDE,
+                    slide.part,
+                    paragraph.xpath,
+                    block_id(slide.part, block.xpath),
+                    visible,
+                    planned,
+                    hint,
+                )
+                self.text(paragraph.text, source)
+        for chart in slide.charts:
+            self.chart(slide, chart, hint)
+        if slide.notes_part:
+            for block in slide.notes_content_blocks:
+                for paragraph in block.paragraphs:
+                    source = _Source(
+                        slide,
+                        Channel.NOTES,
+                        slide.notes_part,
+                        paragraph.xpath,
+                        block_id(slide.notes_part, block.xpath),
+                        False,
+                        planned,
+                        hint,
+                    )
+                    self.text(paragraph.text, source)
+        for comment in slide.comments:
+            source = _Source(
+                slide,
+                Channel.COMMENT,
+                comment.part,
+                comment.xpath,
+                block_id(comment.part, comment.xpath),
+                False,
+                False,
+                hint,
+            )
+            self.text(comment.text, source)
+
+    def anchor(self, source: _Source, quote: str) -> SlideAnchor:
+        printed = source.slide.printed_number
+        return SlideAnchor(
+            slide_index=source.slide.index,
+            part=source.part,
+            quote=quote,
+            xpath=source.xpath or None,
+            printed_number=printed.raw if printed is not None else None,
+        )
+
+    def add(self, fact: Fact) -> None:
+        if len(self.facts) >= MAX_FACTS:
+            self.truncated = True
+            return
+        self.facts.append(fact)
+
+    # -- text
+
+    def text(self, text: str, source: _Source, labels: _Labels | None = None) -> None:
+        if not text.strip():
+            return
+        analysis = analyze(text, self.entities)
+        self.mentions(analysis, source, labels)
+        for quantity in analysis.quantities:
+            self.quantity(analysis, quantity, source, labels or _Labels())
+
+    def quantity(
+        self, analysis: _Analysis, quantity: Quantity, source: _Source, labels: _Labels
+    ) -> None:
+        clause = analysis.clause(quantity.start)
+        cues = analysis.cue_set(clause) | labels.cues()
+        own_hit = _metric_for(analysis, quantity)
+        hit = own_hit or labels.metric()
+        metric = Metric(hit.label) if hit else None
+        counter = (quantity.counter or "").lower()
+        if _store_count(analysis.text, quantity, metric):
+            metric = Metric.STORES
+        elif _foreign_counter(counter, metric):
+            return
+        if metric is None:
+            return
+        hint = labels.hint() or unit_hint(analysis.clause_text(clause)) or source.hint
+        reading = _read(metric, quantity, cues, hint)
+        if reading is None:
+            return
+        value = reading.value
+        if hit is not None and normalize_width(hit.term).casefold() in LOSS_TERMS:
+            metric = Metric.NET_INCOME
+            if reading.aspect is Aspect.LEVEL and value > 0:
+                value = -value
+        period = _period_for(analysis, quantity) or labels.period()
+        segment_hit = own_hit if own_hit is not None and own_hit.label == metric.value else None
+        annualized = any(
+            h.label == Cue.ANNUALIZE.value for h in analysis.own(analysis.cues, clause)
+        )
+        context = analysis.clause_text(clause) or analysis.text
+        if labels.texts:
+            context = f"{labels.describe()}: {context}"
+        self.add(
+            Fact(
+                metric=metric,
+                aspect=reading.aspect,
+                modality=_modality(cues, period, source.planned),
+                value=value,
+                unit=reading.unit,
+                currency=reading.currency,
+                period=period,
+                channel=source.channel,
+                slide_index=source.slide.index,
+                visible=source.visible,
+                raw=quantity.raw.strip(),
+                context=context,
+                anchor=self.anchor(source, _quote(analysis, clause)),
+                block=source.block,
+                precision=_precision(quantity, reading),
+                approx=quantity.approx,
+                entity=labels.entity or _entity_for(analysis, quantity),
+                qualifiers=_qualifiers(analysis, segment_hit, cues, annualized),
+                cues=frozenset(cues),
+                scale_word=reading.scale_word,
+                cell=labels.cell,
+            )
+        )
+
+    def mentions(self, analysis: _Analysis, source: _Source, labels: _Labels | None) -> None:
+        for hit in analysis.assertions:
+            clause = analysis.clause(hit.start)
+            self.assertions.append(
+                AssertionMention(
+                    term=hit.term,
+                    text=analysis.clause_text(clause) or analysis.text,
+                    slide_index=source.slide.index,
+                    channel=source.channel,
+                    visible=source.visible,
+                    anchor=self.anchor(source, _quote(analysis, clause)),
+                    block=source.block,
+                    assertion=Assertion(hit.label),
+                )
+            )
+        named = [(name, start) for name, start, _ in analysis.entities]
+        if labels is not None and labels.entity:
+            named.append((labels.entity, 0))
+        for name, start in named:
+            clause = analysis.clause(start)
+            status = _status_of(analysis, clause)
+            if status is None:
+                continue
+            self.statuses.append(
+                StatusMention(
+                    term=status[0],
+                    text=analysis.clause_text(clause) or analysis.text,
+                    slide_index=source.slide.index,
+                    channel=source.channel,
+                    visible=source.visible,
+                    anchor=self.anchor(source, _quote(analysis, clause)),
+                    block=source.block,
+                    entity=name,
+                    status=status[1],
+                )
+            )
+
+    # -- tables
+
+    def table(self, table: Table, source: _Source) -> None:
+        rows = table.rows
+        if len(rows) < 2:
+            for row in rows:
+                for cell in row:
+                    self.text(cell.text, replace(source, xpath=cell.xpath))
+            return
+        width = max(len(row) for row in rows)
+        headers = [analyze(table.label(0, c), self.entities) for c in range(width)]
+        entity_column = bool(ENTITY_COLUMNS.find(table.label(0, 0)))
+        status_columns = {c for c in range(width) if STATUS_COLUMNS.find(table.label(0, c))}
+        for r in range(1, len(rows)):
+            row_label = table.label(r, 0)
+            row_analysis = analyze(row_label, self.entities)
+            entity = _clean_entity(row_label) if entity_column else None
+            if entity is None and row_analysis.entities:
+                entity = row_analysis.entities[0][0]
+            for c in range(1, len(rows[r])):
+                cell = rows[r][c]
+                if not cell.text:
+                    continue
+                cell_source = replace(source, xpath=cell.xpath)
+                labels = _Labels(texts=(headers[c], row_analysis), entity=entity, cell=(r, c))
+                if c in status_columns and entity is not None:
+                    self.mentions(analyze(cell.text, self.entities), cell_source, labels)
+                    continue
+                self.text(cell.text, cell_source, labels)
+
+    # -- charts
+
+    def chart(self, slide: Slide, chart: ChartRef, slide_hint: UnitHint | None) -> None:
+        data = chart.data
+        if data is None:
+            return
+        title = data.title or slide.title
+        title_analysis = analyze(title, self.entities)
+        context_year = next(
+            (p.period for p in title_analysis.periods if p.period.dated and not p.period.window),
+            None,
+        )
+        planned = has_cue(title, Cue.TARGET)
+        workbook = self.deck.workbooks.get(chart.embedded_part or "")
+        printed = slide.printed_number.raw if slide.printed_number else None
+        for series in data.series:
+            label = series.name or title
+            label_analysis = analyze(label, self.entities)
+            hit = next(iter(label_analysis.metrics), None) or next(
+                iter(title_analysis.metrics), None
+            )
+            if hit is None:
+                continue
+            metric = Metric(hit.label)
+            cues = {Cue(h.label) for h in [*label_analysis.cues, *title_analysis.cues]}
+            reading = _chart_reading(
+                metric, series, cues, unit_hint(label) or unit_hint(title) or slide_hint
+            )
+            if reading is None:
+                continue
+            rng = parse_ref(series.value_ref)
+            sheet = workbook.sheet(rng.sheet) if workbook is not None and rng is not None else None
+            cells = series.value_cells()
+            for point in series.values:
+                if point.value is None:
+                    continue
+                category = series.category(point.idx)
+                period, entity = self.category(category, context_year)
+                quote = f"{label} / {category or point.idx}: {point.raw}"
+                fact = Fact(
+                    metric=metric,
+                    aspect=reading.aspect,
+                    modality=_modality(cues, period, planned),
+                    value=point.value.scaleb(reading.power) * reading.factor,
+                    unit=reading.unit,
+                    currency=reading.currency,
+                    period=period,
+                    channel=Channel.CHART,
+                    slide_index=slide.index,
+                    visible=not slide.hidden,
+                    raw=point.raw,
+                    context=f"chart '{title}', series '{label}', category '{category}'",
+                    anchor=SlideAnchor(
+                        slide_index=slide.index,
+                        part=chart.chart_part,
+                        quote=quote,
+                        xpath=point.xpath,
+                        printed_number=printed,
+                    ),
+                    block=chart.chart_part,
+                    entity=entity,
+                    cues=frozenset(cues),
+                    scale_word=reading.word,
+                    series=label,
+                    point=point.idx,
+                )
+                self.add(fact)
+                coordinate = cells.get(point.idx)
+                cell = sheet.cell(coordinate) if sheet is not None and coordinate else None
+                if workbook is None or sheet is None or cell is None or cell.number is None:
+                    continue
+                self.add(
+                    replace(
+                        fact,
+                        value=cell.number.scaleb(reading.power) * reading.factor,
+                        channel=Channel.WORKBOOK,
+                        visible=False,
+                        raw=cell.raw,
+                        context=(
+                            f"{sheet.name}!{cell.coordinate} in {workbook.part}, behind {quote}"
+                        ),
+                        anchor=TableCellAnchor(
+                            part=workbook.part,
+                            sheet=sheet.name,
+                            cell=cell.coordinate,
+                            value=cell.raw,
+                            slide_index=slide.index,
+                        ),
+                    )
+                )
+
+    def category(
+        self, category: str, context_year: FactPeriod | None
+    ) -> tuple[FactPeriod | None, str | None]:
+        if not category:
+            return context_year, None
+        if category in self.entities:
+            return context_year, category
+        periods = analyze(category, self.entities).periods
+        if not periods:
+            return context_year, None
+        period = periods[0].period
+        if not period.dated and context_year is not None:
+            period = replace(
+                period, year=context_year.year, relative=context_year.relative, inherited=True
+            )
+        return period, None
+
+    # -- slide context
+
+    def contexts(self) -> dict[int, FactPeriod]:
+        """The single full-year period a slide is about: from its title, else its own facts."""
+        out: dict[int, FactPeriod] = {}
+        for slide in self.deck.slides:
+            title = analyze(slide.title, self.entities) if slide.title else None
+            stated = {p.period.key: p.period for p in title.periods} if title else {}
+            dated = [p for p in stated.values() if p.dated and not p.window]
+            if len(stated) == 1 and dated:
+                out[slide.index] = dated[0]
+                continue
+            explicit = {
+                f.period.key: f.period
+                for f in self.facts
+                if f.slide_index == slide.index
+                and f.shown
+                and f.modality is Modality.ACTUAL
+                and f.period is not None
+                and f.period.dated
+                and not f.period.inherited
+            }
+            full_years = [p for p in explicit.values() if not p.window]
+            if len(explicit) == 1 and full_years:
+                out[slide.index] = full_years[0]
+        return out
+
+    def complete(self, contexts: Mapping[int, FactPeriod]) -> list[Fact]:
+        out: list[Fact] = []
+        for fact in self.facts:
+            context = contexts.get(fact.slide_index)
+            period = fact.period
+            if period is None and context is not None:
+                period = replace(context, inherited=True)
+            elif period is not None and not period.dated and context is not None:
+                period = replace(
+                    period, year=context.year, relative=context.relative, inherited=True
+                )
+            modality = fact.modality
+            future = (
+                period is not None and period.year is not None and period.year > self.today.year
+            )
+            if modality is Modality.ACTUAL and future and Cue.CORRECTION not in fact.cues:
+                modality = Modality.TARGET
+            out.append(replace(fact, period=period, modality=modality))
+        return out
+
+
+def _status_of(analysis: _Analysis, clause: int) -> tuple[str, Status] | None:
+    chain = [clause]
+    info = analysis.clauses[clause]
+    while info.enumerated and info.prev is not None and len(chain) < 32:
+        chain.append(info.prev)
+        info = analysis.clauses[info.prev]
+    hits = [h for c in chain for h in analysis.own(analysis.cues, c)]
+    closing = [h for h in hits if h.label == Cue.CLOSING.value]
+    if closing:
+        hit = closing[0]
+        planned = any(h.label == Cue.TARGET.value for h in hits)
+        closed = normalize_width(hit.term).casefold() in _CLOSED_TERMS and not planned
+        return hit.term, Status.CLOSED if closed else Status.CLOSING
+    active = [h for h in hits if h.label == Cue.ACTIVE.value]
+    if active:
+        return active[0].term, Status.ACTIVE
+    return None
+
+
+@dataclass(frozen=True)
+class _ChartReading:
+    aspect: Aspect
+    unit: QuantityUnit
+    power: int = 0
+    word: str | None = None
+    currency: str | None = None
+    factor: Decimal = Decimal(1)
+
+
+def _chart_reading(
+    metric: Metric, series: ChartSeries, cues: set[Cue], hint: UnitHint | None
+) -> _ChartReading | None:
+    percent_format = "%" in series.format_code
+    factor = Decimal(100) if percent_format else Decimal(1)
+    if percent_format or (hint is not None and hint.percent):
+        if metric in RATIO_METRICS:
+            return _ChartReading(Aspect.LEVEL, QuantityUnit.PERCENT, factor=factor)
+        if Cue.SHARE in cues:
+            return _ChartReading(Aspect.SHARE, QuantityUnit.PERCENT, factor=factor)
+        if Cue.UP in cues or Cue.DOWN in cues:
+            return _ChartReading(Aspect.CHANGE, QuantityUnit.PERCENT, factor=factor)
+        return None
+    power = hint.power if hint is not None else 0
+    word = hint.word if hint is not None else None
+    if metric in MONEY_METRICS:
+        currency = hint.currency if hint is not None else None
+        return _ChartReading(Aspect.LEVEL, QuantityUnit.CURRENCY, power, word, currency)
+    if metric in _COUNT_METRICS:
+        return _ChartReading(Aspect.LEVEL, QuantityUnit.COUNT, power, word)
+    return None
+
+
+def _clean_entity(label: str) -> str | None:
+    name = label.strip()
+    if not name or not _ENTITY_CHARS.match(name) or any(ch.isdigit() for ch in name):
+        return None
+    if name in _GENERIC_STORES or has_cue(name, Cue.TOTAL):
+        return None
+    return name
+
+
+def _entities(deck: Deck) -> set[str]:
+    """Store or location names: first-column labels of store tables and colon lists."""
+    names: set[str] = set()
+    for slide in deck.slides:
+        for block in (*slide.content_blocks, *slide.notes_content_blocks):
+            table = block.table
+            if table is not None:
+                if table.rows and ENTITY_COLUMNS.find(table.label(0, 0)):
+                    for r in range(1, len(table.rows)):
+                        name = _clean_entity(table.label(r, 0))
+                        if name:
+                            names.add(name)
+                continue
+            for paragraph in block.paragraphs:
+                names.update(_listed_stores(paragraph.text))
+    return names
+
+
+def _listed_stores(text: str) -> set[str]:
+    """Store names listed after a colon: 營運中門市 2 家：松丘本店、河灣店."""
+    out: set[str] = set()
+    for match in re.finditer(r"[:：]", text):
+        rest = re.split(r"[。；;\n]", text[match.end() :], maxsplit=1)[0]
+        for item in _LIST_SPLIT.split(rest):
+            name = item.strip(" 　\t「」『』\"'")
+            if (
+                len(name) <= 12
+                and name.endswith(STORE_SUFFIXES)
+                and _clean_entity(name)
+                and not CUES.find(name)
+            ):
+                out.add(name)
+    return out
+
+
+def slide_name(deck: Deck, index: int) -> str:
+    """'slide 16 (printed page 20)' when the typed page number differs from the position."""
+    if 1 <= index <= len(deck.slides):
+        printed = deck.slides[index - 1].printed_number
+        if printed is not None and printed.value != index:
+            return f"slide {index} (printed page {printed.value})"
+    return f"slide {index}"
+
+
+def where(deck: Deck, fact: Fact) -> str:
+    """Where a fact is stated, in words a reader can follow."""
+    slide = slide_name(deck, fact.slide_index)
+    places = {
+        Channel.SLIDE: slide,
+        Channel.TABLE: f"the table on {slide}",
+        Channel.CHART: f"the chart on {slide}",
+        Channel.WORKBOOK: f"the workbook embedded behind the chart on {slide}",
+        Channel.NOTES: f"the speaker notes of {slide}",
+        Channel.COMMENT: f"a comment on {slide}",
+    }
+    return places[fact.channel]
+
+
+def extract_facts(deck: Deck, *, today: date) -> FactTable:
+    """Read every fact of the deck; `today` is the audit date (never the wall clock)."""
+    return _Extractor(deck, today).run()

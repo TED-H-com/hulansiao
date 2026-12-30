@@ -10,7 +10,15 @@ from lxml import etree
 
 from hulansiao.core.errors import InputError
 from hulansiao.engines.pptx_forensics.deck import read_deck
-from hulansiao_testkit.decks import SlideSpec, build_deck, numbered
+from hulansiao_testkit.decks import (
+    AppStats,
+    ChartSpec,
+    PackageSpec,
+    SlideSpec,
+    build_deck,
+    edit_package,
+    numbered,
+)
 
 P_NS = "http://schemas.openxmlformats.org/presentationml/2006/main"
 
@@ -141,3 +149,90 @@ def test_rejects_zip_without_presentation() -> None:
 def test_rejects_non_zip_bytes() -> None:
     with pytest.raises(InputError):
         read_deck(b"definitely not a zip file", name="junk.pptx")
+
+
+P188 = "http://schemas.microsoft.com/office/powerpoint/2018/8/main"
+MODERN = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p188:cmLst xmlns:p188="{P188}" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+<p188:cm id="{{A}}" authorId="{{X}}" created="2025-12-02T08:00:00.000">
+<p188:txBody><a:bodyPr/><a:p><a:r><a:t>Q4 數字先別放</a:t></a:r></a:p></p188:txBody>
+<p188:replyLst><p188:reply id="{{B}}" authorId="{{X}}" created="2025-12-02T09:00:00.000">
+<p188:txBody><a:bodyPr/><a:p><a:r><a:t>好，已刪除</a:t></a:r></a:p></p188:txBody></p188:reply>
+</p188:replyLst></p188:cm></p188:cmLst>""".encode()
+
+
+def test_comments_sections_and_app_statistics() -> None:
+    package = PackageSpec(
+        app=AppStats(slides=4, titles=("Cover", "Plan", "Debt detail", "Contact"), hidden=1),
+        sections=(("Main", (256, 257)), ("Appendix", (258, 999))),
+        orphan_comments=("This page showed the loan schedule",),
+        extra={"ppt/comments/modernComment_9.xml": MODERN},
+    )
+    data = build_deck(
+        [
+            SlideSpec("Cover", comments=("把負債那頁刪掉", "OK")),
+            SlideSpec("Plan"),
+            SlideSpec("Contact"),
+        ],
+        package=package,
+    )
+    deck = read_deck(data)
+    first = deck.slides[0]
+    assert [c.text for c in first.comments] == ["把負債那頁刪掉", "OK"]
+    assert first.comments[0].author == "Fixture Reviewer"
+    assert first.comments[0].slide_index == 1
+    assert first.comments[0].part == "ppt/comments/comment1.xml"
+    assert first.comments[0].xpath
+    assert first.comments[0].created.startswith("2025-12-01")
+    orphans = {c.part: c.text for c in deck.orphan_comments}
+    assert orphans["ppt/comments/comment2.xml"] == "This page showed the loan schedule"
+    modern = [c for c in deck.orphan_comments if c.part.endswith("modernComment_9.xml")]
+    assert [c.text for c in modern] == ["Q4 數字先別放", "好，已刪除"]
+    assert "ppt/comments/comment2.xml" in deck.part_text
+    assert deck.app["Slides"] == "4"
+    assert deck.app["HiddenSlides"] == "1"
+    assert deck.app_headings == (("Theme", 1), ("Slide Titles", 4))
+    assert deck.app_titles == ("Office Theme", "Cover", "Plan", "Debt detail", "Contact")
+    assert "<Slides>4</Slides>" in deck.part_text["docProps/app.xml"]
+    assert [s.slide_id for s in deck.slides] == [256, 257, 258]
+    main, appendix = deck.sections
+    assert (main.name, main.slide_ids, main.missing) == ("Main", (256, 257), ())
+    assert (appendix.name, appendix.missing) == ("Appendix", (999,))
+    assert 'id="999"' in deck.part_text["ppt/presentation.xml"]
+
+
+def test_chart_cache_and_embedded_workbook_are_both_read() -> None:
+    chart = ChartSpec("營收（萬元）", ("Q1", "Q2"), (760, 980), cached=((1, "1110"),))
+    deck = read_deck(build_deck([SlideSpec("2025 各季營收", chart_spec=chart)]))
+    ref = deck.slides[0].charts[0]
+    assert ref.data is not None
+    series = ref.data.series[0]
+    assert series.name == "營收（萬元）"
+    assert [p.raw for p in series.values] == ["760", "1110"]
+    assert ref.embedded_part is not None
+    sheet = deck.workbooks[ref.embedded_part].sheet("Sheet1")
+    assert sheet is not None
+    cells = series.value_cells()
+    values = [sheet.cell(cells[i]) for i in (0, 1)]
+    assert [c.raw if c else None for c in values] == ["760", "980"]
+
+
+def test_unreadable_workbook_is_a_problem_not_a_failure() -> None:
+    chart = ChartSpec("Revenue", ("Q1",), (1.0,))
+    data = build_deck([SlideSpec("Chart", chart_spec=chart)])
+    names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+    name = next(n for n in names if n.endswith(".xlsx"))
+    broken = edit_package(data, lambda parts: parts.update({name: b"not a zip"}))
+    deck = read_deck(broken)
+    assert deck.workbooks == {}
+    assert any(name in problem for problem in deck.problems)
+
+
+def test_picture_name_and_description_are_kept() -> None:
+    deck = read_deck(
+        build_deck([SlideSpec("Numbers", cropped_picture=True, picture_name="營收圖表截圖")])
+    )
+    picture = deck.slides[0].pictures[0]
+    assert picture.shape_name == "營收圖表截圖"
+    assert picture.descr == "營收圖表截圖"
+    assert picture.crop == (25000, 0, 0, 0)
