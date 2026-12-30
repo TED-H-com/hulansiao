@@ -1,0 +1,196 @@
+{
+  "format": "hulansiao.ocr/1",
+  "image": "agents.gif",
+  "image_sha256": "4893bfd245e3d4ff9f5cadfd7d70370b468ced590648ea5ea37b4e088b8d0113",
+  "width": 480,
+  "height": 270,
+  "engine": "hulansiao_testkit.guru (boxes of the drawn text)",
+  "frames": [
+    {
+      "index": 0,
+      "time_s": 0.0,
+      "tokens": [
+        {
+          "text": "AI 員工自動化流程",
+          "bbox": [13, 18, 201, 30],
+          "score": 0.98
+        },
+        {
+          "text": "Agent #07",
+          "bbox": [13, 56, 89, 24],
+          "score": 0.98
+        },
+        {
+          "text": "Waiting for approval",
+          "bbox": [49, 89, 212, 29],
+          "score": 0.98
+        },
+        {
+          "text": "34%",
+          "bbox": [393, 142, 50, 22],
+          "score": 0.98
+        },
+        {
+          "text": "Tasks completed: 0",
+          "bbox": [13, 200, 184, 28],
+          "score": 0.98
+        }
+      ]
+    },
+    {
+      "index": 1,
+      "time_s": 0.4,
+      "tokens": [
+        {
+          "text": "AI 員工自動化流程",
+          "bbox": [13, 18, 201, 30],
+          "score": 0.98
+        },
+        {
+          "text": "Agent #07",
+          "bbox": [13, 56, 89, 24],
+          "score": 0.98
+        },
+        {
+          "text": "Waiting for approval",
+          "bbox": [49, 89, 212, 29],
+          "score": 0.98
+        },
+        {
+          "text": "61%",
+          "bbox": [393, 142, 50, 22],
+          "score": 0.98
+        },
+        {
+          "text": "Tasks completed: 0",
+          "bbox": [13, 200, 184, 28],
+          "score": 0.98
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "time_s": 0.8,
+      "tokens": [
+        {
+          "text": "AI 員工自動化流程",
+          "bbox": [13, 18, 201, 30],
+          "score": 0.98
+        },
+        {
+          "text": "Agent #07",
+          "bbox": [13, 56, 89, 24],
+          "score": 0.98
+        },
+        {
+          "text": "Waiting for approval",
+          "bbox": [49, 89, 212, 29],
+          "score": 0.98
+        },
+        {
+          "text": "12%",
+          "bbox": [393, 142, 50, 22],
+          "score": 0.98
+        },
+        {
+          "text": "Tasks completed: 0",
+          "bbox": [13, 200, 184, 28],
+          "score": 0.98
+        }
+      ]
+    },
+    {
+      "index": 3,
+      "time_s": 1.2,
+      "tokens": [
+        {
+          "text": "AI 員工自動化流程",
+          "bbox": [13, 18, 201, 30],
+          "score": 0.98
+        },
+        {
+          "text": "Agent #07",
+          "bbox": [13, 56, 89, 24],
+          "score": 0.98
+        },
+        {
+          "text": "Waiting for approval",
+          "bbox": [49, 89, 212, 29],
+          "score": 0.98
+        },
+        {
+          "text": "78%",
+          "bbox": [393, 142, 50, 22],
+          "score": 0.98
+        },
+        {
+          "text": "Tasks completed: 0",
+          "bbox": [13, 200, 184, 28],
+          "score": 0.98
+        }
+      ]
+    },
+    {
+      "index": 4,
+      "time_s": 1.6,
+      "tokens": [
+        {
+          "text": "AI 員工自動化流程",
+          "bbox": [13, 18, 201, 30],
+          "score": 0.98
+        },
+        {
+          "text": "Agent #07",
+          "bbox": [13, 56, 89, 24],
+          "score": 0.98
+        },
+        {
+          "text": "Waiting for approval",
+          "bbox": [49, 89, 212, 29],
+          "score": 0.98
+        },
+        {
+          "text": "45%",
+          "bbox": [393, 142, 50, 22],
+          "score": 0.98
+        },
+        {
+          "text": "Tasks completed: 0",
+          "bbox": [13, 200, 184, 28],
+          "score": 0.98
+        }
+      ]
+    },
+    {
+      "index": 5,
+      "time_s": 2.0,
+      "tokens": [
+        {
+          "text": "AI 員工自動化流程",
+          "bbox": [13, 18, 201, 30],
+          "score": 0.98
+        },
+        {
+          "text": "Agent #07",
+          "bbox": [13, 56, 89, 24],
+          "score": 0.98
+        },
+        {
+          "text": "Waiting for approval",
+          "bbox": [49, 89, 212, 29],
+          "score": 0.98
+        },
+        {
+          "text": "34%",
+          "bbox": [393, 142, 50, 22],
+          "score": 0.98
+        },
+        {
+          "text": "Tasks completed: 0",
+          "bbox": [13, 200, 184, 28],
+          "score": 0.98
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "format": "hulansiao.post/1",
+  "platform": "Facebook",
+  "author": "王大明 (Wang Da-Ming)",
+  "posted_at": "2026-12-20T09:30:00+08:00",
+  "post": "番薯星球 AI 有限公司現在是 13 個 AI 員工、零真人的公司：Jules 每天自動寫程式、部署上線，NotebookLM 經理自動管理所有 AI 員工，我只負責喝咖啡！\n\n董事長王大明親自設計整套 AI 組織：\n・管理部：NotebookLM 經理\n・工程部：Jules\n・行銷部：ChatGPT\n・客服部：Claude\n・研究部：Perplexity\n・營運部：Manus\n・自動化部：n8n、Make、Zapier\n\n上個月營收 NT$1,280,000，客戶滿意度 98%，全部由 AI 員工完成。\n想要同一套 AI 組織圖？留言「AI」我私訊你完整流程，留言+1 拿模板！",
+  "images": [
+    {
+      "file": "office.png",
+      "alt": "番薯星球 AI 辦公室的組織圖與營運儀表板",
+      "ocr": "office.png.ocr.json"
+    }
+  ],
+  "video": {
+    "file": "agents.gif",
+    "caption": "AI 員工 24 小時自動上班中",
+    "ocr": "agents.gif.ocr.json"
+  }
+}

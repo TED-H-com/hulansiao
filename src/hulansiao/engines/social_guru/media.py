@@ -1,0 +1,199 @@
+"""Bounded image decoding, previews, animated GIF frames and OCR sidecars for social posts.
+
+Images are opened with a format allow-list (PNG, JPEG, GIF, WebP) and the pixel limit is
+checked before any pixel data is decoded. Report previews are downscaled PNGs, while
+MediaItem.width/height keep the original size because every ImageRegionAnchor bbox is in
+original pixels (the HTML report stretches the preview over that coordinate space).
+
+OCR sidecar (format hulansiao.ocr/1), committed next to an image so audits run without the
+optional OCR extra:
+
+    {"format": "hulansiao.ocr/1", "image": "office.png", "image_sha256": "<hex of the file>",
+     "width": 1600, "height": 1000, "engine": "who produced the tokens",
+     "tokens": [{"text": "示意 (Demo)", "bbox": [x, y, w, h], "score": 0.98}],
+     "frames": [{"index": 0, "time_s": 0.0, "tokens": [...]}]}
+
+"tokens" describe a still image, "frames" the frames of an animation (by frame index).
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import warnings
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Final, Literal
+
+from PIL import Image, ImageChops, ImageSequence, UnidentifiedImageError
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt, ValidationError
+
+from hulansiao.core.errors import InputError, LimitExceededError
+from hulansiao.core.limits import Limits
+from hulansiao.core.models import MediaItem
+from hulansiao.core.ports import OcrToken
+
+ALLOWED_FORMATS: Final = ("PNG", "JPEG", "GIF", "WEBP")
+STILL_PREVIEW_EDGE: Final = 1280
+FRAME_PREVIEW_EDGE: Final = 720
+MAX_ANIMATION_FRAMES: Final = 10_000
+DEFAULT_FRAME_MS: Final = 100
+_SIGNATURE_SIZE: Final = (32, 32)
+
+
+def open_image(data: bytes, name: str, limits: Limits) -> Image.Image:
+    """Open an image lazily; refuse unknown formats and pixel counts above the limit."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            image = Image.open(io.BytesIO(data), formats=ALLOWED_FORMATS)
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+        raise LimitExceededError(f"{name} has too many pixels to decode safely") from exc
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        raise InputError(
+            f"{name} is not a readable PNG, JPEG, GIF or WebP image",
+            hint="Export the picture again as PNG or JPEG.",
+        ) from exc
+    pixels = image.width * image.height
+    if pixels > limits.image_max_pixels:
+        raise LimitExceededError(
+            f"{name} has {image.width}x{image.height} pixels; the limit is "
+            f"{limits.image_max_pixels}"
+        )
+    return image
+
+
+def is_animated(image: Image.Image) -> bool:
+    return bool(getattr(image, "is_animated", False))
+
+
+def png_bytes(image: Image.Image) -> bytes:
+    """Full-resolution PNG of the first frame (what OCR engines are given)."""
+    buffer = io.BytesIO()
+    image.convert("RGB").save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def media_item(media_id: str, image: Image.Image, *, caption: str, edge: int) -> MediaItem:
+    """A downscaled PNG preview whose width/height stay in original pixels (anchor space)."""
+    preview = image.convert("RGB")
+    preview.thumbnail((edge, edge), Image.Resampling.LANCZOS)
+    buffer = io.BytesIO()
+    preview.save(buffer, format="PNG", optimize=True)
+    return MediaItem(
+        id=media_id,
+        mime="image/png",
+        width=image.width,
+        height=image.height,
+        data_b64=base64.b64encode(buffer.getvalue()).decode("ascii"),
+        caption=caption,
+    )
+
+
+def signature(image: Image.Image) -> bytes:
+    """A 32x32 grayscale thumbnail used to compare animation frames."""
+    return image.convert("L").resize(_SIGNATURE_SIZE, Image.Resampling.BILINEAR).tobytes()
+
+
+@dataclass(frozen=True)
+class DecodedFrame:
+    index: int
+    time_s: float
+    image: Image.Image
+
+
+def animation_frames(
+    image: Image.Image, *, wanted: Sequence[int] | None, max_frames: int
+) -> list[DecodedFrame]:
+    """Frames of an animated image.
+
+    With `wanted` (frame indices named by an OCR sidecar) exactly those frames are decoded.
+    Otherwise every frame whose pixels differ from the previously kept one is a new state.
+    Either way the frames are thinned evenly to `max_frames`, keeping the first and the last.
+    """
+    selected: list[DecodedFrame] = []
+    wanted_set = set(wanted) if wanted is not None else None
+    last_kept: Image.Image | None = None
+    elapsed_ms = 0
+    for index, frame in enumerate(ImageSequence.Iterator(image)):
+        if index >= MAX_ANIMATION_FRAMES:
+            break
+        duration = frame.info.get("duration")
+        step = duration if isinstance(duration, int | float) and duration > 0 else DEFAULT_FRAME_MS
+        rgb = frame.convert("RGB")
+        keep = (
+            index in wanted_set
+            if wanted_set is not None
+            else last_kept is None or ImageChops.difference(last_kept, rgb).getbbox() is not None
+        )
+        if keep:
+            selected.append(DecodedFrame(index, round(elapsed_ms / 1000, 3), rgb))
+            last_kept = rgb
+        elapsed_ms += int(step)
+    return evenly(selected, max_frames)
+
+
+def evenly[T](items: Sequence[T], count: int) -> list[T]:
+    """`count` items spread evenly over the sequence, always including the first and last."""
+    if count >= len(items):
+        return list(items)
+    if count <= 1:
+        return list(items[:1])
+    last = len(items) - 1
+    picks = sorted({round(i * last / (count - 1)) for i in range(count)})
+    return [items[i] for i in picks]
+
+
+# --------------------------------------------------------------------------- OCR sidecars
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class SidecarToken(_Strict):
+    text: str = Field(min_length=1)
+    bbox: tuple[NonNegativeInt, NonNegativeInt, PositiveInt, PositiveInt]  # x, y, width, height
+    score: float = Field(ge=0.0, le=1.0)
+
+    def token(self) -> OcrToken:
+        return OcrToken(text=self.text.strip(), bbox=self.bbox, score=self.score)
+
+
+class SidecarFrame(_Strict):
+    index: int = Field(ge=0)
+    time_s: float = Field(ge=0.0)
+    tokens: tuple[SidecarToken, ...] = ()
+
+
+class Sidecar(_Strict):
+    format: Literal["hulansiao.ocr/1"]
+    image: str = Field(min_length=1)
+    image_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    width: int = Field(gt=0)
+    height: int = Field(gt=0)
+    engine: str = ""
+    tokens: tuple[SidecarToken, ...] = ()
+    frames: tuple[SidecarFrame, ...] = ()
+
+    def still_tokens(self) -> tuple[OcrToken, ...]:
+        return tuple(t.token() for t in self.tokens if t.text.strip())
+
+    def frame_tokens(self) -> dict[int, tuple[OcrToken, ...]]:
+        return {f.index: tuple(t.token() for t in f.tokens if t.text.strip()) for f in self.frames}
+
+
+def parse_sidecar(data: bytes, name: str) -> Sidecar:
+    """Validate an OCR sidecar; any problem is an InputError naming the file."""
+    try:
+        return Sidecar.model_validate(json.loads(data.decode("utf-8")))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise InputError(f"OCR sidecar {name} is not UTF-8 JSON") from exc
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        where = ".".join(str(part) for part in first.get("loc", ()))
+        raise InputError(
+            f"OCR sidecar {name} is invalid at {where or 'top level'}: {first.get('msg', '')}",
+            hint="Regenerate it in the hulansiao.ocr/1 format.",
+        ) from exc

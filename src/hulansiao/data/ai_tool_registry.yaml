@@ -1,0 +1,646 @@
+# hulansiao AI tool registry
+#
+# Dated facts about AI tools that guru posts name as "employees", "managers" or autonomous
+# workers. Rules for every entry:
+#
+# * Every dated fact (launch_date, sunset_or_readonly_date, status_timeline events,
+#   has_public_autonomous_api, capabilities, common_misconceptions) carries the vendor's own
+#   page (source_url), a short verbatim quote from that page, and as_of: the day the quote was
+#   last checked against the page. `published` is the date the page shows, when it shows one.
+# * A status whose effective date was still in the future on as_of is an announcement
+#   (scheduled: true). Reports attribute it to the vendor and never call it an observation.
+# * effective: null means the vendor gives no date; the status is then only known to hold
+#   from as_of onwards.
+# * Capability support levels: documented (the vendor documents it), partial (documented with
+#   a narrower scope, or in preview/alpha/beta), undocumented (the vendor documents this
+#   surface and the capability is not part of it), not_available (the vendor states it is not
+#   available).
+# * Aliases are matching hints, not facts. context_aliases are common words or personal names
+#   (Jules, Make, Cursor, Devin, ...): they count only next to AI context.
+# * Facts that could not be verified on the vendor's own page are left out.
+#
+# The loader (hulansiao.engines.social_guru.registry) validates this file at load time.
+format: hulansiao.ai_tool_registry/1
+as_of: 2026-12-30
+entries:
+  - id: jules
+    name: Jules
+    vendor: Google
+    category: coding_agent
+    aliases: [Google Jules, Jules agent, Jules API, Jules Tools, jules.google]
+    context_aliases: [Jules]
+    launch_date:
+      date: 2025-05-20
+      label: public beta
+      source_url: https://blog.google/innovation-and-ai/models-and-research/google-labs/jules/
+      quote: "Today, Jules is entering public beta, available to everyone"
+      published: 2025-05-20
+      as_of: 2026-12-30
+    sunset_or_readonly_date:
+      date: 2026-11-12
+      label: read-only after November 11, 2026
+      source_url: https://jules.google/docs/changelog/2026-10-29
+      quote: "After November 11, 2026, we will be turning Jules to read-only until the end of the year."
+      published: 2026-10-29
+      as_of: 2026-12-30
+    status_timeline:
+      - status: beta
+        effective: 2025-05-20
+        source_url: https://blog.google/innovation-and-ai/models-and-research/google-labs/jules/
+        quote: "Today, Jules is entering public beta, available to everyone"
+        published: 2025-05-20
+        as_of: 2026-12-30
+      - status: active
+        effective: 2025-08-06
+        source_url: https://blog.google/innovation-and-ai/models-and-research/google-labs/jules-now-available/
+        quote: "Jules is officially out of beta and launching publicly, powered by Gemini 2.5."
+        published: 2025-08-06
+        as_of: 2026-12-30
+      - status: read_only
+        effective: 2026-11-12
+        note: Google's notice lets users finish sessions until November 11, 2026.
+        source_url: https://jules.google/docs/changelog/2026-10-29
+        quote: "After November 11, 2026, we will be turning Jules to read-only until the end of the year."
+        published: 2026-10-29
+        as_of: 2026-12-30
+      - status: discontinued
+        effective: 2026-12-31
+        scheduled: true
+        source_url: https://jules.google/docs/changelog/2026-10-29
+        quote: "Jules will wind down on December 31, 2026."
+        published: 2026-10-29
+        as_of: 2026-12-30
+    has_public_autonomous_api:
+      support: partial
+      scope: an alpha REST API; the service itself became read-only after November 11, 2026
+      source_url: https://jules.google/docs/api/reference/
+      quote: "The Jules REST API is in an alpha release"
+      as_of: 2026-12-30
+    capabilities:
+      - id: public_api
+        support: partial
+        scope: alpha REST API
+        source_url: https://jules.google/docs/api/reference/
+        quote: "The Jules REST API is in an alpha release"
+        as_of: 2026-12-30
+    common_misconceptions:
+      - claim: Jules was merged into Google Antigravity and its sessions carry on there.
+        correction: >-
+          Google's migration guide names Antigravity as the place to move to and says there is
+          no automated importer for Jules.
+        source_url: https://antigravity.google/docs/migration/jules/
+        quote: "No automated Jules importer"
+        as_of: 2026-12-30
+
+  - id: gemini_notebook
+    name: Gemini Notebook (formerly NotebookLM)
+    vendor: Google
+    category: research_assistant
+    aliases: [NotebookLM, Notebook LM, Google NotebookLM, NotebookLM Plus, Gemini Notebook, Gemini Notebook API]
+    status_timeline:
+      - status: renamed
+        effective: 2026-07-16
+        successor_name: Gemini Notebook
+        source_url: https://blog.google/innovation-and-ai/products/gemini-notebook/notebooklm-gemini-notebook/
+        quote: "Today, we're renaming NotebookLM to Gemini Notebook."
+        published: 2026-07-16
+        as_of: 2026-12-30
+    has_public_autonomous_api:
+      support: partial
+      scope: >-
+        a Public Preview REST API and remote MCP server for creating and managing notebooks
+        and sources (personal Google Accounts only)
+      source_url: https://developers.google.com/notebook/docs
+      quote: "The Gemini Notebook API is a REST interface for programmatically creating and managing notebooks and sources in Gemini Notebook."
+      as_of: 2026-12-30
+    capabilities:
+      - id: public_api
+        support: partial
+        scope: Public Preview (pre-GA)
+        source_url: https://developers.google.com/notebook/docs
+        quote: "The Gemini Notebook API is in Public Preview (pre-GA)"
+        as_of: 2026-12-30
+      - id: mcp_server
+        support: documented
+        scope: remote MCP server for MCP-compatible agents and IDEs
+        source_url: https://developers.google.com/notebook/docs/mcp
+        quote: "The Gemini Notebook API provides a remote Model Context Protocol (MCP) server at https://notebook.googleapis.com/mcp"
+        as_of: 2026-12-30
+      - id: orchestrate_agents
+        support: undocumented
+        scope: >-
+          MCP tools that let other agents create notebooks and ingest sources; no documented
+          surface has the notebook direct other tools or agents
+        source_url: https://developers.google.com/notebook/docs/mcp
+        quote: "Connecting an MCP-compatible agent or IDE to this endpoint exposes tools for creating notebooks and ingesting sources"
+        as_of: 2026-12-30
+      - id: unattended_operation
+        support: partial
+        scope: notebook and source management through the preview API
+        source_url: https://developers.google.com/notebook/docs
+        quote: "The Gemini Notebook API is a REST interface for programmatically creating and managing notebooks and sources in Gemini Notebook."
+        as_of: 2026-12-30
+    common_misconceptions:
+      - claim: NotebookLM has no public API at all.
+        correction: Google documents a Gemini Notebook API in Public Preview.
+        source_url: https://developers.google.com/notebook/docs
+        quote: "The Gemini Notebook API is in Public Preview (pre-GA)"
+        as_of: 2026-12-30
+      - claim: Any Google account, including Workspace accounts, can use the Gemini Notebook API.
+        correction: During the preview the API is limited to personal Google Accounts.
+        source_url: https://developers.google.com/notebook/docs
+        quote: "During the preview, the API is available for personal Google Accounts. Google Workspace accounts are not yet supported."
+        as_of: 2026-12-30
+
+  - id: chatgpt
+    name: ChatGPT
+    vendor: OpenAI
+    category: chat_assistant
+    aliases: [ChatGPT, Chat GPT, ChatGPT Plus, ChatGPT Pro, ChatGPT Work]
+
+  - id: chatgpt_agent
+    name: ChatGPT agent mode
+    vendor: OpenAI
+    category: general_agent
+    aliases: [ChatGPT agent, ChatGPT agent mode, ChatGPT Agent Mode]
+    launch_date:
+      date: 2025-07-17
+      label: launch
+      source_url: https://openai.com/index/introducing-chatgpt-agent/
+      quote: "ChatGPT now thinks and acts, proactively choosing from a toolbox of agentic skills to complete tasks for you using its own computer."
+      published: 2025-07-17
+      as_of: 2026-12-30
+    status_timeline:
+      - status: active
+        effective: 2025-07-17
+        source_url: https://openai.com/index/introducing-chatgpt-agent/
+        quote: "ChatGPT now thinks and acts, proactively choosing from a toolbox of agentic skills to complete tasks for you using its own computer."
+        published: 2025-07-17
+        as_of: 2026-12-30
+      - status: discontinued
+        effective: null
+        note: OpenAI's help article gives no removal date.
+        source_url: https://help.openai.com/en/articles/20001275-agentic-tools-in-chatgpt
+        quote: "ChatGPT agent mode is no longer available."
+        as_of: 2026-12-30
+    common_misconceptions:
+      - claim: The ChatGPT agent launch post describes the current product.
+        correction: OpenAI marks the launch post as outdated.
+        source_url: https://openai.com/index/introducing-chatgpt-agent/
+        quote: "This launch post is outdated."
+        as_of: 2026-12-30
+
+  - id: operator
+    name: OpenAI Operator
+    vendor: OpenAI
+    category: general_agent
+    aliases: [OpenAI Operator, ChatGPT Operator]
+    launch_date:
+      date: 2025-01-23
+      label: research preview
+      source_url: https://openai.com/index/introducing-operator/
+      quote: "A research preview of an agent that can use its own browser to perform tasks for you."
+      published: 2025-01-23
+      as_of: 2026-12-30
+    status_timeline:
+      - status: preview
+        effective: 2025-01-23
+        source_url: https://openai.com/index/introducing-operator/
+        quote: "A research preview of an agent that can use its own browser to perform tasks for you."
+        published: 2025-01-23
+        as_of: 2026-12-30
+      - status: merged
+        effective: 2025-07-17
+        successor: chatgpt_agent
+        source_url: https://openai.com/index/introducing-operator/
+        quote: "Operator is now fully integrated into ChatGPT as ChatGPT agent."
+        published: 2025-07-17
+        as_of: 2026-12-30
+
+  - id: codex
+    name: OpenAI Codex
+    vendor: OpenAI
+    category: coding_agent
+    aliases: [OpenAI Codex, Codex CLI, Codex cloud, codex exec]
+    context_aliases: [Codex]
+    launch_date:
+      date: 2025-05-16
+      label: research preview
+      source_url: https://openai.com/index/introducing-codex/
+      quote: "Today we're launching a research preview of Codex"
+      published: 2025-05-16
+      as_of: 2026-12-30
+    status_timeline:
+      - status: preview
+        effective: 2025-05-16
+        source_url: https://openai.com/index/introducing-codex/
+        quote: "Today we're launching a research preview of Codex"
+        published: 2025-05-16
+        as_of: 2026-12-30
+      - status: active
+        effective: 2025-10-06
+        source_url: https://openai.com/index/codex-now-generally-available/
+        quote: "We're announcing the general availability of Codex"
+        published: 2025-10-06
+        as_of: 2026-12-30
+    has_public_autonomous_api:
+      support: documented
+      scope: non-interactive CLI mode for scripts and CI
+      source_url: https://learn.chatgpt.com/docs/non-interactive-mode
+      quote: "Use codex exec to run Codex in scripts and CI"
+      as_of: 2026-12-30
+    capabilities:
+      - id: headless_cli
+        support: documented
+        source_url: https://learn.chatgpt.com/docs/non-interactive-mode
+        quote: "Use codex exec to run Codex in scripts and CI"
+        as_of: 2026-12-30
+      - id: unattended_operation
+        support: documented
+        scope: scripted runs, for example in CI jobs
+        source_url: https://learn.chatgpt.com/docs/non-interactive-mode
+        quote: "Use codex exec to run Codex in scripts and CI"
+        as_of: 2026-12-30
+
+  - id: claude
+    name: Claude
+    vendor: Anthropic
+    category: chat_assistant
+    aliases: [Anthropic Claude, Claude.ai, Claude Opus, Claude Sonnet, Claude Haiku]
+    context_aliases: [Claude, 克勞德]
+
+  - id: claude_code
+    name: Claude Code
+    vendor: Anthropic
+    category: coding_agent
+    aliases: [Claude Code, Claude Agent SDK, Claude Code SDK]
+    launch_date:
+      date: 2025-02-24
+      label: limited research preview
+      source_url: https://www.anthropic.com/news/claude-3-7-sonnet
+      quote: "Claude Code is available as a limited research preview, and enables developers to delegate substantial engineering tasks to Claude directly from their terminal."
+      published: 2025-02-24
+      as_of: 2026-12-30
+    status_timeline:
+      - status: preview
+        effective: 2025-02-24
+        source_url: https://www.anthropic.com/news/claude-3-7-sonnet
+        quote: "Claude Code is available as a limited research preview, and enables developers to delegate substantial engineering tasks to Claude directly from their terminal."
+        published: 2025-02-24
+        as_of: 2026-12-30
+      - status: active
+        effective: 2025-05-22
+        source_url: https://www.anthropic.com/news/claude-4
+        quote: "Claude Code is now generally available"
+        published: 2025-05-22
+        as_of: 2026-12-30
+    has_public_autonomous_api:
+      support: documented
+      scope: non-interactive CLI mode and the Agent SDK for Python and TypeScript
+      source_url: https://code.claude.com/docs/en/agent-sdk/overview
+      quote: "Build production AI agents with Claude Code as a library"
+      as_of: 2026-12-30
+    capabilities:
+      - id: headless_cli
+        support: documented
+        source_url: https://code.claude.com/docs/en/headless
+        quote: "To run Claude Code in non-interactive mode, pass -p with your prompt and the CLI options you need"
+        as_of: 2026-12-30
+      - id: public_api
+        support: documented
+        scope: Agent SDK
+        source_url: https://code.claude.com/docs/en/agent-sdk/overview
+        quote: "Build production AI agents with Claude Code as a library"
+        as_of: 2026-12-30
+      - id: unattended_operation
+        support: documented
+        scope: scripts and CI through the non-interactive mode
+        source_url: https://code.claude.com/docs/en/headless
+        quote: "To run Claude Code in non-interactive mode, pass -p with your prompt and the CLI options you need"
+        as_of: 2026-12-30
+
+  - id: gemini
+    name: Gemini
+    vendor: Google
+    category: chat_assistant
+    aliases: [Google Gemini, Gemini Pro, Gemini Ultra, Gemini Advanced, Gemini app]
+    context_aliases: [Gemini]
+
+  - id: gemini_cli
+    name: Gemini CLI
+    vendor: Google
+    category: coding_agent
+    aliases: [Gemini CLI, gemini-cli]
+    launch_date:
+      date: 2025-06-25
+      label: launch
+      source_url: https://blog.google/innovation-and-ai/technology/developers-tools/introducing-gemini-cli-open-source-ai-agent/
+      quote: "Free and open source, Gemini CLI brings Gemini directly into developers’ terminals — with unmatched access for individuals."
+      published: 2025-06-25
+      as_of: 2026-12-30
+    status_timeline:
+      - status: active
+        effective: 2025-06-25
+        source_url: https://blog.google/innovation-and-ai/technology/developers-tools/introducing-gemini-cli-open-source-ai-agent/
+        quote: "Free and open source, Gemini CLI brings Gemini directly into developers’ terminals — with unmatched access for individuals."
+        published: 2025-06-25
+        as_of: 2026-12-30
+      - status: restricted
+        effective: 2026-06-18
+        applies_to: [Google AI Pro, AI Pro, Google AI Ultra, AI Ultra, free of charge, free tier, for free, 免費, Code Assist for individuals]
+        successor: antigravity
+        note: Requests from Google AI Pro and Ultra and from free individual use stop on this date.
+        source_url: https://developers.googleblog.com/en/an-important-update-transitioning-gemini-cli-to-antigravity-cli/
+        quote: "On June 18, 2026, Gemini CLI and Gemini Code Assist IDE extensions will stop serving requests for Google AI Pro and Ultra, as well as those using it free of charge using Gemini Code Assist for individuals."
+        published: 2026-05-19
+        as_of: 2026-12-30
+
+  - id: antigravity
+    name: Google Antigravity
+    vendor: Google
+    category: coding_agent
+    aliases: [Google Antigravity, Antigravity CLI, Antigravity IDE]
+    context_aliases: [Antigravity]
+    launch_date:
+      date: 2025-11-18
+      label: public preview
+      source_url: https://antigravity.google/blog/introducing-google-antigravity/
+      quote: "From today, Google Antigravity is available in public preview at no charge"
+      published: 2025-11-18
+      as_of: 2026-12-30
+    status_timeline:
+      - status: preview
+        effective: 2025-11-18
+        source_url: https://antigravity.google/blog/introducing-google-antigravity/
+        quote: "From today, Google Antigravity is available in public preview at no charge"
+        published: 2025-11-18
+        as_of: 2026-12-30
+    has_public_autonomous_api:
+      support: documented
+      scope: headless CLI mode for scripted agent tasks and CI
+      source_url: https://antigravity.google/docs/cli/headless/
+      quote: "Run Antigravity CLI non-interactively to script agent tasks, integrate with CI pipelines, and capture machine-readable output."
+      as_of: 2026-12-30
+    capabilities:
+      - id: headless_cli
+        support: documented
+        source_url: https://antigravity.google/docs/cli/headless/
+        quote: "Run Antigravity CLI non-interactively to script agent tasks, integrate with CI pipelines, and capture machine-readable output."
+        as_of: 2026-12-30
+
+  - id: github_copilot
+    name: GitHub Copilot
+    vendor: GitHub
+    category: coding_agent
+    aliases: [GitHub Copilot, Copilot coding agent, Copilot cloud agent, Copilot agent]
+    context_aliases: [Copilot]
+    status_timeline:
+      - status: active
+        effective: 2025-09-25
+        source_url: https://github.blog/changelog/2025-09-25-copilot-coding-agent-is-now-generally-available/
+        quote: "Copilot coding agent, our asynchronous, autonomous developer agent, is now generally available for all paid Copilot subscribers."
+        published: 2025-09-25
+        as_of: 2026-12-30
+      - status: renamed
+        effective: 2026-04-01
+        successor_name: Copilot cloud agent
+        source_url: https://github.blog/changelog/2026-04-01-research-plan-and-code-with-copilot-cloud-agent/
+        quote: "Copilot cloud agent (formerly known as Copilot coding agent)"
+        published: 2026-04-01
+        as_of: 2026-12-30
+    has_public_autonomous_api:
+      support: partial
+      scope: Agent tasks REST API in public preview for Copilot Business and Enterprise
+      source_url: https://github.blog/changelog/2026-05-13-start-copilot-cloud-agent-tasks-via-the-rest-api/
+      quote: "Copilot Business and Copilot Enterprise users can programmatically start Copilot cloud agent tasks with the new Agent tasks REST API, available in public preview."
+      published: 2026-05-13
+      as_of: 2026-12-30
+    capabilities:
+      - id: public_api
+        support: partial
+        scope: public preview, Copilot Business and Enterprise
+        source_url: https://github.blog/changelog/2026-05-13-start-copilot-cloud-agent-tasks-via-the-rest-api/
+        quote: "Copilot Business and Copilot Enterprise users can programmatically start Copilot cloud agent tasks with the new Agent tasks REST API, available in public preview."
+        published: 2026-05-13
+        as_of: 2026-12-30
+      - id: unattended_operation
+        support: documented
+        scope: asynchronous coding agent
+        source_url: https://github.blog/changelog/2025-09-25-copilot-coding-agent-is-now-generally-available/
+        quote: "Copilot coding agent, our asynchronous, autonomous developer agent, is now generally available for all paid Copilot subscribers."
+        published: 2025-09-25
+        as_of: 2026-12-30
+
+  - id: cursor
+    name: Cursor (Grok Build)
+    vendor: Anysphere (SpaceX)
+    category: coding_agent
+    aliases: [Cursor AI, Cursor IDE, Cursor Agent, Cursor background agent, Grok Build]
+    context_aliases: [Cursor]
+    status_timeline:
+      - status: active
+        effective: 2025-06-04
+        source_url: https://cursor.com/changelog/1-0
+        quote: "This release brings Bugbot for code review, a first look at memories, one-click MCP setup, Jupyter support, and general availability of Background Agent."
+        published: 2025-06-04
+        as_of: 2026-12-30
+      - status: renamed
+        effective: 2026-11-30
+        successor_name: Grok Build
+        source_url: https://grok.com/news/cursor-is-now-grok-build
+        quote: "Cursor becomes the Grok Build desktop app"
+        published: 2026-11-30
+        as_of: 2026-12-30
+    has_public_autonomous_api:
+      support: partial
+      scope: Cloud Agents API v1 in public beta
+      source_url: https://docs.grok.com/build/agents-window/cloud-agent/api/endpoints
+      quote: "The Cloud Agents API v1 is in public beta"
+      as_of: 2026-12-30
+    capabilities:
+      - id: public_api
+        support: partial
+        scope: public beta
+        source_url: https://docs.grok.com/build/agents-window/cloud-agent/api/endpoints
+        quote: "The Cloud Agents API v1 is in public beta"
+        as_of: 2026-12-30
+
+  - id: devin
+    name: Devin
+    vendor: Cognition
+    category: coding_agent
+    aliases: [Devin AI, Cognition Devin, Devin Desktop]
+    context_aliases: [Devin]
+    launch_date:
+      date: 2024-12-10
+      label: general availability
+      source_url: https://cognition.com/blog/devin-generally-available
+      quote: "Today we’re making Devin generally available starting at $500 a month for engineering teams"
+      published: 2024-12-10
+      as_of: 2026-12-30
+    status_timeline:
+      - status: active
+        effective: 2024-12-10
+        source_url: https://cognition.com/blog/devin-generally-available
+        quote: "Today we’re making Devin generally available starting at $500 a month for engineering teams"
+        published: 2024-12-10
+        as_of: 2026-12-30
+    has_public_autonomous_api:
+      support: documented
+      scope: REST APIs
+      source_url: https://docs.devin.ai/api-reference/overview
+      quote: "Learn how to programmatically interact with Devin using our REST APIs"
+      as_of: 2026-12-30
+    capabilities:
+      - id: public_api
+        support: documented
+        source_url: https://docs.devin.ai/api-reference/overview
+        quote: "Learn how to programmatically interact with Devin using our REST APIs"
+        as_of: 2026-12-30
+
+  - id: manus
+    name: Manus
+    vendor: Manus
+    category: general_agent
+    aliases: [Manus AI, Manus agent, Manus API]
+    context_aliases: [Manus]
+    has_public_autonomous_api:
+      support: documented
+      scope: API for creating and managing agent tasks
+      source_url: https://open.manus.im/docs/v2/introduction
+      quote: "The Manus API allows you to programmatically create and manage AI agent tasks."
+      as_of: 2026-12-30
+    capabilities:
+      - id: public_api
+        support: documented
+        source_url: https://open.manus.im/docs/v2/introduction
+        quote: "The Manus API allows you to programmatically create and manage AI agent tasks."
+        as_of: 2026-12-30
+      - id: unattended_operation
+        support: documented
+        scope: agent tasks created through the API
+        source_url: https://open.manus.im/docs/v2/introduction
+        quote: "The Manus API allows you to programmatically create and manage AI agent tasks."
+        as_of: 2026-12-30
+
+  - id: perplexity
+    name: Perplexity
+    vendor: Perplexity AI
+    category: research_assistant
+    aliases: [Perplexity AI, Perplexity Pro, Perplexity Comet, Perplexity Agent API, Sonar API]
+    context_aliases: [Perplexity]
+    has_public_autonomous_api:
+      support: documented
+      scope: Agent API (generally available since February 2026)
+      source_url: https://docs.perplexity.ai/docs/resources/changelog.md
+      quote: "Build autonomous agents with production-ready guidance on model behavior, output controls, and OpenAI-compatibility patterns"
+      as_of: 2026-12-30
+    capabilities:
+      - id: public_api
+        support: documented
+        source_url: https://docs.perplexity.ai/docs/resources/changelog.md
+        quote: "Build autonomous agents with production-ready guidance on model behavior, output controls, and OpenAI-compatibility patterns"
+        as_of: 2026-12-30
+      - id: scheduled_runs
+        support: documented
+        scope: Agent monitors (November 2026)
+        source_url: https://docs.perplexity.ai/docs/resources/changelog.md
+        quote: "An Agent monitor runs an Agent API task on a schedule and saves relevant updates with their sources."
+        as_of: 2026-12-30
+
+  - id: n8n
+    name: n8n
+    vendor: n8n
+    category: automation_platform
+    aliases: [n8n, n8n.io, n8n cloud]
+    has_public_autonomous_api:
+      support: documented
+      scope: public REST API (not on the free trial)
+      source_url: https://docs.n8n.io/connect/n8n-api
+      quote: "Using n8n's public API, you can programmatically perform many of the same tasks as you can in the GUI."
+      as_of: 2026-12-30
+    capabilities:
+      - id: public_api
+        support: documented
+        source_url: https://docs.n8n.io/connect/n8n-api
+        quote: "Using n8n's public API, you can programmatically perform many of the same tasks as you can in the GUI."
+        as_of: 2026-12-30
+
+  - id: make
+    name: Make
+    vendor: Make (Celonis)
+    category: automation_platform
+    aliases: [Make.com, Make (formerly Integromat), Make scenarios]
+    context_aliases: [Make]
+    has_public_autonomous_api:
+      support: documented
+      scope: API endpoint that runs an active scenario
+      source_url: https://developers.make.com/api-documentation/api-reference/scenarios
+      quote: "Runs the specified scenario. The scenario has to be active."
+      as_of: 2026-12-30
+    capabilities:
+      - id: public_api
+        support: documented
+        source_url: https://developers.make.com/api-documentation/api-reference/scenarios
+        quote: "Runs the specified scenario. The scenario has to be active."
+        as_of: 2026-12-30
+
+  - id: integromat
+    name: Integromat
+    vendor: Make
+    category: automation_platform
+    aliases: [Integromat]
+    status_timeline:
+      - status: discontinued
+        effective: 2023-09-30
+        successor: make
+        source_url: https://www.make.com/blog/2023-make-year-in-review
+        quote: "So as Integromat shut down for good on September 30, 2023, we finally closed that first chapter of our history."
+        published: 2023-12-21
+        as_of: 2026-12-30
+    sunset_or_readonly_date:
+      date: 2023-09-30
+      label: shut down
+      source_url: https://www.make.com/blog/2023-make-year-in-review
+      quote: "So as Integromat shut down for good on September 30, 2023, we finally closed that first chapter of our history."
+      published: 2023-12-21
+      as_of: 2026-12-30
+
+  - id: zapier
+    name: Zapier
+    vendor: Zapier
+    category: automation_platform
+    aliases: [Zapier, Zapier MCP]
+    has_public_autonomous_api:
+      support: documented
+      scope: MCP server connecting AI clients to app integrations
+      source_url: https://docs.zapier.com/mcp/home
+      quote: "Zapier MCP connects MCP clients to 10,000+ app integrations via Model Context Protocol."
+      as_of: 2026-12-30
+    capabilities:
+      - id: mcp_server
+        support: documented
+        source_url: https://docs.zapier.com/mcp/home
+        quote: "Zapier MCP connects MCP clients to 10,000+ app integrations via Model Context Protocol."
+        as_of: 2026-12-30
+
+  - id: deepseek
+    name: DeepSeek
+    vendor: DeepSeek (杭州深度求索)
+    category: chat_assistant
+    aliases: [DeepSeek, DeepSeek R1, DeepSeek V3]
+    aliases_zh: [深度求索]
+
+  - id: doubao
+    name: Doubao (豆包)
+    vendor: ByteDance (字节跳动)
+    category: chat_assistant
+    aliases: [Doubao]
+    context_aliases: [豆包]
+
+  - id: ernie
+    name: ERNIE (文心)
+    vendor: Baidu
+    category: chat_assistant
+    aliases: [ERNIE Bot, Baidu ERNIE]
+    aliases_zh: [文心一言, 文心助手, 百度文心]
