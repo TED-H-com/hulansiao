@@ -1,1 +1,1 @@
-"""Persistence: SQLite (WAL) for audit records and the verification cache."""
+"""Persistence: one SQLite (WAL) file for the audit history and the HTTP response cache."""
