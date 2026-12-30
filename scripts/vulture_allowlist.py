@@ -44,3 +44,6 @@ mock_news.routes  # composed into the mock upstream server app
 from hulansiao.service import adapters  # noqa: E402  (builder F entry points below)
 
 adapters.build_adapters
+from hulansiao.engines import adversarial  # noqa: E402
+
+adversarial.interrogate

@@ -1,7 +1,8 @@
 """Audit orchestration shared by the CLI, web app and MCP server.
 
-route -> engine (deterministic forensics) -> score -> AuditReport. Adapters (network, LLM,
-OCR, clone, page capture) are injected here and reach engines only through core.ports.
+route -> engine (deterministic forensics) -> adversarial LLM review (when a provider is
+configured) -> score -> AuditReport. Adapters (network, LLM, OCR, clone, page capture) are
+injected here and reach engines only through core.ports.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import Final
 
 from hulansiao.core.assemble import assemble_report
 from hulansiao.core.errors import (
@@ -23,7 +25,14 @@ from hulansiao.core.errors import (
     UnsupportedTargetError,
 )
 from hulansiao.core.limits import DEFAULT_LIMITS, Limits
-from hulansiao.core.models import ENGINE_FOR_KIND, AuditReport, EngineId, StageRecord, StageStatus
+from hulansiao.core.models import (
+    ENGINE_FOR_KIND,
+    AuditReport,
+    EngineId,
+    Finding,
+    StageRecord,
+    StageStatus,
+)
 from hulansiao.core.ports import (
     CancellableFetcher,
     CancelToken,
@@ -40,9 +49,14 @@ from hulansiao.core.ports import (
     SystemClock,
 )
 from hulansiao.core.router import Target, route
-from hulansiao.engines.base import Engine, EngineContext, EngineResult
+from hulansiao.engines import adversarial
+from hulansiao.engines.base import Engine, EngineContext, EngineResult, dedupe
 
 logger = logging.getLogger(__name__)
+
+#: No LLM request is started with less than this left before the audit time limit: the
+#: answer would most likely be cut off, and a paid answer would be thrown away.
+LLM_REQUEST_MIN_S: Final = 5.0
 
 
 def engine_for(engine_id: EngineId) -> Engine:
@@ -77,6 +91,7 @@ class _Deadline:
         self.seconds = seconds
         self.expired = False
         self._token = token
+        self._started = time.monotonic()
         self._timer: threading.Timer | None = None
         if seconds is not None:
             self._timer = threading.Timer(seconds, self._expire)
@@ -89,6 +104,9 @@ class _Deadline:
             return
         self.expired = True
         self._token.cancel(f"time limit of {self.seconds:g} s reached")
+
+    def elapsed(self) -> float:
+        return time.monotonic() - self._started
 
     def stop(self) -> None:
         if self._timer is not None:
@@ -140,8 +158,14 @@ class AuditService:
         token = cancel or CancelToken()
         deadline = _Deadline(token, self.timeout_s)
         try:
-            result, records = self._analyze(
-                engine, engine_id, target, token=token, progress=progress, records=records
+            result, second, records = self._analyze(
+                engine,
+                engine_id,
+                target,
+                token=token,
+                deadline=deadline,
+                progress=progress,
+                records=records,
             )
         except AuditCancelledError as exc:
             if deadline.expired:
@@ -157,13 +181,13 @@ class AuditService:
             target=target,
             engine=engine_id,
             title=result.title,
-            findings=result.findings,
+            findings=dedupe([*result.findings, *second.findings]),
             labels=result.labels,
             started_at=started_at,
             finished_at=self.clock.now(),
             stages=records,
             media=result.media,
-            notices=result.notices,
+            notices=[*result.notices, *second.notices],
             sha256=result.target_sha256,
             size=result.target_size,
         )
@@ -188,9 +212,11 @@ class AuditService:
         target: Target,
         *,
         token: CancelToken,
+        deadline: _Deadline,
         progress: ProgressSink | None,
         records: list[StageRecord],
-    ) -> tuple[EngineResult, list[StageRecord]]:
+    ) -> tuple[EngineResult, _SecondStage, list[StageRecord]]:
+        """The deterministic engine, then the adversarial LLM review of its material."""
         fetcher = self.adapters.fetcher
         if isinstance(fetcher, CancellableFetcher):
             fetcher = fetcher.with_cancel(token)
@@ -216,7 +242,97 @@ class AuditService:
             _stage(engine_id.value, f"{len(result.findings)} findings", tick),
             *result.stages,
         ]
-        return result, records
+        second = self._adversarial(result, ctx, engine_id, deadline)
+        return result, second, [*records, second.stage]
+
+    def _adversarial(
+        self, result: EngineResult, ctx: EngineContext, engine_id: EngineId, deadline: _Deadline
+    ) -> _SecondStage:
+        """The LLM reviews the engine's material. Only a cancellation by the caller ends the
+        audit here; the time limit ends just this stage, and the deterministic report stays."""
+        tick = time.perf_counter()
+        llm = self.adapters.llm
+        if llm is None:
+            return _SecondStage.skipped(
+                tick,
+                "no LLM provider configured",
+                "No adversarial LLM review: no provider is configured (set HULANSIAO_LLM to "
+                "add one).",
+            )
+        material = result.material
+        if material is None or not any(document.text.strip() for document in material.documents):
+            return _SecondStage.skipped(
+                tick,
+                f"the {engine_id.value} engine prepared no text for an LLM review",
+                "No adversarial LLM review: the audited file has no text to review.",
+            )
+        limit = deadline.seconds
+        budget_s: float | None = None
+        if limit is not None:
+            left = limit - deadline.elapsed()
+            budget_s = left - LLM_REQUEST_MIN_S
+            if budget_s <= 0:
+                return _SecondStage.skipped(
+                    tick,
+                    f"less than {LLM_REQUEST_MIN_S:g} s of the time limit left",
+                    "No adversarial LLM review: the deterministic checks left "
+                    f"{max(left, 0):.1f} s of the {limit:g} s audit time limit, and no LLM "
+                    f"request is started with less than {LLM_REQUEST_MIN_S:g} s left.",
+                )
+        try:
+            outcome = adversarial.review(
+                material, result.findings, llm, ctx, engine=engine_id, budget_s=budget_s
+            )
+        except AuditCancelledError:
+            if not deadline.expired or limit is None:
+                raise
+            return _SecondStage.failed(
+                tick,
+                f"stopped at the {limit:g} s time limit",
+                f"The adversarial LLM review ({llm.provider} {llm.model}) was stopped at the "
+                f"audit time limit of {limit:g} s, so this report has deterministic findings only.",
+            )
+        except HulansiaoError as error:
+            hint = f" {_sentence(error.hint)}" if error.hint else ""
+            return _SecondStage.failed(
+                tick,
+                f"{error.code}: {error.message}",
+                f"The adversarial LLM review ({llm.provider} {llm.model}) did not complete, so "
+                f"this report has deterministic findings only: {_sentence(error.message)}{hint}",
+            )
+        except Exception:
+            logger.exception("the adversarial LLM stage failed")
+            return _SecondStage.failed(
+                tick,
+                "unexpected error, see the log",
+                f"The adversarial LLM review ({llm.provider} {llm.model}) failed with an "
+                "unexpected error, so this report has deterministic findings only.",
+            )
+        return _SecondStage(
+            _stage(adversarial.STAGE, outcome.detail, tick), outcome.findings, outcome.notices
+        )
+
+
+@dataclass(frozen=True)
+class _SecondStage:
+    """What the adversarial LLM stage adds to a report."""
+
+    stage: StageRecord
+    findings: tuple[Finding, ...] = ()
+    notices: tuple[str, ...] = ()
+
+    @classmethod
+    def skipped(cls, tick: float, detail: str, notice: str) -> _SecondStage:
+        return cls(_stage(adversarial.STAGE, detail, tick, StageStatus.SKIPPED), notices=(notice,))
+
+    @classmethod
+    def failed(cls, tick: float, detail: str, notice: str) -> _SecondStage:
+        return cls(_stage(adversarial.STAGE, detail, tick, StageStatus.FAILED), notices=(notice,))
+
+
+def _sentence(text: str) -> str:
+    text = text.strip()
+    return text if text.endswith((".", "!", "?")) else f"{text}."
 
 
 def _stage(
