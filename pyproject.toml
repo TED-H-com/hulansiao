@@ -212,5 +212,5 @@ forbidden_modules = ["hulansiao.mock_upstream"]
 [[tool.importlinter.contracts]]
 name = "Browser-safe core (Pyodide): no server, CLI or network libraries"
 type = "forbidden"
-source_modules = ["hulansiao.core", "hulansiao.engines.base", "hulansiao.engines.pptx_forensics", "hulansiao.report.html", "hulansiao.report.markdown"]
+source_modules = ["hulansiao.browser", "hulansiao.core", "hulansiao.engines.base", "hulansiao.engines.pptx_forensics", "hulansiao.report.html", "hulansiao.report.markdown"]
 forbidden_modules = ["httpx", "fastapi", "starlette", "uvicorn", "typer", "rich", "mcp"]
