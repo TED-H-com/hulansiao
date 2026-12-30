@@ -84,6 +84,9 @@ class Settings:
     #: Opt-in fact-check site searches (HULANSIAO_FACTCHECK_SITES), e.g. ("tfc", "mygopen").
     factcheck_sites: tuple[str, ...] = ()
     mbfc_csv: Path | None = None
+    #: A Chromium user-data directory the user logged in with themselves
+    #: (HULANSIAO_BROWSER_PROFILE); posts behind a login are captured through it.
+    browser_profile: Path | None = None
     contact_email: str | None = field(default=None, repr=False)
     audit_timeout_s: float | None = DEFAULT_AUDIT_TIMEOUT_S
     user_agent: str = f"hulansiao/{__version__} (+https://github.com/TED-H-com/hulansiao)"
@@ -141,7 +144,7 @@ def default_env_file(env: Mapping[str, str] | None = None) -> Path:
     return base / "hulansiao" / ".env"
 
 
-def engine_options(settings: Settings, *, browser_profile: Path | None = None) -> dict[str, str]:
+def engine_options(settings: Settings) -> dict[str, str]:
     """EngineContext.options for an audit: service URLs (none when offline) and user ids."""
     options: dict[str, str] = {opt.USER_AGENT: settings.user_agent}
     if not settings.offline:
@@ -154,8 +157,6 @@ def engine_options(settings: Settings, *, browser_profile: Path | None = None) -
         options[opt.MBFC_CSV] = str(settings.mbfc_csv)
     if settings.contact_email:
         options[opt.CONTACT_EMAIL] = settings.contact_email
-    if browser_profile is not None:
-        options[opt.BROWSER_PROFILE] = str(browser_profile)
     return options
 
 
@@ -235,6 +236,7 @@ def load_settings(env: Mapping[str, str] | None = None, *, dotenv: Path | None =
         for name, url in SERVICE_URLS.items()
     }
     mbfc = _optional(merged, "HULANSIAO_MBFC_CSV")
+    browser = _optional(merged, "HULANSIAO_BROWSER_PROFILE")
     return Settings(
         home=home,
         offline=_flag(merged, "HULANSIAO_OFFLINE"),
@@ -252,6 +254,7 @@ def load_settings(env: Mapping[str, str] | None = None, *, dotenv: Path | None =
             )
         ),
         mbfc_csv=Path(mbfc).expanduser() if mbfc else None,
+        browser_profile=Path(browser).expanduser() if browser else None,
         contact_email=_optional(merged, "HULANSIAO_CONTACT_EMAIL"),
         audit_timeout_s=_timeout(merged, "HULANSIAO_AUDIT_TIMEOUT"),
     )

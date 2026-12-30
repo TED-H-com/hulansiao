@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -144,6 +145,34 @@ def test_browser_extra_looks_for_chromium(tmp_path: Path) -> None:
     check = doctor._browser(env)
     assert check.status == "ok"
     assert str(tmp_path) in check.detail
+
+
+def test_browser_profile_states(tmp_path: Path) -> None:
+    assert checks_for(tmp_path)["browser profile"].detail.startswith("not set: links to posts")
+    profile = tmp_path / "profile"
+    missing = checks_for(tmp_path, HULANSIAO_BROWSER_PROFILE=str(profile))["browser profile"]
+    assert missing.status == "fail"
+    assert missing.detail == f"the browser profile {profile} is not a directory"
+    assert missing.hint is not None
+    assert "--browser-profile" in missing.hint
+    offline = checks_for(tmp_path, HULANSIAO_BROWSER_PROFILE=str(profile), HULANSIAO_OFFLINE="1")[
+        "browser profile"
+    ]
+    assert offline.status == "ok"
+    assert offline.detail == f"{profile} (not used in offline mode)"
+    profile.mkdir()
+    ready = checks_for(tmp_path, HULANSIAO_BROWSER_PROFILE=str(profile))["browser profile"]
+    assert ready.status == "ok"
+    assert ready.detail == f"{profile} (links to posts are captured through it)"
+
+
+def test_ffmpeg_is_looked_up_on_the_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    check = doctor._ffmpeg()
+    assert check.status == "warn"
+    assert "animated GIFs need no ffmpeg" in check.detail
+    monkeypatch.setattr(shutil, "which", lambda name: f"/opt/bin/{name}")
+    assert doctor._ffmpeg() == Check("ffmpeg", "ok", "/opt/bin/ffmpeg (frames of video files)")
 
 
 def test_audit_store_is_counted_without_being_created(tmp_path: Path) -> None:

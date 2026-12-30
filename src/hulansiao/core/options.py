@@ -17,7 +17,6 @@ FACTCHECK_SITES: Final = "factcheck.sites"
 MBFC_CSV: Final = "mbfc.csv"
 CONTACT_EMAIL: Final = "contact.email"
 USER_AGENT: Final = "http.user_agent"
-BROWSER_PROFILE: Final = "browser.profile"
 
 
 def service_key(name: str) -> str:

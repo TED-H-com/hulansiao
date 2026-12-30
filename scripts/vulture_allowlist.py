@@ -27,11 +27,3 @@ text.find_all
 from hulansiao.engines import adversarial  # noqa: E402
 
 adversarial.interrogate
-
-# Vision adapters (Wave 2 B); service/compose.py builds them into Adapters.
-from hulansiao.vision import capture, frames, ocr  # noqa: E402
-
-capture.PlaywrightCapture
-frames.FfmpegFrames
-ocr.RapidOcrEngine
-ocr.SidecarOcr.from_directory

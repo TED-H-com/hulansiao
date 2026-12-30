@@ -175,6 +175,14 @@ def check(
     no_history: Annotated[
         bool, typer.Option("--no-history", help="Do not save this report to the audit history.")
     ] = False,
+    browser_profile: Annotated[
+        Path | None,
+        typer.Option(
+            "--browser-profile",
+            help="Chromium user-data directory you logged in with yourself, to capture posts "
+            "that need a login (same as HULANSIAO_BROWSER_PROFILE; needs the browser extra).",
+        ),
+    ] = None,
     env_file: EnvFileOption = None,
 ) -> None:
     """Audit one target and write hulan-report.{html,json,md} and hulan-card.png."""
@@ -187,6 +195,8 @@ def check(
             settings = replace(settings, audit_timeout_s=timeout or None)
         if offline:
             settings = replace(settings, offline=True)
+        if browser_profile is not None:
+            settings = replace(settings, browser_profile=browser_profile.expanduser())
         with open_runtime(settings, history=not no_history) as runtime:
             if runtime.store_error is not None and not quiet:
                 note_store_unavailable(runtime.store_error)
@@ -245,7 +255,7 @@ def serve(
     env_file: EnvFileOption = None,
 ) -> None:
     """Run the local web app: drop UI, REST API, SSE and WebSocket progress."""
-    from hulansiao.service.adapters import usable_provider
+    from hulansiao.service.adapters import preflight
     from hulansiao.web.app import WebConfig
     from hulansiao.web.server import allowed_hosts_for, check_bind
     from hulansiao.web.server import serve as run_server
@@ -254,7 +264,7 @@ def serve(
     try:
         check_bind(bare, allow_remote=allow_remote)
         settings = settings_from(env_file)
-        usable_provider(settings)  # fail here, with a hint, rather than in the server's startup
+        preflight(settings)  # fail here, with a hint, rather than in the server's startup
         config = WebConfig(
             settings=settings,
             allowed_hosts=allowed_hosts_for(bare, allow_host or ()),

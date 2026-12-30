@@ -24,7 +24,10 @@ With hulansiao installed, the command is `hulansiao check <target> -f json,md -o
 - `-f/--format` takes any of `html,json,md,png` (default: all four). `-o/--out` is the output
   directory (default `hulansiao-out`). `--card portrait` renders a portrait share card.
   `--timeout SECONDS` stops a long audit (default 600; `0` for no limit). `--offline` makes
-  no network lookups (checks that need one are listed in `notices`).
+  no network lookups (checks that need one are listed in `notices`). For a link to a post
+  that needs a login, `--browser-profile DIR` captures it through a Chromium profile the user
+  logged in with themselves (needs the `browser` extra); without one only the public link
+  preview is read.
 - Read `hulansiao-out/hulan-report.json` for the full result and `hulan-report.md` for a
   human-readable version. `hulan-report.html` is self-contained; `hulan-card.png` is a share card.
 - Exit codes: `0` audited (whatever the score), `2` bad input, `3` configuration error,

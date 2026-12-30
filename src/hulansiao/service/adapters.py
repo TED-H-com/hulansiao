@@ -1,4 +1,5 @@
-"""Builds the LLM client an audit can use from Settings.
+"""Builds the adapters an audit can use from Settings: the LLM client, OCR, video frames and
+browser capture.
 
 Keys are looked up by provider name in Settings and handed straight to the adapter, which
 keeps them in a repr-safe Secret; nothing here logs or echoes them.
@@ -6,13 +7,15 @@ keeps them in a repr-safe Secret; nothing here logs or echoes them.
 
 from __future__ import annotations
 
+import importlib.util
 import ipaddress
 from typing import Final, Protocol
 
 import httpx
 
 from hulansiao.core.errors import ConfigError
-from hulansiao.core.ports import LLMClient
+from hulansiao.core.limits import Limits
+from hulansiao.core.ports import FrameExtractor, LLMClient, OcrEngine, PageCapturer
 from hulansiao.llm.anthropic import AnthropicClient
 from hulansiao.llm.base import HttpOptions
 from hulansiao.llm.gemini import GeminiClient
@@ -20,6 +23,9 @@ from hulansiao.llm.ollama import OllamaClient
 from hulansiao.llm.openai import OpenAIClient
 from hulansiao.llm.openrouter import OpenRouterClient
 from hulansiao.service.config import PROVIDER_ENDPOINTS, ProviderSettings, Settings
+from hulansiao.vision.capture import PlaywrightCapture
+from hulansiao.vision.frames import FfmpegFrames
+from hulansiao.vision.ocr import RapidOcrEngine
 
 #: The key sent to the Local Mock Upstream. It accepts any non-empty key, and a real key from
 #: the environment is never sent to a test server.
@@ -87,6 +93,48 @@ def build_llm(
         case "ollama":
             return OllamaClient(model=model, api_key=key, base_url=base, options=options)
     raise ConfigError(f"no LLM adapter is available for provider {name!r}")
+
+
+def build_ocr() -> OcrEngine | None:
+    """RapidOCR when the optional ocr extra is installed, else None.
+
+    Without it, images that carry a hulansiao.ocr/1 sidecar are still read, and the report
+    says which images had no text read.
+    """
+    if importlib.util.find_spec("rapidocr") is None:
+        return None
+    return RapidOcrEngine()
+
+
+def build_frames(limits: Limits) -> FrameExtractor:
+    """Frames of a video with ffmpeg, which is looked up when a video arrives; animated GIFs
+    are decoded without it."""
+    return FfmpegFrames(max_bytes=limits.video_max_bytes, max_pixels=limits.image_max_pixels)
+
+
+def build_capturer(settings: Settings) -> PageCapturer | None:
+    """Captures of public pages through the browser profile the user logged in with themselves.
+
+    None without a profile, and in offline mode: a capture loads the page from the network.
+    Raises ConfigError when the profile is not a directory.
+    """
+    profile = settings.browser_profile
+    if profile is None or settings.offline:
+        return None
+    if not profile.is_dir():
+        raise ConfigError(
+            f"the browser profile {profile} is not a directory",
+            hint="Pass the Chromium user-data directory you logged in with yourself "
+            "(--browser-profile or HULANSIAO_BROWSER_PROFILE), or leave it unset.",
+        )
+    return PlaywrightCapture(profile)
+
+
+def preflight(settings: Settings) -> None:
+    """Raise ConfigError now when an adapter the settings ask for cannot be built, so a
+    server fails at its command line rather than in its startup."""
+    usable_provider(settings)
+    build_capturer(settings)
 
 
 def _host(url: str) -> str:

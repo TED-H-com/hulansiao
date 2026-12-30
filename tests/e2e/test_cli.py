@@ -146,6 +146,27 @@ def test_a_provider_without_its_key_stops_check_and_serve_with_a_hint(tmp_path: 
     assert not (tmp_path / ".xdg-data").exists()
 
 
+def test_a_missing_browser_profile_stops_check_and_serve_with_a_hint(tmp_path: Path) -> None:
+    deck = tmp_path / "deck.pptx"
+    deck.write_bytes(build_deck(numbered(3)))
+    missing = tmp_path / "no-such-profile"
+    env_file = tmp_path / "browser.env"
+    env_file.write_text(f"HULANSIAO_BROWSER_PROFILE={missing}\n", encoding="utf-8")
+    runs = (
+        ("check", str(deck), "-q", "--browser-profile", str(missing)),
+        ("serve", "--port", "1", "--env-file", str(env_file)),
+    )
+    for args in runs:
+        result = _run(*args, cwd=tmp_path)
+        assert result.returncode == 3, result.stderr
+        stderr = " ".join(result.stderr.split())
+        assert f"error (config_error): the browser profile {missing} is not a directory" in stderr
+        assert "hint: Pass the Chromium user-data directory you logged in with yourself" in stderr
+        assert "Traceback" not in result.stderr
+    assert not (tmp_path / "hulansiao-out").exists()
+    assert not (tmp_path / ".xdg-data").exists()
+
+
 def test_serve_refuses_a_non_loopback_address_without_opt_in(tmp_path: Path) -> None:
     result = _run("serve", "--host", "0.0.0.0", "--port", "1", cwd=tmp_path)
     assert result.returncode == 3

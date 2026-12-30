@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import shutil
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
@@ -18,7 +19,7 @@ from typing import Final, Literal
 from hulansiao import __version__
 from hulansiao.core.errors import BusyError, ConfigError, HulansiaoError
 from hulansiao.report.card import find_font
-from hulansiao.service.adapters import usable_provider
+from hulansiao.service.adapters import build_capturer, usable_provider
 from hulansiao.service.config import Settings
 from hulansiao.store.audits import AuditStore
 
@@ -163,6 +164,37 @@ def _mbfc(settings: Settings) -> Check:
     )
 
 
+def _browser_profile(settings: Settings) -> Check:
+    name = "browser profile"
+    profile = settings.browser_profile
+    if profile is None:
+        return Check(
+            name,
+            "ok",
+            "not set: links to posts are read from their public preview "
+            "(HULANSIAO_BROWSER_PROFILE or check --browser-profile)",
+        )
+    if settings.offline:
+        return Check(name, "ok", f"{profile} (not used in offline mode)")
+    try:
+        build_capturer(settings)
+    except ConfigError as exc:
+        return Check(name, "fail", exc.message, hint=exc.hint)
+    return Check(name, "ok", f"{profile} (links to posts are captured through it)")
+
+
+def _ffmpeg() -> Check:
+    found = shutil.which("ffmpeg")
+    if found is not None:
+        return Check("ffmpeg", "ok", f"{found} (frames of video files)")
+    return Check(
+        "ffmpeg",
+        "warn",
+        "not found: frames of video files cannot be read; animated GIFs need no ffmpeg",
+        hint="Install ffmpeg with your package manager and put it on PATH.",
+    )
+
+
 def _extra(name: str, modules: tuple[str, ...], purpose: str) -> Check:
     missing = [module for module in modules if importlib.util.find_spec(module) is None]
     if not missing:
@@ -223,9 +255,11 @@ def run_checks(
             _llm,
             _lookups,
             _mbfc,
+            _browser_profile,
         )
         checks.extend(check(settings) for check in per_settings)
     checks.append(_font(source))
     checks.append(_extra("ocr", ("rapidocr", "onnxruntime"), "text in screenshots and video"))
+    checks.append(_ffmpeg())
     checks.append(_browser(source))
     return checks

@@ -1,8 +1,11 @@
-"""open_runtime: the fetcher, response cache and audit history behind every entry point."""
+"""open_runtime: the fetcher, response cache, audit history, LLM client and vision adapters
+behind every entry point."""
 
 from __future__ import annotations
 
+import importlib.util
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -16,10 +19,14 @@ from hulansiao.llm.ollama import OllamaClient
 from hulansiao.net.http import HttpFetcher
 from hulansiao.service import audit as audit_module
 from hulansiao.service import compose
+from hulansiao.service.adapters import preflight
 from hulansiao.service.audit import Adapters, AuditService
 from hulansiao.service.compose import open_runtime, trusted_origins
 from hulansiao.service.config import Settings, load_settings
 from hulansiao.store.audits import AuditStore
+from hulansiao.vision.capture import PlaywrightCapture
+from hulansiao.vision.frames import FfmpegFrames
+from hulansiao.vision.ocr import RapidOcrEngine
 from hulansiao_testkit.decks import build_deck, numbered
 
 
@@ -260,6 +267,65 @@ def test_an_unusable_provider_fails_the_runtime_before_anything_opens(
         open_runtime(settings)
     assert opened == []
     assert not settings.home.exists()
+
+
+# -------------------------------------------------------------------------------- vision
+
+
+def test_frames_join_every_runtime_and_ocr_only_with_the_extra(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_find_spec = importlib.util.find_spec
+
+    def find_spec(name: str) -> object:
+        return None if name == "rapidocr" else real_find_spec(name)
+
+    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+    with open_runtime(settings_in(tmp_path), history=False, cache=False) as runtime:
+        assert isinstance(runtime.service.adapters.frames, FfmpegFrames)
+        assert runtime.service.adapters.ocr is None
+        assert runtime.service.adapters.capturer is None
+    installed = object()
+
+    def find_installed(name: str) -> object:
+        return installed if name == "rapidocr" else real_find_spec(name)
+
+    monkeypatch.setattr(importlib.util, "find_spec", find_installed)
+    with open_runtime(settings_in(tmp_path), history=False, cache=False) as runtime:
+        assert isinstance(runtime.service.adapters.ocr, RapidOcrEngine)
+
+
+def test_a_browser_profile_captures_pages_except_offline(tmp_path: Path) -> None:
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    settings = settings_in(tmp_path, HULANSIAO_BROWSER_PROFILE=str(profile))
+    with open_runtime(settings, history=False, cache=False) as runtime:
+        assert isinstance(runtime.service.adapters.capturer, PlaywrightCapture)
+    offline = replace(settings, offline=True)
+    with open_runtime(offline, history=False, cache=False) as runtime:
+        assert runtime.service.adapters.capturer is None
+
+
+def test_a_missing_browser_profile_fails_the_runtime_before_anything_opens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built: list[object] = []
+    monkeypatch.setattr(compose, "build_llm", built.append)
+    settings = settings_in(tmp_path, HULANSIAO_BROWSER_PROFILE=str(tmp_path / "missing"))
+    with pytest.raises(ConfigError, match="is not a directory") as caught:
+        open_runtime(settings)
+    assert caught.value.hint is not None
+    assert "--browser-profile" in caught.value.hint
+    assert built == []
+    assert not settings.home.exists()
+
+
+def test_preflight_checks_the_provider_and_the_browser_profile(tmp_path: Path) -> None:
+    preflight(settings_in(tmp_path))
+    with pytest.raises(ConfigError, match="needs OPENAI_API_KEY"):
+        preflight(settings_in(tmp_path, HULANSIAO_LLM="openai"))
+    with pytest.raises(ConfigError, match="is not a directory"):
+        preflight(settings_in(tmp_path, HULANSIAO_BROWSER_PROFILE=str(tmp_path / "missing")))
 
 
 def test_trusted_origins_are_configured_services_providers_and_the_mock(tmp_path: Path) -> None:

@@ -123,14 +123,24 @@ def test_engine_options_carry_service_urls_and_user_ids(tmp_path: Path) -> None:
         }
     )
     assert settings.factcheck_sites == ("mygopen", "tfc")
-    values = engine_options(settings, browser_profile=tmp_path / "profile")
+    values = engine_options(settings)
     assert opt.service_url(values, "crossref") == "https://api.crossref.org"
     assert values[opt.COFACTS_APP_ID] == "app-123"
     assert values[opt.FACTCHECK_SITES] == "mygopen,tfc"
     assert values[opt.MBFC_CSV] == str(tmp_path / "mbfc.csv")
     assert values[opt.CONTACT_EMAIL] == "someone@example.org"
-    assert values[opt.BROWSER_PROFILE] == str(tmp_path / "profile")
     assert values[opt.USER_AGENT] == settings.user_agent
+
+
+def test_browser_profile_is_a_path_with_the_home_expanded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert load_settings({"XDG_DATA_HOME": str(tmp_path)}).browser_profile is None
+    settings = load_settings(
+        {"XDG_DATA_HOME": str(tmp_path), "HULANSIAO_BROWSER_PROFILE": " ~/chromium "}
+    )
+    assert settings.browser_profile == tmp_path / "chromium"
 
 
 def test_offline_engine_options_have_no_service_urls(tmp_path: Path) -> None:

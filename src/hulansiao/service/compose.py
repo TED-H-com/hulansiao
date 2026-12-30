@@ -1,8 +1,10 @@
 """The one place an entry point (CLI, web app, MCP server) turns Settings into a running service.
 
 `open_runtime` builds the adapters an audit may use (the SSRF-guarded fetcher with its SQLite
-response cache, the audit history, and the LLM provider HULANSIAO_LLM selects) and hands them
-to an AuditService. The Runtime owns those resources; entry points close it when they stop.
+response cache, the audit history, the LLM provider HULANSIAO_LLM selects, OCR when the ocr
+extra is installed, video frames, and page capture through the user's own browser profile)
+and hands them to an AuditService. The Runtime owns those resources; entry points close it
+when they stop.
 
 The store is an archive and a cache, never a prerequisite: when its file cannot be opened
 (damaged, unwritable, locked, or written by a newer version) audits still run, without history
@@ -17,7 +19,13 @@ from types import TracebackType
 from hulansiao.core.errors import BusyError, HulansiaoError, StoreError
 from hulansiao.core.limits import DEFAULT_LIMITS, Limits
 from hulansiao.net.http import HttpFetcher
-from hulansiao.service.adapters import ClosableLLM, build_llm
+from hulansiao.service.adapters import (
+    ClosableLLM,
+    build_capturer,
+    build_frames,
+    build_llm,
+    build_ocr,
+)
 from hulansiao.service.audit import Adapters, AuditService
 from hulansiao.service.config import Settings, engine_options
 from hulansiao.store.audits import AuditStore
@@ -77,9 +85,11 @@ def open_runtime(
     history: save every finished report to the audit store (hulansiao.sqlite3 in the data
     home). cache: keep fetched responses there too. With both off no file is created.
     Raises ConfigError when the selected LLM provider cannot be used (no key, or a remote
-    provider in offline mode); nothing stays open then.
+    provider in offline mode) or the browser profile is not a directory; nothing stays open
+    then.
     """
-    llm = build_llm(settings)  # first: a provider that cannot be used leaves nothing open
+    capturer = build_capturer(settings)  # first: settings that cannot be used open nothing
+    llm = build_llm(settings)
     store: AuditStore | None = None
     store_error: HulansiaoError | None = None
     if history or cache:
@@ -104,7 +114,13 @@ def open_runtime(
     service = AuditService(
         limits=limits,
         options=engine_options(settings),
-        adapters=Adapters(fetcher=fetcher, llm=llm),
+        adapters=Adapters(
+            fetcher=fetcher,
+            llm=llm,
+            ocr=build_ocr(),
+            frames=build_frames(limits),
+            capturer=capturer,
+        ),
         timeout_s=settings.audit_timeout_s,
         history=store if history else None,
     )
