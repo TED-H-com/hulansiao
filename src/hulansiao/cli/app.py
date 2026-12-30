@@ -21,6 +21,7 @@ from hulansiao import __version__
 from hulansiao.core.errors import ConfigError, HulansiaoError, InputError, NotFoundError
 from hulansiao.core.models import AuditReport
 from hulansiao.core.ports import ProgressEvent, SystemClock
+from hulansiao.core.text import counted
 from hulansiao.report import files as report_files
 from hulansiao.report.anchors import short_citation
 from hulansiao.report.card import Layout
@@ -155,7 +156,7 @@ def print_summary(report: AuditReport, written: list[Path]) -> None:
     count = len(report.findings)
     out_console.print(
         f"[bold]{escape(report.title)}[/bold]\nHulan Score [bold]{report.score.value:.0f}[/bold]"
-        f"/100 · {band_en} ({band_zh}) · {count} finding{'' if count == 1 else 's'}"
+        f"/100 · {band_en} ({band_zh}) · {counted(count, 'finding')}"
     )
     if report.findings:
         table = Table(show_header=True, header_style="bold")

@@ -13,7 +13,7 @@ from typing import Final
 from hulansiao.core.ids import sha256_hex
 from hulansiao.core.models import EngineId, Finding, ImageRegionAnchor, MediaItem
 from hulansiao.core.router import LocatorKind, Target
-from hulansiao.core.text import truncate
+from hulansiao.core.text import counted, truncate
 from hulansiao.engines.base import (
     AuditDocument,
     AuditMaterial,
@@ -105,22 +105,18 @@ def report_media(post: Post, findings: tuple[Finding, ...]) -> tuple[MediaItem, 
 def inventory(post: Post, registry: Registry) -> str:
     with_ocr = sum(1 for still in post.stills if still.tokens is not None)
     parts = [
-        f"{post.source}: {_count(len(post.text), 'character')} of text",
-        _count(len(post.captions), "caption"),
-        f"{_count(len(post.stills), 'image')} ({with_ocr} read by OCR)",
+        f"{post.source}: {counted(len(post.text), 'character')} of text",
+        counted(len(post.captions), "caption"),
+        f"{counted(len(post.stills), 'image')} ({with_ocr} read by OCR)",
     ]
     for clip in post.clips:
         read = sum(1 for frame in clip.frames if frame.tokens is not None)
-        sampled = _count(len(clip.frames), "sampled frame")
+        sampled = counted(len(clip.frames), "sampled frame")
         parts.append(f"{sampled} of {clip.name} ({read} read by OCR)")
     parts.append(
         f"AI tool registry as of {registry.as_of.isoformat()} ({len(registry.entries)} tools)"
     )
     return "Inspected " + ", ".join(parts) + "."
-
-
-def _count(number: int, noun: str) -> str:
-    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
 def material(post: Post, media: tuple[MediaItem, ...]) -> AuditMaterial:

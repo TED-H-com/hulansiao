@@ -49,6 +49,7 @@ from hulansiao.core.ports import (
     SystemClock,
 )
 from hulansiao.core.router import Target, route
+from hulansiao.core.text import counted
 from hulansiao.engines import adversarial
 from hulansiao.engines.base import AuditMaterial, Engine, EngineContext, EngineResult, dedupe
 
@@ -280,7 +281,7 @@ class AuditService:
             result = engine.analyze(target, ctx)
         records = [
             *records,
-            _stage(engine_id.value, f"{len(result.findings)} findings", tick),
+            _stage(engine_id.value, counted(len(result.findings), "finding"), tick),
             *result.stages,
         ]
         second = self._adversarial(result, ctx, engine_id, deadline)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from hulansiao.engines.repo_forensics.wording import agree, counted
+from hulansiao.core.text import agree, counted
 
 
 @pytest.mark.parametrize(

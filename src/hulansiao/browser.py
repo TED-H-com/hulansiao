@@ -23,6 +23,7 @@ from hulansiao.core.limits import DEFAULT_LIMITS, MB
 from hulansiao.core.models import AuditReport, EngineId, StageRecord, StageStatus, TargetKind
 from hulansiao.core.ports import Clock, NullProgress, ProgressEvent, ProgressSink, SystemClock
 from hulansiao.core.router import LocatorKind, Target
+from hulansiao.core.text import counted
 from hulansiao.engines.base import EngineContext
 from hulansiao.engines.pptx_forensics import PptxEngine
 from hulansiao.report.html import render_html
@@ -104,7 +105,7 @@ def _audit(data: bytes, name: str, clock: Clock, progress: ProgressCallback | No
         StageRecord(
             name=EngineId.PPTX.value,
             status=StageStatus.RAN,
-            detail=f"{len(result.findings)} findings",
+            detail=counted(len(result.findings), "finding"),
             duration_ms=elapsed_ms,
         ),
         *result.stages,

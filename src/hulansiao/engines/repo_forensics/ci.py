@@ -30,7 +30,7 @@ from hulansiao.core.models import (
     ImpactTier,
     Verdict,
 )
-from hulansiao.core.text import truncate
+from hulansiao.core.text import agree, counted, truncate
 from hulansiao.engines.base import make_finding
 from hulansiao.engines.repo_forensics.commands import Role
 from hulansiao.engines.repo_forensics.layout import is_auxiliary, is_test_path
@@ -45,7 +45,6 @@ from hulansiao.engines.repo_forensics.pipelines import (
 )
 from hulansiao.engines.repo_forensics.shell import Part
 from hulansiao.engines.repo_forensics.snapshot import Snapshot
-from hulansiao.engines.repo_forensics.wording import agree, counted
 
 CAP_ECHO_JOBS: Final = 25
 _CLAIM_FAILS: Final = "Continuous integration fails when the tests fail"

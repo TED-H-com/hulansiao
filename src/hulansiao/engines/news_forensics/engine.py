@@ -25,7 +25,7 @@ from hulansiao.core.errors import (
 from hulansiao.core.models import EngineId, Finding, StageRecord, StageStatus
 from hulansiao.core.options import MBFC_CSV
 from hulansiao.core.router import Target
-from hulansiao.core.text import fold, truncate
+from hulansiao.core.text import counted, fold, truncate
 from hulansiao.engines.base import (
     AuditDocument,
     AuditMaterial,
@@ -144,7 +144,7 @@ class NewsEngine:
         findings.extend(checked)
         notices.extend([*cofacts.notices, *sites.notices, *said])
         stages.extend([*cofacts.stages, *sites.stages])
-        ctx.step("news.done", f"{len(findings)} findings", 1.0)
+        ctx.step("news.done", counted(len(findings), "finding"), 1.0)
         return EngineResult(
             title=article.headline or target.display_name,
             findings=dedupe(findings),
@@ -222,7 +222,7 @@ def source_credibility(
         detail = f"{exc.message}. {exc.hint}".strip()
         notice = f"Source credibility not checked: {truncate(detail, 300)}"
         return [], [notice], StageRecord(name=stage, status=StageStatus.FAILED, detail=exc.message)
-    detail = f"{normalize_host(host)}: {len(findings)} findings"
+    detail = f"{normalize_host(host)}: {counted(len(findings), 'finding')}"
     return findings, notices, StageRecord(name=stage, status=StageStatus.RAN, detail=detail)
 
 

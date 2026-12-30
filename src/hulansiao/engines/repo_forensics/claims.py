@@ -50,7 +50,7 @@ from hulansiao.core.models import (
     ReportLabel,
     Verdict,
 )
-from hulansiao.core.text import split_sentences, truncate
+from hulansiao.core.text import agree, counted, split_sentences, truncate
 from hulansiao.engines.base import make_finding
 from hulansiao.engines.repo_forensics.badges import badge_findings
 from hulansiao.engines.repo_forensics.codeindex import CodeIndex, FileFacts
@@ -72,7 +72,6 @@ from hulansiao.engines.repo_forensics.syntax import (
     FunctionInfo,
 )
 from hulansiao.engines.repo_forensics.tree import RepoFile
-from hulansiao.engines.repo_forensics.wording import agree, counted
 
 #: Claim findings reported; headline claims and unbacked claims come first.
 CAP_CLAIMS: Final = 12

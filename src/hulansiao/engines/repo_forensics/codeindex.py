@@ -18,6 +18,7 @@ from typing import Final
 
 from tree_sitter import Parser
 
+from hulansiao.core.text import agree, counted
 from hulansiao.engines.repo_forensics.imports import ImportRef, python_imports, script_imports
 from hulansiao.engines.repo_forensics.jsast import analyze_script
 from hulansiao.engines.repo_forensics.layout import is_test_path, language_of
@@ -38,7 +39,6 @@ from hulansiao.engines.repo_forensics.testsuite import (
     analyze_script_tests,
 )
 from hulansiao.engines.repo_forensics.tree import RepoFile, RepoTree
-from hulansiao.engines.repo_forensics.wording import agree, counted
 
 INDEX_BUDGET_S: Final = 120.0
 _HEADER_LINES: Final = 10

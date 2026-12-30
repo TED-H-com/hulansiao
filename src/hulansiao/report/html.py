@@ -13,6 +13,7 @@ from hulansiao.core.models import (
     MediaItem,
     Severity,
 )
+from hulansiao.core.text import counted
 from hulansiao.report.anchors import describe, quote_of
 from hulansiao.report.labels import (
     BAND_COLORS,
@@ -186,6 +187,7 @@ def render_html(report: AuditReport) -> str:
         for s in report.stages
     )
     sha = f" · SHA-256 {escape(report.target.sha256[:16])}…" if report.target.sha256 else ""
+    tally = counted(len(report.findings), "finding")
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -198,7 +200,7 @@ def render_html(report: AuditReport) -> str:
         f"{report.finished_at:%Y-%m-%d %H:%M} UTC{sha}</p>"
         f'<section class="summary">{_gauge(report.score.value, color)}<div>'
         f'<p class="band" style="color:{color}">{escape(band_en)} · {escape(band_zh)}</p>'
-        f'<p class="labels">{len(report.findings)} findings · raw score {report.score.raw:.1f}</p>'
+        f'<p class="labels">{tally} · raw score {report.score.raw:.1f}</p>'
         f'<ul class="counts">{count_pills}</ul>{floors}{labels}</div></section>'
         + (f'<section><h2 class="section">Notices</h2>{notices}</section>' if notices else "")
         + f'<section><h2 class="section">Findings 發現</h2>{cards}</section>'

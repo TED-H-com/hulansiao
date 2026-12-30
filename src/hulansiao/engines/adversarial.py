@@ -49,7 +49,7 @@ from hulansiao.core.models import (
     Verdict,
 )
 from hulansiao.core.ports import LLMClient, LLMMessage, LLMRequest
-from hulansiao.core.text import truncate
+from hulansiao.core.text import counted, truncate
 from hulansiao.engines.base import AuditDocument, AuditMaterial, EngineContext, make_finding
 
 STAGE: Final = "adversarial_llm"
@@ -704,8 +704,8 @@ def review(
     notices.append(_summary(run, requests))
     kept = tuple(run.kept.values())
     detail = (
-        f"{llm.provider} {llm.model} as {persona.name}: {_plural(len(kept), 'finding')}, "
-        f"{_plural(len(run.challenges), 'challenge')}, {sum(run.dropped.values())} dropped, "
+        f"{llm.provider} {llm.model} as {persona.name}: {counted(len(kept), 'finding')}, "
+        f"{counted(len(run.challenges), 'challenge')}, {sum(run.dropped.values())} dropped, "
         f"{requests} of {len(sent)} requests"
     )
     return Review(findings=kept, notices=tuple(notices), detail=detail)
@@ -821,18 +821,14 @@ def _challenge(
 def _summary(run: _Run, requests: int) -> str:
     text = (
         f"LLM review ({run.llm.provider} {run.llm.model}, {run.persona.name}): "
-        f"{_plural(requests, 'request')}, {_plural(run.returned, 'item')} returned, "
+        f"{counted(requests, 'request')}, {counted(run.returned, 'item')} returned, "
         f"{len(run.kept)} kept as probabilistic findings (confidence at most "
-        f"{MAX_CONFIDENCE}), {_plural(len(run.challenges), 'challenge')}"
+        f"{MAX_CONFIDENCE}), {counted(len(run.challenges), 'challenge')}"
     )
     if run.dropped:
         reasons = ", ".join(f"{reason} ({count})" for reason, count in run.dropped.most_common())
         text += f"; dropped: {reasons}"
     return text + ". LLM findings need human review."
-
-
-def _plural(count: int, noun: str) -> str:
-    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
 # --------------------------------------------------------------------------- interrogation

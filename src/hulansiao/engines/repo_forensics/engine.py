@@ -12,7 +12,7 @@ from typing import Final
 from hulansiao.core.errors import InputError
 from hulansiao.core.models import EngineId, Finding, StageRecord, StageStatus
 from hulansiao.core.router import Target
-from hulansiao.core.text import truncate
+from hulansiao.core.text import agree, counted, truncate
 from hulansiao.engines.base import (
     AuditDocument,
     AuditMaterial,
@@ -31,7 +31,6 @@ from hulansiao.engines.repo_forensics.reach import reach_findings
 from hulansiao.engines.repo_forensics.smells import code_findings
 from hulansiao.engines.repo_forensics.snapshot import GIT_LOG_DOCUMENT, LISTING_DOCUMENT, Snapshot
 from hulansiao.engines.repo_forensics.tree import SkipReason, walk_repo
-from hulansiao.engines.repo_forensics.wording import agree, counted
 
 CLONE_DIR: Final = "repo"
 _SKIP_WORDS: Final = {

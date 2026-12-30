@@ -25,6 +25,7 @@ from hulansiao.core.models import (
     ImpactTier,
     Verdict,
 )
+from hulansiao.core.text import agree, counted
 from hulansiao.engines.base import make_finding
 from hulansiao.engines.repo_forensics.layout import (
     ci_system,
@@ -35,7 +36,6 @@ from hulansiao.engines.repo_forensics.layout import (
 from hulansiao.engines.repo_forensics.markdown import parse_markdown
 from hulansiao.engines.repo_forensics.snapshot import Snapshot
 from hulansiao.engines.repo_forensics.tree import RepoFile
-from hulansiao.engines.repo_forensics.wording import agree, counted
 
 MIN_HISTORY_COMMITS: Final = 10
 MIN_HISTORY_DAYS: Final = 14

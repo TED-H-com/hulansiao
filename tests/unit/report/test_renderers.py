@@ -317,3 +317,13 @@ def test_every_anchor_kind_has_a_location(anchor: EvidenceAnchor, text: str, quo
 )
 def test_short_citation(anchor: EvidenceAnchor, expected: str) -> None:
     assert short_citation(anchor) == expected
+
+
+def test_one_finding_is_counted_in_the_singular(tmp_path: Path) -> None:
+    path = tmp_path / "deck.pptx"
+    path.write_bytes(build_deck(numbered(20, skip=range(16, 20))))
+    report = AuditService(clock=FixedClock(AT)).audit(str(path))
+    assert len(report.findings) == 1
+    assert '<p class="labels">1 finding · raw score' in render_html(report)
+    (stage,) = [s for s in report.stages if s.name == report.engine.value]
+    assert stage.detail == "1 finding"
