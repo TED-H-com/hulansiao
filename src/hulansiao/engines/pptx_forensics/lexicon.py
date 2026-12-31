@@ -21,6 +21,7 @@ class Metric(StrEnum):
     GMV = "gmv"
     SAME_STORE_SALES = "same_store_sales"
     GROSS_MARGIN = "gross_margin"
+    STORE_MARGIN = "store_margin"
     GROSS_PROFIT = "gross_profit"
     NET_INCOME = "net_income"
     EBITDA = "ebitda"
@@ -43,6 +44,7 @@ METRIC_LABELS: Final[dict[Metric, str]] = {
     Metric.GMV: "GMV",
     Metric.SAME_STORE_SALES: "same-store sales",
     Metric.GROSS_MARGIN: "gross margin",
+    Metric.STORE_MARGIN: "store-level profit margin",
     Metric.GROSS_PROFIT: "gross profit",
     Metric.NET_INCOME: "net income",
     Metric.EBITDA: "EBITDA",
@@ -78,7 +80,7 @@ MONEY_METRICS: Final = frozenset(
     }
 )
 #: Metrics that are themselves ratios, so a percentage is their level, not a change.
-RATIO_METRICS: Final = frozenset({Metric.GROSS_MARGIN, Metric.REPEAT_RATE})
+RATIO_METRICS: Final = frozenset({Metric.GROSS_MARGIN, Metric.STORE_MARGIN, Metric.REPEAT_RATE})
 #: Terms whose amount is a loss: the value is recorded as negative net income.
 LOSS_TERMS: Final = frozenset(
     {"虧損", "淨損", "淨虧損", "net loss", "net losses", "loss", "losses"}
@@ -132,6 +134,14 @@ METRIC_TERMS: Final[dict[Metric, tuple[str, ...]]] = {
         "topline",
     ),
     Metric.GROSS_MARGIN: ("毛利率", "gross margin", "gross margins"),
+    Metric.STORE_MARGIN: (
+        "店端利潤率",
+        "店端獲利率",
+        "門市利潤率",
+        "單店利潤率",
+        "store-level profit margin",
+        "store-level margin",
+    ),
     Metric.GROSS_PROFIT: ("毛利", "gross profit"),
     Metric.NET_INCOME: (
         "稅後淨利",

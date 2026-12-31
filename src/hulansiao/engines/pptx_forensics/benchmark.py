@@ -8,6 +8,7 @@ stated figures (same slide, same metric, same cadence); a ratio the slide states
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from collections.abc import Collection
 from decimal import Decimal
@@ -27,6 +28,7 @@ from hulansiao.engines.pptx_forensics.facts import (
     slide_name,
 )
 from hulansiao.engines.pptx_forensics.lexicon import METRIC_LABELS
+from hulansiao.engines.pptx_forensics.store_models import model_findings
 
 BENCHMARK: Final = "pptx.benchmark"
 #: A unit target at least this multiple of the cited reference is reported.
@@ -54,10 +56,15 @@ def _is_reference(fact: Fact, listed: Collection[str]) -> bool:
     return fact.modality is Modality.ACTUAL and fact.entity is not None and fact.entity in listed
 
 
+_AMOUNT_RANGE = re.compile(
+    r"\d\s*(?:[萬億千]元?|元)?\s*(?:至|到|[-–—~～])\s*\d[\d,.]*\s*[萬億千元]"
+)
+
+
 def benchmark_findings(deck: Deck, facts: FactTable) -> list[Finding]:
     by_slide: dict[int, list[Fact]] = defaultdict(list)
     for fact in facts.facts:
-        if fact.shown:
+        if fact.shown and not _AMOUNT_RANGE.search(fact.context):
             by_slide[fact.slide_index].append(fact)
     listed = frozenset(facts.entities)
     findings: list[Finding] = []
@@ -90,6 +97,7 @@ def benchmark_findings(deck: Deck, facts: FactTable) -> list[Finding]:
             findings.append(
                 _finding(deck, index, target, reference, ratio=ratio, multiple=multiple)
             )
+    findings.extend(model_findings(deck, detector=BENCHMARK, threshold=INFLATION_RATIO))
     return findings
 
 

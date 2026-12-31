@@ -36,7 +36,7 @@ from hulansiao.engines.pptx_forensics.charts import (
     parse_ref,
     readable_number,
 )
-from hulansiao.engines.pptx_forensics.deck import ChartRef, Deck, Slide, Table
+from hulansiao.engines.pptx_forensics.deck import ChartRef, Deck, Paragraph, Slide, Table, TextBlock
 from hulansiao.engines.pptx_forensics.lexicon import (
     ASSERTIONS,
     CUES,
@@ -458,6 +458,15 @@ _CJK: Final = re.compile(r"[㐀-鿿]")
 _STORE_COUNTERS: Final = frozenset({"店", "門市", "store", "stores", "outlets", "outlet"})
 _PLACE_COUNTERS: Final = frozenset({"家", "間"})
 _STORE_WORD: Final = re.compile(r"\s*(?:店|門市|門店|分店|據點|店舖|stores?|outlets?|locations?)")
+# A launch, promotion or sales comparison can cover just a subset of the stores.
+_STORE_EVENT: Final = re.compile(
+    r"(?:啟動|改裝|改版|試辦|試行|導入)\s*(?:[㐀-鿿]{1,4}[區市縣部])?\s*$"
+)
+_STORE_SAMPLE: Final = re.compile(
+    r"\s*(?:[的之]\s*)?(?:合計|合併|平均|加總|營收|營業額|銷售|業績|交易額|損益|利潤|"
+    r"績效|表現|(?:營運|經營)(?:表現|成果|數據|指標|概況)|"
+    r"改推|推出|改版|改裝|試辦|試行|導入|參與|上線)"
+)
 _PEOPLE_COUNTERS: Final = frozenset({"人", "位", "名", "people", "users", "employees", "staff"})
 _COUNT_METRICS: Final = frozenset(
     {Metric.STORES, Metric.MEMBERS, Metric.CUSTOMERS, Metric.ORDERS, Metric.HEADCOUNT}
@@ -1088,11 +1097,16 @@ def _store_count(text: str, quantity: Quantity, near: Metric | None) -> bool:
     counter = (quantity.counter or "").lower()
     if quantity.unit is not QuantityUnit.COUNT:
         return False
-    if counter in _STORE_COUNTERS:
-        return True
+    end = quantity.end
     if counter in _PLACE_COUNTERS:
-        return near is Metric.STORES or _STORE_WORD.match(text, quantity.end) is not None
-    return False
+        word = _STORE_WORD.match(text, end)
+        if word is None:
+            return near is Metric.STORES
+        end = word.end()
+    elif counter not in _STORE_COUNTERS:
+        return False
+    before = text[max(0, quantity.start - 16) : quantity.start]
+    return _STORE_SAMPLE.match(text, end) is None and _STORE_EVENT.search(before) is None
 
 
 def _foreign_counter(counter: str, metric: Metric | None) -> bool:
@@ -1121,6 +1135,19 @@ def _period_for(analysis: _Analysis, quantity: Quantity) -> FactPeriod | None:
     after = [p for p in own if p.start >= quantity.end]
     chosen = before[-1] if before else (after[0] if after else None)
     period = chosen.period if chosen else analysis.carried_period(clause, quantity.start)
+    # A single KPI often prints its measurement window in parentheses next to the label.
+    # Exclude comparisons and explanatory text inside parentheses.
+    if len(analysis.quantities) == 1 and len(analysis.metrics) == 1:
+        windows = [
+            p.period
+            for p in analysis.periods
+            if p.period.window
+            and analysis.clauses[analysis.clause(p.start)].parent == clause
+            and analysis.clause_text(analysis.clause(p.start)).strip("()（）[]【】 ")
+            == p.period.raw.strip()
+        ]
+        if len(windows) == 1 and (period is None or not period.window):
+            period = windows[0]
     if period is None or period.dated:
         return period
     years = [p.period for p in own if p.period.dated and p.period.months == 12]
@@ -1415,6 +1442,7 @@ class _Source:
     visible: bool
     planned: bool
     hint: UnitHint | None
+    paired_quote: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1462,6 +1490,84 @@ def _slide_hint(slide: Slide) -> UnitHint | None:
     return None
 
 
+def _aligned(a: TextBlock, b: TextBlock) -> bool:
+    """Two nearby boxes in the same coordinate space, stacked or side by side."""
+    if a.xpath.rpartition("/")[0] != b.xpath.rpartition("/")[0]:
+        return False
+    if a.x is None or b.x is None or a.y is None or b.y is None:
+        return False
+    if not (a.cx and b.cx and a.cy and b.cy):
+        return False
+    width, height = min(a.cx, b.cx), min(a.cy, b.cy)
+    dx = abs((2 * a.x + a.cx) - (2 * b.x + b.cx))
+    dy = abs((2 * a.y + a.cy) - (2 * b.y + b.cy))
+    x_gap, y_gap = dx - a.cx - b.cx, dy - a.cy - b.cy
+    # Distances are twice the center offset or gap, in slide units.
+    return (dx <= width // 2 and 0 <= y_gap <= 2 * height) or (
+        dy <= height // 2 and 0 <= x_gap <= 2 * height
+    )
+
+
+def _split_figures(slide: Slide) -> dict[str, Paragraph]:
+    """Link a standalone figure to its label when both have exactly one possible partner.
+
+    In a PowerPoint text box or extracted PDF, consider only consecutive lines. Separate
+    PowerPoint shapes must be aligned, as their order in the XML is the drawing order.
+    """
+    lines: list[tuple[TextBlock, Paragraph]] = []
+    for block in slide.content_blocks:
+        if block.in_table or block.placeholder in {"title", "ctrTitle"}:
+            continue
+        for paragraph in block.paragraphs:
+            if len(lines) >= 256:  # bound pair comparisons on dense pages
+                return {}
+            # A soft line break in PowerPoint keeps both lines in one paragraph.
+            if len(paragraph.text) <= 80 and paragraph.text.count("\n") == 1:
+                lines.extend(
+                    (block, Paragraph(line, paragraph.xpath)) for line in paragraph.text.split("\n")
+                )
+            else:
+                lines.append((block, paragraph))
+    if len(lines) < 2:
+        return {}
+    values, labels = [], []
+    for index, (_, paragraph) in enumerate(lines):
+        text = paragraph.text.strip()
+        if not text or len(paragraph.text) > 80 or "\n" in text:
+            continue
+        quantities = parse_quantities(text)
+        if len(quantities) == 1 and quantities[0].raw.strip() == text:
+            if quantities[0].unit is not QuantityUnit.PLAIN:
+                values.append(index)
+        elif not quantities:
+            metrics = METRICS.find(text)
+            if len(metrics) == 1 and not ASSERTIONS.find(text):
+                labels.append(index)
+    pairs: dict[int, list[int]] = {}
+    xml = slide.part.endswith(".xml")
+    for value in values:
+        a, _ = lines[value]
+        for label in labels:
+            b, _ = lines[label]
+            if a is b or not xml:
+                if abs(value - label) != 1:
+                    continue
+            elif "\n" in a.text or "\n" in b.text or not _aligned(a, b):
+                continue
+            pairs.setdefault(value, []).append(label)
+            pairs.setdefault(label, []).append(value)
+    result: dict[str, Paragraph] = {}
+    for value in values:
+        partners = pairs.get(value, [])
+        if len(partners) != 1 or len(pairs[partners[0]]) != 1:
+            continue
+        first, second = sorted([value, partners[0]])
+        p, q = lines[first][1], lines[second][1]
+        path = f"{p.xpath} | {q.xpath}" if xml and p.xpath != q.xpath else p.xpath
+        result[lines[value][1].xpath] = Paragraph(f"{p.text}\n{q.text}", path)
+    return result
+
+
 class _Extractor:
     def __init__(self, deck: Deck, today: date) -> None:
         self.deck = deck
@@ -1492,6 +1598,7 @@ class _Extractor:
         title = slide.title
         planned = has_cue(title, Cue.TARGET) and not has_cue(title, Cue.CORRECTION)
         hint = _slide_hint(slide)
+        paired = _split_figures(slide)
         for block in slide.content_blocks:
             if block.table is not None:
                 source = _Source(
@@ -1517,7 +1624,12 @@ class _Extractor:
                     planned,
                     hint,
                 )
-                self.text(paragraph.text, source)
+                pair = paired.get(paragraph.xpath)
+                if pair:
+                    source = replace(source, xpath=pair.xpath, paired_quote=pair.text)
+                    self.text(pair.text.replace("\n", " "), source)
+                else:
+                    self.text(paragraph.text, source)
         for chart in slide.charts:
             self.chart(slide, chart, hint)
         if slide.notes_part:
@@ -1552,7 +1664,7 @@ class _Extractor:
         return SlideAnchor(
             slide_index=source.slide.index,
             part=source.part,
-            quote=quote,
+            quote=source.paired_quote or quote,
             xpath=source.xpath or None,
             printed_number=printed.raw if printed is not None else None,
         )

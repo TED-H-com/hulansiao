@@ -9,6 +9,7 @@ recomputes how much of the latest year comes from the comparable store and from 
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from decimal import Decimal
 from typing import Final
@@ -25,8 +26,9 @@ from hulansiao.core.models import (
     TableCellAnchor,
     Verdict,
 )
+from hulansiao.core.numbers import normalize_width
 from hulansiao.engines.base import make_finding
-from hulansiao.engines.pptx_forensics.deck import Deck
+from hulansiao.engines.pptx_forensics.deck import Deck, Slide
 from hulansiao.engines.pptx_forensics.dual_track import representative
 from hulansiao.engines.pptx_forensics.facts import (
     Aspect,
@@ -41,7 +43,7 @@ from hulansiao.engines.pptx_forensics.facts import (
     slide_name,
     where,
 )
-from hulansiao.engines.pptx_forensics.lexicon import METRIC_LABELS, Metric
+from hulansiao.engines.pptx_forensics.lexicon import METRIC_LABELS, Cue, Metric, has_cue
 
 SAME_STORE: Final = "pptx.same_store"
 GROWTH_METRICS: Final = frozenset({Metric.REVENUE, Metric.GMV})
@@ -70,12 +72,13 @@ def _when(fact: Fact) -> PeriodKey:
 
 
 def same_store_findings(deck: Deck, facts: FactTable) -> list[Finding]:
+    findings = [f for slide in deck.slides if (f := _monthly_drop(slide)) is not None]
     actual = [f for f in facts.facts if f.modality is Modality.ACTUAL]
     same_store = [
         f for f in actual if f.metric is Metric.SAME_STORE_SALES and f.aspect is Aspect.CHANGE
     ]
     if not any(f.value < 0 for f in same_store):
-        return []
+        return findings
     growth = [
         f
         for f in actual
@@ -95,7 +98,6 @@ def same_store_findings(deck: Deck, facts: FactTable) -> list[Finding]:
         for f in actual
         if f.shown and f.metric in GROWTH_METRICS and f.aspect is Aspect.LEVEL and _plain(f)
     ]
-    findings: list[Finding] = []
     reported: set[tuple[Metric, int | None]] = set()
     ranked = sorted(growth, key=lambda f: (_year(f) is None, f.slide_index, f.block))
     for claim in ranked:
@@ -270,3 +272,94 @@ def _finding(
         trace=trace,
         key=f"{claim.metric.value}|{_year(claim) or _year(after)}",
     )
+
+
+# The notes can state both a combined growth rate and a change in one monthly
+# average without giving periods for the latter. Never infer a same-store YoY rate.
+_PERCENT = r"\s*\+?(\d{1,5}(?:\.\d{1,4})?)\s*%(?=\s*(?:$|[。.,;、)]))"
+_GROWTH = re.compile(r"(?:交易額|營業額|營收)\s*年增率?" + _PERCENT)
+_MONTHLY_DROP = re.compile(
+    r"月平?均(?:營收|交易額|營業額)?\s*(?:由|從)\s*(\d{1,9}(?:\.\d{1,4})?)\s*萬元?"
+    r"\s*(?:降至|降為|跌至)\s*(\d{1,9}(?:\.\d{1,4})?)\s*萬元?"
+    r"\s*[,、;]\s*[兩二三四五六七八九十數多\d]{1,3}家?(?:店|門店|門市)合計"
+    r"(?:交易額|營業額|營收)?仍?年增率?" + _PERCENT
+)
+
+
+def _store_context(text: str, start: int) -> bool:
+    # Require a recent opening and an identifiable store or sales metric. A
+    # monthly decline in costs, rent or losses is not evidence of lower sales.
+    context = text[:start].rsplit("。", 1)[-1]
+    if not re.search(r"開幕|開店|展店|增設", context):
+        return False
+    if has_cue(context, Cue.TARGET) or re.search(r"尚未|未曾|並未|未開|未展|沒有|假設|若", context):
+        return False
+    prior, _, subject = context.rpartition(",")
+    subject = subject.strip()
+    if re.search(r"成本|費用|虧損|租金|支出|人事|毛利|淨利|損失|利潤", subject):
+        return False
+    return (
+        subject.endswith(("店", "門市", "營收", "交易額", "營業額"))
+        or bool(re.match(r"月平?均(?:營收|交易額|營業額)", text[start:]))
+        or (2 <= len(subject) <= 16 and subject in prior)
+    )
+
+
+def _monthly_drop(slide: Slide) -> Finding | None:
+    if slide.hidden or not slide.notes_part or has_cue(slide.title, Cue.TARGET):
+        return None
+    claims = {}
+    for block in slide.content_blocks:
+        for p in block.paragraphs:
+            if not has_cue(p.text, Cue.TARGET):
+                for growth in _GROWTH.finditer(normalize_width(p.text)):
+                    if Decimal(growth[1]) > 0:
+                        claims[Decimal(growth[1])] = p
+    if not claims:
+        return None
+    for block in slide.notes_content_blocks:
+        for p in block.paragraphs:
+            text = normalize_width(p.text)
+            drop = _MONTHLY_DROP.search(text)
+            if not drop or not _store_context(text, drop.start()):
+                continue
+            before, after, combined = map(Decimal, drop.groups())
+            claim = claims.get(combined)
+            if claim is None or after >= before:
+                continue
+            change = (after / before - 1) * 100
+            shown = SlideAnchor(
+                slide_index=slide.index, part=slide.part, xpath=claim.xpath, quote=claim.text
+            )
+            note = SlideAnchor(
+                slide_index=slide.index, part=slide.notes_part, xpath=p.xpath, quote=p.text
+            )
+            return make_finding(
+                engine=EngineId.PPTX,
+                detector=SAME_STORE,
+                title=f"Slide {slide.index} reports {combined}% combined growth while the "
+                f"notes show a monthly average down {plain_number(-change, 1)}%",
+                claim_text=claim.text,
+                impact=ImpactTier.QUANTITATIVE_METRIC,
+                verdict=Verdict.CHERRY_PICKED,
+                basis=Basis.DETERMINISTIC,
+                confidence=0.8,
+                explanation=(
+                    f"The speaker notes describe a store opening and repeat the {combined}% "
+                    f"year-over-year growth for the combined stores. They also report a monthly "
+                    f"average falling from {before} 萬 to {after} 萬. Both can be true. "
+                    "The percentage decline compares these two amounts only. Check the periods "
+                    "and request sales for the same stores over matching months."
+                ),
+                evidence=[shown, note],
+                claim_anchors=[shown],
+                tags=[FindingTag.SAME_STORE_ILLUSION],
+                trace={
+                    "growth": decimal_text(combined),
+                    "monthly_before": decimal_text(before * 10000),
+                    "monthly_after": decimal_text(after * 10000),
+                    "monthly_change_percent": float(rounded(change, 1)),
+                },
+                key=f"monthly|{slide.index}",
+            )
+    return None
