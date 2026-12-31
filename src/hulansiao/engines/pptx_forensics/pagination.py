@@ -1,10 +1,7 @@
-"""Deleted-slide ghost detector.
+"""Find gaps in printed page numbers and hidden slides.
 
-Typed page numbers ("15", "p. 15", "第 15 頁") are static text: deleting slides does not
-renumber them. A jump 15 -> 20 between adjacent slides therefore shows that pages 16-19 were
-removed after the deck was numbered. Slide-number fields (<a:fld type="slidenum">) are
-recomputed by PowerPoint, so they are ignored here. Hidden slides (p:sld/@show="0") stay in
-the file but are skipped in a slideshow; they are reported as withheld content.
+Printed numbers can skip after edits or when the author changes the numbering scheme.
+PowerPoint recomputes slide-number fields, so their cached values are ignored here.
 """
 
 from __future__ import annotations
@@ -117,12 +114,10 @@ def pagination_findings(deck: Deck) -> list[Finding]:
                 basis=Basis.DETERMINISTIC,
                 confidence=confidence,
                 explanation=(
-                    f"The page numbers on these slides are typed text, which PowerPoint does not "
-                    f"renumber when slides are deleted. {pages.capitalize()} existed when the deck "
-                    f"was numbered and are not in this file. "
-                    f"{numbering.consistent_steps} of {numbering.steps} other steps in the "
-                    f"numbering are regular. Ask for the missing pages before relying on the "
-                    f"slides around them."
+                    f"The printed sequence skips {pages}. "
+                    f"{numbering.consistent_steps} of {numbering.steps} steps in the numbering "
+                    "match the physical order. Check whether pages are absent or the numbering "
+                    "scheme changed before relying on the surrounding slides."
                 ),
                 evidence=[_page_anchor(gap.before, a), _page_anchor(gap.after, b)],
                 claim_anchors=[_page_anchor(gap.before, a)],

@@ -20,6 +20,7 @@ from lxml import etree
 from hulansiao.core.errors import InputError
 from hulansiao.core.ids import sha256_hex
 from hulansiao.core.limits import DEFAULT_LIMITS, Limits
+from hulansiao.core.numbers import normalize_width
 from hulansiao.core.xmlsafe import parse_xml
 from hulansiao.core.zipsafe import SafeZip
 from hulansiao.engines.pptx_forensics.charts import ChartData, parse_chart
@@ -53,10 +54,30 @@ MAX_WORKBOOKS: Final = 64
 NON_CONTENT_PLACEHOLDERS: Final = frozenset({"sldNum", "sldImg", "dt", "hdr", "ftr"})
 
 _PAGE_NUMBER = re.compile(
-    r"^\s*(?:[-–—]\s*)?(?:p(?:age)?\.?\s*|第\s*|頁\s*)?(\d{1,3})(?:\s*頁)?(?:\s*/\s*\d{1,3})?(?:\s*[-–—])?\s*$",
+    r"(?P<dash>[-–—]\s*)?(?P<prefix>p(?:age)?\.?|第|頁)?\s*(?P<page>[0-9]{1,3})"
+    r"(?:\s*(?P<suffix>頁))?(?:\s*(?:/\s*(?:共\s*)?|of\s+|共\s*)"
+    r"(?P<total>[0-9]{1,3})(?:\s*頁)?)?(?(dash)\s*[-–—])",
     re.IGNORECASE,
 )
-_FOOTER_TRAILING_NUMBER = re.compile(r"[|｜·•]\s*(\d{1,3})\s*$")
+_FOOTER_DIVIDER = re.compile(r"[|·•]")
+
+
+def printed_page_value(text: str, *, explicit: bool = False) -> int | None:
+    """Parse a printed page label, possibly after a divider in a running footer.
+
+    Require a page word when the layout cannot distinguish a page number from a count.
+    Keep any total as a sanity check only.
+    """
+    if len(text) > 200 or "\n" in text:
+        return None
+    label = _FOOTER_DIVIDER.split(normalize_width(text))[-1].strip()
+    match = _PAGE_NUMBER.fullmatch(label)
+    if match is None or (explicit and not (match["prefix"] or match["suffix"])):
+        return None
+    page = int(match["page"])
+    if page == 0 or (match["total"] and int(match["total"]) < page):
+        return None
+    return page
 
 
 @dataclass(frozen=True)
@@ -284,7 +305,7 @@ class _Reader:
         return self.archive.read(part).decode("utf-8", errors="replace")
 
     def rels(self, part: str) -> dict[str, tuple[str, str]]:
-        """Relationship id -> (type suffix, absolute target part or external URL)."""
+        """Relationship id -> (type suffix, internal package part)."""
         folder, base = posixpath.split(part)
         rels_part = posixpath.join(folder, "_rels", base + ".rels")
         if not self.archive.has(rels_part):
@@ -297,10 +318,12 @@ class _Reader:
             rid = rel.get("Id") or ""
             rtype = (rel.get("Type") or "").rsplit("/", 1)[-1]
             target = rel.get("Target") or ""
-            if rel.get("TargetMode") == "External":
-                out[rid] = (rtype, target)
-            else:
-                out[rid] = (rtype, posixpath.normpath(posixpath.join(folder, target)))
+            if rel.get("TargetMode") == "External" or target.startswith("//"):
+                continue
+            # OPC permits package-root references like /ppt/slides/slide1.xml.
+            # ZIP member names never include that initial slash.
+            path = target[1:] if target.startswith("/") else posixpath.join(folder, target)
+            out[rid] = (rtype, posixpath.normpath(path))
         return out
 
     def deck(self, digest: str, size: int) -> Deck:
@@ -314,6 +337,15 @@ class _Reader:
             rel = pres_rels.get(sld_id.get(_R_ID) or "")
             if rel and rel[0] == "slide" and self.archive.has(rel[1]):
                 slide_parts.append((rel[1], _int(sld_id.get("id"))))
+            else:
+                # Skipping a broken link would renumber subsequent evidence and
+                # could manufacture a gap between consecutive printed pages.
+                raise InputError(
+                    f"Cannot read slide {len(slide_parts) + 1} from the presentation. "
+                    "Re-export the deck."
+                )
+        if not slide_parts:
+            raise InputError("The presentation has no readable slides. Re-export the deck.")
         slides = [
             self.slide(i, part, sid, width, height)
             for i, (part, sid) in enumerate(slide_parts, start=1)
@@ -736,32 +768,29 @@ def _pictures(
 def _printed_number(blocks: tuple[TextBlock, ...], width: int, height: int) -> PrintedNumber | None:
     """Find the page number a reader sees on the slide, if any.
 
-    Static text in a small box near the top or bottom edge (or a slide-number / footer
-    placeholder) that is only a 1-3 digit number. Slide-number fields are recorded as
-    "field_cache": PowerPoint recomputes them, so they cannot reveal deleted slides.
+    Look near the top or bottom edge and in slide-number or footer placeholders. Require
+    a page label for wide boxes. PowerPoint recomputes fields, so mark cached numbers.
     """
     candidates: list[tuple[int, PrintedNumber]] = []
     for block in blocks:
         text = block.text.strip()
         if not text or "\n" in text or block.in_table:
             continue
-        match = _PAGE_NUMBER.match(text) or _FOOTER_TRAILING_NUMBER.search(text)
-        if match is None:
+        value = printed_page_value(text)
+        if value is None:
             continue
-        value = int(match.group(1))
         near_edge = False
-        small = True
+        narrow = block.cx is None or block.cx <= 0.5 * width
         if block.y is not None and block.cy is not None:
-            near_edge = block.y + block.cy >= 0.85 * height or block.y <= 0.08 * height
-            small = block.cy <= 0.15 * height
-        if block.x is not None and block.cx is not None:
-            small = small and block.cx <= 0.5 * width
+            near_edge = block.cy <= 0.15 * height and (
+                block.y + block.cy >= 0.85 * height or block.y <= 0.08 * height
+            )
         rank = 0
         if block.placeholder == "sldNum":
             rank = 3
-        elif block.placeholder == "ftr" and near_edge:
+        elif block.placeholder == "ftr" and (near_edge or block.y is None):
             rank = 2
-        elif near_edge and small:
+        elif near_edge and (narrow or printed_page_value(text, explicit=True) is not None):
             rank = 1
         if rank == 0:
             continue

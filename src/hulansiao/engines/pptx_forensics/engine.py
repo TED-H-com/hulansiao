@@ -125,6 +125,7 @@ class PptxEngine:
         labels = (ReportLabel.FINANCIAL_DECK,) if is_financial(deck) else ()
         notices = [inventory(deck), fact_summary(facts)]
         notices.extend(metadata_notices(deck, ctx.clock.today()))
+        notices.extend(_coverage(deck))
         notices.extend(deck.problems)
         return EngineResult(
             title=deck.title or name,
@@ -212,3 +213,32 @@ def material(deck: Deck, facts: FactTable) -> AuditMaterial:
             "numbers that change between slides, short sampling windows and inflated benchmarks."
         ),
     )
+
+
+def _coverage(deck: Deck) -> list[str]:
+    notices = []
+    sparse = [s.index for s in deck.slides if not s.text.strip() and s.pictures]
+    if sparse:
+        notices.append(
+            "Image-only slides "
+            + ", ".join(map(str, sparse[:20]))
+            + " have no readable slide text. Use OCR before relying on the results."
+        )
+    jumps = []
+    for first, second in zip(deck.slides, deck.slides[1:], strict=False):
+        left, right = first.printed_number, second.printed_number
+        if (
+            left
+            and right
+            and left.source == right.source == "field_cache"
+            and right.value > left.value + 1
+        ):
+            jumps.append(f"slides {first.index}–{second.index} ({left.value} → {right.value})")
+    if jumps:
+        notices.append(
+            "Cached slide-number fields jump at "
+            + ", ".join(jumps[:20])
+            + ". PowerPoint can recalculate these fields. Check the source version "
+            "before assuming that any pages are missing."
+        )
+    return notices
