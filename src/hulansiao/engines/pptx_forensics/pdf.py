@@ -1,0 +1,208 @@
+"""Investment presentation PDFs. Preserve page breaks, printed numbers and text offsets."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from itertools import pairwise
+from typing import ClassVar
+
+from hulansiao.core.errors import InputError, LimitExceededError
+from hulansiao.core.models import EvidenceAnchor, Finding, SlideAnchor, TextSpanAnchor
+from hulansiao.engines.pdf import PdfPages, page_list
+from hulansiao.engines.pptx_forensics.deck import (
+    Deck,
+    Paragraph,
+    PrintedNumber,
+    Slide,
+    TextBlock,
+    printed_page_value,
+)
+
+_PITCH = re.compile(
+    r"\b(?:pitch\s*deck|investor\s+(?:presentation|deck|briefing|update)|investment\s+"
+    r"(?:proposal|presentation|deck)|fundraising\s+deck)\b"
+    r"|投資(?:簡報|提案|計畫書|說明會)|募資(?:簡報|計畫|提案)|商業計[畫劃]書|營運計畫書|"
+    r"融资路演|商业计划书|投资简报|投資人簡報|法說會",
+    re.IGNORECASE,
+)
+_PLAN = re.compile(r"\b(?:business plan|use of funds)\b", re.IGNORECASE)
+_SCHOLARLY = re.compile(
+    r"^(?:abstract|摘要)(?:\s*[:.\-–—]|$)"
+    r"|^arxiv\s*:",
+    re.IGNORECASE,
+)
+_METRICS = (
+    re.compile(
+        r"營收|營業額|營業收入|营收|交易額|交易额|\b(?:revenue|sales|GMV|ARR|MRR)\b", re.IGNORECASE
+    ),
+    re.compile(
+        r"毛利|淨利|利潤|獲利|損益|利润|现金流|現金流|\b(?:margin|EBITDA|profit|cash flow)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"估值|募資|融資|融资|增資|出資|股權|資金用途|"
+        r"\b(?:valuation|fundraising|funding|equity|series [A-D])\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"門市|門店|加盟|展店|來客數|用戶數|市佔率|\b(?:stores?|users|customers|market share)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"成長|年增|年減|增长|年化|目標|\b(?:growth|target|forecast|year[ -]over[ -]year|YoY)\b",
+        re.IGNORECASE,
+    ),
+)
+
+
+class NoReadableTextError(InputError):
+    code: ClassVar[str] = "no_readable_text"
+
+
+def is_pdf_deck(pages: PdfPages) -> bool:
+    """Route explicit pitches and financial slides, retaining scholarly papers by default."""
+    lines = [line for page in pages.lines for line in page]
+    if pages.encrypted or not lines:
+        return False
+    head = "\n".join([pages.title or "", *lines[:8]])
+    if _PITCH.search(lines[0]) or _PITCH.search(pages.title or ""):
+        return True
+    if any(_SCHOLARLY.match(line) for line in lines):
+        return False
+    if _PITCH.search(head) or _PLAN.search(head):
+        return True
+    text = "\n".join(lines)
+    finance = [bool(pattern.search(text)) for pattern in _METRICS]
+    if not any(finance[:3]) or not re.search(r"\d", text):
+        return False
+    if sum(finance) == 1 and any(
+        line.casefold() in {"references", "bibliography", "works cited", "參考文獻", "参考文献"}
+        for line in lines
+    ):
+        return False
+    landscape = pages.landscape_pages * 2 > len(pages.lines)
+    brief = len(text) <= 1000 * len(pages.lines)
+    return (landscape and brief) or (brief and sum(finance) >= 2) or sum(finance) >= 3
+
+
+@dataclass(frozen=True)
+class PdfDeck:
+    deck: Deck
+    source: PdfPages
+    offsets: dict[tuple[int, str], int]
+    readable_pages: int
+
+    def anchor(self, anchor: EvidenceAnchor) -> EvidenceAnchor:
+        """Use physical PDF page and character offsets in the normalized page text."""
+        if not isinstance(anchor, SlideAnchor):
+            return anchor
+        page = anchor.slide_index
+        lines = self.source.lines[page - 1]
+        start = self.offsets[page, anchor.xpath or ""]
+        text = "\n".join(lines)
+        quote = anchor.quote
+        if not text.startswith(quote, start):
+            # A detector may quote only one clause, or truncate with an ellipsis.
+            line = text[start:].partition("\n")[0]
+            offset = line.find(quote)
+            if offset >= 0 and quote:
+                start += offset
+            else:
+                quote = line
+        return TextSpanAnchor(
+            document=self.source.name, page=page, start=start, end=start + len(quote), quote=quote
+        )
+
+    def locate(self, finding: Finding) -> Finding:
+        claim = finding.claim.model_copy(
+            update={"anchors": tuple(self.anchor(a) for a in finding.claim.anchors)}
+        )
+        return finding.model_copy(
+            update={"claim": claim, "evidence": tuple(self.anchor(a) for a in finding.evidence)}
+        )
+
+
+def read_pdf_deck(pages: PdfPages) -> PdfDeck:
+    if pages.encrypted:
+        raise InputError(pages.notices[0])
+    slides: list[Slide] = []
+    offsets: dict[tuple[int, str], int] = {}
+    blank: list[int] = []
+    inferred = _inferred_edge(pages.lines)
+    for index, lines in enumerate(pages.lines, 1):
+        blocks: list[TextBlock] = []
+        offset = 0
+        for position, line in enumerate(lines):
+            if len(offsets) >= 50_000:
+                raise LimitExceededError("This PDF has more than 50,000 lines of slide text.")
+            key = str(position)
+            offsets[index, key] = offset
+            offset += len(line) + 1
+            blocks.append(TextBlock(key, "", None, line, key, paragraphs=(Paragraph(line, key),)))
+        number = _number(blocks, inferred)
+        slide = Slide(index, f"page:{index}", False, tuple(blocks), printed_number=number)
+        if not any(ch.isalpha() for ch in slide.text):
+            blank.append(index)
+        slides.append(slide)
+    if len(blank) == len(slides):
+        raise NoReadableTextError(
+            "No readable text was found in this PDF.",
+            hint="Run OCR or export a PDF with selectable text.",
+        )
+    notices = [*pages.notices]
+    if blank:
+        notices.append(f"No readable text on PDF pages {page_list(blank)}. Run OCR to check them.")
+    deck = Deck(
+        slides=tuple(slides),
+        slide_width=0,
+        slide_height=0,
+        core={"title": pages.title} if pages.title else {},
+        sha256=pages.sha256,
+        size=pages.size,
+        problems=tuple(notices),
+    )
+    return PdfDeck(deck, pages, offsets, len(slides) - len(blank))
+
+
+def _inferred_edge(pages: tuple[tuple[str, ...], ...]) -> int | None:
+    """Infer a running page number only from an established sequence at one edge.
+
+    Bare numbers also occur as KPIs. Require an initial sequence matching physical
+    positions, or a consistent total. A final jump need not have a following page.
+    """
+    for edge in (-1, 0):
+        candidates = [
+            (index, n, page[edge])
+            for index, page in enumerate(pages, 1)
+            if page and (n := printed_page_value(page[edge])) is not None
+        ]
+        if len(candidates) < 2 or len(candidates) * 2 < len(pages):
+            continue
+        if any(b[1] - a[1] < b[0] - a[0] for a, b in pairwise(candidates)):
+            continue
+        totals = [
+            re.search(r"(?:/|of )\s*(\d{1,3})$", line, re.IGNORECASE) for _, _, line in candidates
+        ]
+        if all(totals) and len({m[1] for m in totals if m}) == 1:
+            return edge
+        if (
+            len(candidates) >= 3
+            and all(i == n for i, n, _ in candidates[:3])
+            and candidates[-1][1] <= max(2 * len(pages), len(pages) + 5)
+        ):
+            return edge
+    return None
+
+
+def _number(blocks: list[TextBlock], inferred: int | None) -> PrintedNumber | None:
+    for block in blocks[-1:] + blocks[:1]:
+        value = printed_page_value(block.text, explicit=True)
+        if value is not None:
+            return PrintedNumber(value, block.text, block, "static_text")
+    if blocks and inferred is not None:
+        block = blocks[inferred]
+        value = printed_page_value(block.text)
+        if value is not None:
+            return PrintedNumber(value, block.text, block, "static_text")
+    return None

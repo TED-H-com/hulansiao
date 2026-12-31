@@ -127,6 +127,7 @@ def test_full_width_characters_outside_the_host_still_route() -> None:
     ("name", "data", "kind", "media_type"),
     [
         ("report.txt", b"%PDF-1.7", TargetKind.PAPER, "application/pdf"),
+        ("slides.pdf", b" \r\n%PDF-1.7", TargetKind.PAPER, "application/pdf"),
         ("image.html", b"\x89PNG\r\n\x1a\n", TargetKind.SOCIAL, "image/png"),
         ("scan.bin", b"\xff\xd8\xff\xe0", TargetKind.SOCIAL, "image/jpeg"),
         ("old.bin", b"GIF87a", TargetKind.SOCIAL, "image/gif"),

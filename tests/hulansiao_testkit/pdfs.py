@@ -382,3 +382,16 @@ FIXTURE_PATH: Final = (
 if __name__ == "__main__":
     FIXTURE_PATH.write_bytes(citation_fixture_paper())
     print(f"wrote {FIXTURE_PATH}")
+
+
+def pitch_deck_pdf() -> bytes:
+    """A fictional investor presentation with a gap in the printed page numbers."""
+    return text_pdf(
+        [
+            ["Coppercloud Bakery investor presentation", "Series A funding round", "Page 1"],
+            ["Revenue and gross margin", "2025 revenue $4 million", "Page 2"],
+            ["Expansion plans", "2026 revenue target $9 million", "Page 3"],
+            ["Use of funds", "Valuation and cash flow assumptions", "Page 6"],
+        ],
+        title="Coppercloud Bakery pitch deck",
+    )

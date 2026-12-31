@@ -568,6 +568,7 @@ def test_package_closure_follows_each_dependency_once() -> None:
 def test_pypi_wheels_are_the_ones_uv_lock_pins() -> None:
     lock_text = (build_site.ROOT / "uv.lock").read_text(encoding="utf-8")
     artifacts = build_site.pypi_artifacts(build_site.PYPI_WHEELS, lock_text)
+    assert "pypdf" in build_site.PYPI_WHEELS
     assert len(artifacts) == len(build_site.PYPI_WHEELS)
     for name, artifact in zip(build_site.PYPI_WHEELS, artifacts, strict=True):
         assert artifact.name.startswith(name.replace("-", "_") + "-")

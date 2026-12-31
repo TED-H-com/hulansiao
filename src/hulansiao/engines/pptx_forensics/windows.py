@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
-from itertools import combinations
+from itertools import combinations, pairwise
 from typing import Final
 
 from pydantic import JsonValue
@@ -29,6 +29,7 @@ from hulansiao.engines.pptx_forensics.facts import (
     FactTable,
     Modality,
     PeriodKey,
+    block_id,
     decimal_text,
     format_value,
     plain_number,
@@ -173,6 +174,11 @@ def short_sample_findings(deck: Deck, facts: FactTable) -> list[Finding]:
     by_block: dict[tuple[int, str], list[Fact]] = defaultdict(list)
     for sample in samples:
         by_block[(sample.slide_index, sample.block)].append(sample)
+    previous: dict[str, str] = {}
+    for slide in deck.slides:
+        if slide.part.startswith("page:"):
+            for before, after in pairwise(slide.blocks):
+                previous[block_id(slide.part, after.xpath)] = block_id(slide.part, before.xpath)
     for annual in annualized:
         matches = [
             s
@@ -181,6 +187,22 @@ def short_sample_findings(deck: Deck, facts: FactTable) -> list[Finding]:
         ]
         if matches:
             findings.append(_annualized_finding(deck, matches[0], annual))
+        elif annual.block in previous:
+            # PDF line breaks can separate a sample from the annualized figure.
+            # Require a single comparable amount immediately above and matching math.
+            candidates = by_block.get((annual.slide_index, previous[annual.block]), [])
+            if len(candidates) != 1:
+                continue
+            sample = candidates[0]
+            if (
+                sample.metric is annual.metric
+                and sample.aspect is Aspect.LEVEL
+                and sample.entity == annual.entity
+                and sample.comparable(annual)
+            ):
+                finding = _annualized_finding(deck, sample, annual)
+                if finding.trace["arithmetic_matches"]:
+                    findings.append(finding)
     used = {(f.slide_index, f.block) for f in annualized}
     for sample in samples:
         period = sample.period

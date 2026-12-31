@@ -16,18 +16,20 @@ from hulansiao.core.ports import FixedClock
 from hulansiao.report.html import render_html
 from hulansiao.report.markdown import render_markdown
 from hulansiao.service.audit import AuditService
+from hulansiao_testkit.pdfs import pitch_deck_pdf
 from hulansiao_testkit.pitch_deck import FIXTURE
 
 AUDIT_TIME = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
 
 #: Third-party modules the project site ships to Pyodide (scripts/build_site.py): the
-#: Pyodide packages pydantic and lxml with their dependencies, and openpyxl from PyPI.
+#: Pyodide packages pydantic and lxml with their dependencies, and openpyxl and pypdf from PyPI.
 SHIPPED_TO_BROWSER = frozenset(
     {
         "annotated_types",
         "et_xmlfile",
         "lxml",
         "openpyxl",
+        "pypdf",
         "pydantic",
         "pydantic_core",
         "typing_extensions",
@@ -61,7 +63,8 @@ from hulansiao.core.ports import FixedClock
 
 with open(sys.argv[2], "rb") as handle:
     data = handle.read()
-out = audit_pptx(data, "deck.pptx", clock=FixedClock(datetime(2026, 12, 30, 12, tzinfo=UTC)))
+clock = FixedClock(datetime(2026, 12, 30, 12, tzinfo=UTC))
+out = audit_pptx(data, sys.argv[2], clock=clock)
 # Cython-compiled extensions (lxml) register "cython_runtime" and "_cython_*" themselves.
 loaded = set(sys.modules) - STARTUP
 modules = {n.partition(".")[0] for n in loaded if not n.startswith("_")} - {"cython_runtime"}
@@ -147,7 +150,7 @@ def test_a_file_that_is_not_a_deck_is_an_error_result() -> None:
     out = audit_pptx(b"%PDF-1.7 not a deck", "notes.pptx", clock=FixedClock(AUDIT_TIME))
     assert out["status"] == "error"
     assert out["code"] == "input_error"
-    assert "ZIP" in out["message"]
+    assert "not a readable PDF" in out["message"]
     assert set(out) == {"status", "code", "message", "hint"}
 
 
@@ -158,7 +161,14 @@ def test_a_deck_over_the_browser_limit_is_refused() -> None:
     assert str(MAX_DECK_BYTES) in out["message"]
 
 
-def test_the_facade_needs_only_the_modules_shipped_to_the_browser(tmp_path: Path) -> None:
+@pytest.mark.parametrize("pdf", [False, True])
+def test_the_facade_needs_only_the_modules_shipped_to_the_browser(
+    tmp_path: Path, pdf: bool
+) -> None:
+    path = FIXTURE
+    if pdf:
+        path = tmp_path / "pitch.pdf"
+        path.write_bytes(pitch_deck_pdf())
     result = subprocess.run(
         [
             sys.executable,
@@ -166,7 +176,7 @@ def test_the_facade_needs_only_the_modules_shipped_to_the_browser(tmp_path: Path
             "-c",
             _BROWSER_LIKE,
             json.dumps(sorted(SHIPPED_TO_BROWSER | {"hulansiao"})),
-            str(FIXTURE),
+            str(path),
         ],
         cwd=tmp_path,
         capture_output=True,
@@ -177,6 +187,6 @@ def test_the_facade_needs_only_the_modules_shipped_to_the_browser(tmp_path: Path
     assert result.returncode == 0, result.stderr
     summary = json.loads(result.stdout)
     assert summary["status"] == "ok"
-    assert summary["score"] == 80.0
+    assert summary["score"] == (75.0 if pdf else 80.0)
     assert set(summary["third_party"]) <= SHIPPED_TO_BROWSER
     assert "PIL" not in summary["third_party"]

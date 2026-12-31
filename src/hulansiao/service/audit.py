@@ -16,7 +16,7 @@ import math
 import tempfile
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
@@ -37,6 +37,7 @@ from hulansiao.core.models import (
     Finding,
     StageRecord,
     StageStatus,
+    TargetKind,
 )
 from hulansiao.core.ports import (
     CancellableFetcher,
@@ -56,7 +57,14 @@ from hulansiao.core.ports import (
 from hulansiao.core.router import Target, route
 from hulansiao.core.text import counted
 from hulansiao.engines import adversarial
-from hulansiao.engines.base import AuditMaterial, Engine, EngineContext, EngineResult, dedupe
+from hulansiao.engines.base import (
+    AuditMaterial,
+    Engine,
+    EngineContext,
+    EngineResult,
+    dedupe,
+    read_target_bytes,
+)
 from hulansiao.net.deadline import attempt_deadline
 
 logger = logging.getLogger(__name__)
@@ -89,6 +97,43 @@ def engine_for(engine_id: EngineId) -> Engine:
 
         return RepoEngine()
     raise UnsupportedTargetError(f"no engine is available for {engine_id.value} targets")
+
+
+type _Analysis = Callable[[EngineContext], tuple[Target, EngineResult]]
+
+
+def _analysis_for(target: Target, required_pdf_kind: TargetKind | None) -> _Analysis:
+    """Import engines before starting the audit timer. Read files only in the audit context."""
+    if not target.is_pdf:
+        engine = engine_for(ENGINE_FOR_KIND[target.kind])
+        return lambda ctx: (target, engine.analyze(target, ctx))
+
+    from hulansiao.engines.paper_forensics import PaperEngine
+    from hulansiao.engines.pdf import read_pages
+    from hulansiao.engines.pptx_forensics import PptxEngine
+    from hulansiao.engines.pptx_forensics.pdf import is_pdf_deck
+
+    def analyze_pdf(ctx: EngineContext) -> tuple[Target, EngineResult]:
+        # Read once, then choose checks before any scholarly lookups or LLM review.
+        name = target.display_name
+        ctx.step("pdf.load", f"loading {name}", 0.02)
+        pages = read_pages(read_target_bytes(target, ctx), name, ctx)
+        # A scan or locked file has no content to classify. Let the requested tool
+        # explain how to make it readable instead of calling it the wrong kind.
+        if required_pdf_kind is TargetKind.PPTX and not any(pages.lines):
+            kind = TargetKind.PPTX
+        else:
+            kind = TargetKind.PPTX if is_pdf_deck(pages) else TargetKind.PAPER
+        if required_pdf_kind is not None and kind is not required_pdf_kind:
+            detected = "a pitch deck" if kind is TargetKind.PPTX else "a paper"
+            raise UnsupportedTargetError(
+                f"{name} looks like {detected}, which this tool does not check",
+                hint="Use audit_target for automatic PDF routing.",
+            )
+        engine = PptxEngine() if kind is TargetKind.PPTX else PaperEngine()
+        return replace(target, kind=kind), engine.analyze_pdf(pages, ctx)
+
+    return analyze_pdf
 
 
 @dataclass(frozen=True)
@@ -184,7 +229,8 @@ class AuditService:
         token = cancel or CancelToken()
         tick = time.perf_counter()
         target = route(raw, base_dir=base_dir)
-        stages = [_stage("route", f"{target.kind.value} via {target.locator.value}", tick)]
+        kind = "PDF" if target.is_pdf else target.kind.value
+        stages = [_stage("route", f"{kind} via {target.locator.value}", tick)]
         return self.audit_target(
             target, started_at=started, progress=sink, cancel=token, stages=stages
         )
@@ -197,9 +243,15 @@ class AuditService:
         progress: ProgressSink | None = None,
         cancel: CancelToken | None = None,
         stages: list[StageRecord] | None = None,
+        required_pdf_kind: TargetKind | None = None,
     ) -> AuditReport:
         return self.audit_outcome(
-            target, started_at=started_at, progress=progress, cancel=cancel, stages=stages
+            target,
+            started_at=started_at,
+            progress=progress,
+            cancel=cancel,
+            stages=stages,
+            required_pdf_kind=required_pdf_kind,
         ).report
 
     def audit_outcome(
@@ -210,19 +262,17 @@ class AuditService:
         progress: ProgressSink | None = None,
         cancel: CancelToken | None = None,
         stages: list[StageRecord] | None = None,
+        required_pdf_kind: TargetKind | None = None,
     ) -> AuditOutcome:
         """As audit_target, and keep the material the engine prepared for the LLM stage."""
         started_at = started_at or self.clock.now()
         records = list(stages or [])
-        engine_id = ENGINE_FOR_KIND[target.kind]
-        engine = engine_for(engine_id)
+        analyze = _analysis_for(target, required_pdf_kind)
         token = cancel or CancelToken()
         deadline = _Deadline(token, self.timeout_s)
         try:
-            result, second, records = self._analyze(
-                engine,
-                engine_id,
-                target,
+            target, result, second, records = self._analyze(
+                analyze,
                 token=token,
                 deadline=deadline,
                 progress=progress,
@@ -240,7 +290,7 @@ class AuditService:
             deadline.stop()
         report = assemble_report(
             target=target,
-            engine=engine_id,
+            engine=ENGINE_FOR_KIND[target.kind],
             title=result.title,
             findings=dedupe([*result.findings, *second.findings]),
             labels=result.labels,
@@ -268,15 +318,13 @@ class AuditService:
 
     def _analyze(
         self,
-        engine: Engine,
-        engine_id: EngineId,
-        target: Target,
+        analyze: _Analysis,
         *,
         token: CancelToken,
         deadline: _Deadline,
         progress: ProgressSink | None,
         records: list[StageRecord],
-    ) -> tuple[EngineResult, _SecondStage, list[StageRecord]]:
+    ) -> tuple[Target, EngineResult, _SecondStage, list[StageRecord]]:
         """The deterministic engine, then the adversarial LLM review of its material."""
         fetcher = self.adapters.fetcher
         if isinstance(fetcher, CancellableFetcher):
@@ -297,14 +345,15 @@ class AuditService:
                 options=self.options,
             )
             tick = time.perf_counter()
-            result = engine.analyze(target, ctx)
+            target, result = analyze(ctx)
+        engine_id = ENGINE_FOR_KIND[target.kind]
         records = [
             *records,
             _stage(engine_id.value, counted(len(result.findings), "finding"), tick),
             *result.stages,
         ]
         second = self._adversarial(result, ctx, engine_id, deadline)
-        return result, second, [*records, second.stage]
+        return target, result, second, [*records, second.stage]
 
     def _adversarial(
         self, result: EngineResult, ctx: EngineContext, engine_id: EngineId, deadline: _Deadline

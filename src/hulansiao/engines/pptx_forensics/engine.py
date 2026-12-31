@@ -22,6 +22,7 @@ from hulansiao.engines.base import (
     dedupe,
     read_target_bytes,
 )
+from hulansiao.engines.pdf import PdfPages, read_pages
 from hulansiao.engines.pptx_forensics.benchmark import benchmark_findings
 from hulansiao.engines.pptx_forensics.crops import crop_findings
 from hulansiao.engines.pptx_forensics.cross_slide import cross_slide_findings
@@ -36,6 +37,7 @@ from hulansiao.engines.pptx_forensics.ghosts import (
 )
 from hulansiao.engines.pptx_forensics.metric_switch import metric_switch_findings
 from hulansiao.engines.pptx_forensics.pagination import hidden_slide_findings, pagination_findings
+from hulansiao.engines.pptx_forensics.pdf import PdfDeck, read_pdf_deck
 from hulansiao.engines.pptx_forensics.same_store import same_store_findings
 from hulansiao.engines.pptx_forensics.status import status_findings
 from hulansiao.engines.pptx_forensics.windows import short_sample_findings, window_findings
@@ -68,6 +70,20 @@ DETECTORS: Final[tuple[tuple[str, str, Detector], ...]] = (
     ("pptx.embedded", "comparing charts with their embedded workbooks", embedded_findings),
     ("pptx.crop", "checking cropped pictures", crop_findings),
     ("pptx.comments", "reading reviewer comments", comment_findings),
+)
+
+# PDF exports expose visible text, not the original presentation package.
+_TEXT_CHECKS: Final = frozenset(
+    {
+        "pptx.pagination",
+        "pptx.windows",
+        "pptx.short_sample",
+        "pptx.same_store",
+        "pptx.benchmark",
+        "pptx.cross_slide",
+        "pptx.status",
+        "pptx.metric_switch",
+    }
 )
 
 FINANCIAL_TERMS: Final = tuple(
@@ -114,18 +130,45 @@ class PptxEngine:
 
     def analyze_bytes(self, data: bytes, name: str, ctx: EngineContext) -> EngineResult:
         """Entry point shared by the CLI, the web app and the in-browser (Pyodide) build."""
+        if data[:1024].lstrip().startswith(b"%PDF-"):
+            return self.analyze_pdf(read_pages(data, name, ctx), ctx)
         ctx.step("pptx.read", f"reading the slide XML of {name}", 0.1)
         deck = read_deck(data, limits=ctx.limits, name=name)
-        ctx.step("pptx.facts", "extracting figures from slides, notes, charts and tables", 0.2)
+        return self._analyze(deck, name, ctx)
+
+    def analyze_pdf(self, pages: PdfPages, ctx: EngineContext) -> EngineResult:
+        pdf = read_pdf_deck(pages)
+        return self._analyze(pdf.deck, pages.name, ctx, pdf)
+
+    def _analyze(
+        self, deck: Deck, name: str, ctx: EngineContext, pdf: PdfDeck | None = None
+    ) -> EngineResult:
+        checks = DETECTORS
+        if pdf is not None:
+            checks = tuple(item for item in DETECTORS if item[0] in _TEXT_CHECKS)
+        ctx.step("pptx.facts", "extracting figures from the presentation", 0.2)
         facts = extract_facts(deck, today=ctx.clock.today())
         findings: list[Finding] = []
-        for position, (stage, message, detector) in enumerate(DETECTORS, start=1):
-            ctx.step(stage, message, 0.2 + 0.75 * position / len(DETECTORS))
+        for position, (stage, message, detector) in enumerate(checks, start=1):
+            ctx.step(stage, message, 0.2 + 0.75 * position / len(checks))
             findings.extend(detector(deck, facts))
         labels = (ReportLabel.FINANCIAL_DECK,) if is_financial(deck) else ()
-        notices = [inventory(deck), fact_summary(facts)]
-        notices.extend(metadata_notices(deck, ctx.clock.today()))
-        notices.extend(_coverage(deck))
+        if pdf is None:
+            notices = [inventory(deck), fact_summary(facts)]
+            notices.extend(metadata_notices(deck, ctx.clock.today()))
+            notices.extend(_coverage(deck))
+        else:
+            findings = [pdf.locate(f) for f in findings]
+            notices = [
+                (
+                    f"Read text on {pdf.readable_pages} of {pdf.source.page_count} PDF pages "
+                    "for pitch deck checks. "
+                    "Only selectable text is available. Images, speaker notes, hidden slides and "
+                    "embedded workbooks were not checked. Use the original PPTX for those checks."
+                ),
+                f"Read {len(facts.facts)} figures from PDF text."
+                + (" The figure limit was reached." if facts.truncated else ""),
+            ]
         notices.extend(deck.problems)
         return EngineResult(
             title=deck.title or name,
@@ -134,7 +177,7 @@ class PptxEngine:
             notices=tuple(notices),
             target_sha256=deck.sha256,
             target_size=deck.size,
-            material=material(deck, facts),
+            material=material(deck, facts, pdf=pdf is not None),
         )
 
 
@@ -182,7 +225,7 @@ def fact_summary(facts: FactTable) -> str:
     return text
 
 
-def material(deck: Deck, facts: FactTable) -> AuditMaterial:
+def material(deck: Deck, facts: FactTable, *, pdf: bool = False) -> AuditMaterial:
     documents: list[AuditDocument] = []
     for slide in deck.slides:
         hidden = " (hidden)" if slide.hidden else ""
@@ -209,7 +252,9 @@ def material(deck: Deck, facts: FactTable) -> AuditMaterial:
         persona="vc_due_diligence",
         documents=tuple(documents),
         focus=(
-            "Compare what the slides claim with the speaker notes and comments; look for "
+            "Compare figures, measurement windows and benchmarks in the visible PDF text."
+            if pdf
+            else "Compare what the slides claim with the speaker notes and comments; look for "
             "numbers that change between slides, short sampling windows and inflated benchmarks."
         ),
     )

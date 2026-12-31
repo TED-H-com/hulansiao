@@ -65,7 +65,7 @@ def audit_pptx(
     clock: Clock | None = None,
     progress: ProgressCallback | None = None,
 ) -> dict[str, str]:
-    """Audit one .pptx file held in memory.
+    """Audit a PPTX or PDF presentation in memory. The historical function name is public.
 
     Returns {"status": "ok", "json", "html", "markdown"} with the three report formats, or
     {"status": "error", "code", "message", "hint"} when the engine refuses the input (not a

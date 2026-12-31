@@ -18,50 +18,20 @@ from __future__ import annotations
 
 import bisect
 import re
-import unicodedata
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from io import BytesIO
 from typing import Final
 
-from pypdf import PageObject, PasswordType, PdfReader, apply_configuration
-from pypdf.errors import DependencyError, PyPdfError
-
-from hulansiao.core.errors import InputError, UnsupportedTargetError
-from hulansiao.core.ids import sha256_hex
 from hulansiao.core.models import TextSpanAnchor
-from hulansiao.core.ports import CancelToken
 from hulansiao.engines.base import EngineContext
+from hulansiao.engines.pdf import PdfPages, page_list, read_pages
 
-#: Pages read at most; the rest of a longer document is listed in a notice.
-MAX_PAGES: Final = 400
-MAX_PAGE_CHARS: Final = 200_000
-#: Form XObject draws read per page (pypdf's default is 5,000). pypdf parses a form's content
-#: stream anew on every draw, so one page that draws a large form thousands of times would
-#: take hours; later draws on the page are skipped.
-MAX_FORM_DRAWS: Final = 100
 MAX_QUOTE_CHARS: Final = 600
 #: A page with fewer visible characters than this has no usable text layer.
 MIN_PAGE_CHARS: Final = 20
 
-#: pypdf raises these (beyond its own error classes) on malformed or hostile files.
-PDF_ERRORS: Final = (
-    PyPdfError,
-    ValueError,
-    KeyError,
-    IndexError,
-    TypeError,
-    AttributeError,
-    RecursionError,
-    OverflowError,
-    ZeroDivisionError,
-    MemoryError,
-)
-
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u200b-\u200f\u2028\u2029\ufeff]")
-_SPACES = re.compile(r"[ \t\u00a0\u3000]+")
 _HYPHEN_END = re.compile(r"([A-Za-z]{2,})-$")
 _LOWER_START = re.compile(r"([a-z]{2,})")
 _WORD = re.compile(r"[A-Za-z]{3,}")
@@ -205,64 +175,17 @@ class PaperText:
 
 def read_pdf(data: bytes, name: str, ctx: EngineContext) -> PaperText:
     """Extract the text layer of a PDF; encrypted or text-less files come back with a notice."""
-    if not data[:1024].lstrip().startswith(b"%PDF-"):
-        raise UnsupportedTargetError(
-            f"{name} is not a PDF file",
-            hint="Pass a PDF file, a direct link to a PDF, a DOI or an arXiv id.",
-        )
-    digest, size = sha256_hex(data), len(data)
-    try:
-        reader = PdfReader(BytesIO(data), strict=False)
-        encrypted = reader.is_encrypted
-        if encrypted and reader.decrypt("") is PasswordType.NOT_DECRYPTED:
-            return _unreadable(name, digest, size, TextStatus.ENCRYPTED, _encrypted_notice(name))
-        page_count = len(reader.pages)
-        title, author = _metadata(reader)
-    except DependencyError as exc:
-        return _unreadable(name, digest, size, TextStatus.ENCRYPTED, f"{name}: {exc}")
-    except PDF_ERRORS as exc:
-        raise InputError(
-            f"{name} is not a readable PDF: {type(exc).__name__}: {exc}",
-            hint="The file may be damaged; re-export it as PDF and try again.",
-        ) from exc
-    if page_count == 0:
-        raise InputError(f"{name} has no pages")
+    return paper_text(read_pages(data, name, ctx, stage="paper.text"))
 
-    notices: list[str] = []
-    limit = min(page_count, MAX_PAGES)
-    if page_count > limit:
-        notices.append(
-            f"{name} has {page_count} pages; only the first {limit} were read (page limit)."
-        )
-    raw_pages: list[list[str]] = []
-    unreadable: list[int] = []
-    budget = ctx.limits.text_max_chars
-    for index in range(limit):
-        if index % 10 == 0:
-            ctx.step(
-                "paper.text", f"reading page {index + 1} of {limit}", 0.05 + 0.1 * index / limit
-            )
-        else:
-            ctx.cancel.raise_if_cancelled()
-        try:
-            raw = _page_text(reader.pages[index], ctx.cancel)
-        except PDF_ERRORS:
-            unreadable.append(index + 1)
-            raw = ""
-        if len(raw) > MAX_PAGE_CHARS:
-            notices.append(f"Page {index + 1} holds more than {MAX_PAGE_CHARS} characters; cut.")
-            raw = raw[:MAX_PAGE_CHARS]
-        budget -= len(raw)
-        raw_pages.append(_clean_lines(raw))
-        if budget < 0:
-            notices.append(
-                f"The text limit of {ctx.limits.text_max_chars} characters was reached on page "
-                f"{index + 1}; later pages were not read."
-            )
-            break
-    if unreadable:
-        notices.append(f"Pages {_page_list(unreadable)} could not be decoded and were skipped.")
 
+def paper_text(source: PdfPages) -> PaperText:
+    """Rebuild paper structure from the shared, unfiltered page text."""
+    name, digest, size = source.name, source.sha256, source.size
+    if source.encrypted:
+        return _unreadable(name, digest, size, TextStatus.ENCRYPTED, source.notices[0])
+    page_count, title, author = source.page_count, source.title, source.author
+    notices = list(source.notices)
+    raw_pages = [list(lines) for lines in source.lines]
     pages_lines = _drop_running_lines(raw_pages)
     blank = [n for n, lines in enumerate(pages_lines, 1) if sum(map(len, lines)) < MIN_PAGE_CHARS]
     if len(blank) == len(pages_lines):
@@ -279,8 +202,7 @@ def read_pdf(data: bytes, name: str, ctx: EngineContext) -> PaperText:
         )
     if blank:
         notices.append(
-            f"Pages {_page_list(blank)} have no text layer (scanned images?); "
-            "they were not audited."
+            f"Pages {page_list(blank)} have no text layer (scanned images?); they were not audited."
         )
     text, pages, headings = _assemble(pages_lines)
     return PaperText(
@@ -297,30 +219,6 @@ def read_pdf(data: bytes, name: str, ctx: EngineContext) -> PaperText:
         size=size,
         notices=tuple(notices),
     )
-
-
-class _PageCancelledError(BaseException):
-    """Ends pypdf's text extraction of a page from inside its operator visitor.
-
-    A BaseException, for the reason asyncio.CancelledError is one: pypdf reads every form
-    XObject inside `except Exception`, logs what it caught as an undecodable form and reads on.
-    """
-
-
-def _page_text(page: PageObject, cancel: CancelToken) -> str:
-    """Text of one page, with the cancel token checked before every content-stream operator."""
-
-    def checkpoint(*_: object) -> None:
-        if cancel.cancelled:
-            raise _PageCancelledError
-
-    with apply_configuration(xform_maximum_invocations_per_extraction=MAX_FORM_DRAWS):
-        try:
-            text = page.extract_text(visitor_operand_before=checkpoint)
-        except _PageCancelledError:
-            text = ""  # the token is cancelled, so the check below raises
-    cancel.raise_if_cancelled()
-    return text
 
 
 def _unreadable(
@@ -348,46 +246,6 @@ def _unreadable(
         size=size,
         notices=(notice,),
     )
-
-
-def _encrypted_notice(name: str) -> str:
-    return (
-        f"{name} is encrypted with a password, so its text could not be read. Remove the "
-        "password (for example `qpdf --decrypt --password=... in.pdf out.pdf`) and audit the "
-        "decrypted copy."
-    )
-
-
-def _metadata(reader: PdfReader) -> tuple[str | None, str | None]:
-    info = reader.metadata
-    if info is None:
-        return None, None
-    return _meta_text(info.title), _meta_text(info.author)
-
-
-def _meta_text(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    text = _SPACES.sub(" ", _CONTROL.sub("", value)).strip()
-    lowered = text.lower()
-    if (
-        not text
-        or lowered in {"untitled", "title", "unknown", "none"}
-        or lowered.startswith("microsoft word -")
-        or re.search(r"\.(?:dvi|tex|docx?|pdf|odt|indd)$", lowered)
-    ):
-        return None
-    return text[:300]
-
-
-def _clean_lines(raw: str) -> list[str]:
-    lines: list[str] = []
-    for line in raw.splitlines():
-        clean = unicodedata.normalize("NFKC", _CONTROL.sub("", line))
-        clean = _SPACES.sub(" ", clean).strip()
-        if clean:
-            lines.append(clean)
-    return lines
 
 
 def _drop_running_lines(pages: Sequence[list[str]]) -> list[list[str]]:
@@ -497,8 +355,3 @@ def _line_join(previous: str, line: str, vocabulary: set[str]) -> str:
         return "\n"
     joined = (tail.group(1) + head.group(1)).lower()
     return "-" if joined in vocabulary else ""
-
-
-def _page_list(numbers: Sequence[int]) -> str:
-    shown = ", ".join(str(n) for n in numbers[:20])
-    return shown + (f" and {len(numbers) - 20} more" if len(numbers) > 20 else "")

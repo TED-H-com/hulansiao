@@ -9,6 +9,7 @@ import pytest
 from hulansiao.core.errors import AuditCancelledError, InputError, UnsupportedTargetError
 from hulansiao.core.limits import DEFAULT_LIMITS
 from hulansiao.core.ports import CancelToken
+from hulansiao.engines import pdf
 from hulansiao.engines.base import EngineContext
 from hulansiao.engines.paper_forensics import pdftext
 from hulansiao.engines.paper_forensics.pdftext import PaperText, TextStatus, is_heading, read_pdf
@@ -153,7 +154,7 @@ def test_damaged_pdf_is_an_input_error(offline_ctx: EngineContext) -> None:
 def test_page_limit_reads_the_first_pages_only(
     offline_ctx: EngineContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(pdftext, "MAX_PAGES", 2)
+    monkeypatch.setattr(pdf, "MAX_PAGES", 2)
     pages = [[f"Page {n} carries a full sentence of body text."] for n in range(1, 5)]
     paper = read_pdf(text_pdf(pages, wrap=200), "long.pdf", offline_ctx)
     assert paper.page_count == 4
@@ -194,9 +195,9 @@ def test_a_cancel_during_a_page_stops_that_page(offline_ctx: EngineContext) -> N
 
 def test_form_draws_per_page_are_capped(offline_ctx: EngineContext) -> None:
     # Without a time limit, the cap is what bounds the work spent on one page.
-    paper = read_pdf(form_pdf(MENU, draws=3 * pdftext.MAX_FORM_DRAWS), "menu.pdf", offline_ctx)
+    paper = read_pdf(form_pdf(MENU, draws=3 * pdf.MAX_FORM_DRAWS), "menu.pdf", offline_ctx)
     assert paper.status is TextStatus.OK
-    assert paper.text.count(MENU) == pdftext.MAX_FORM_DRAWS
+    assert paper.text.count(MENU) == pdf.MAX_FORM_DRAWS
 
 
 @pytest.mark.parametrize(

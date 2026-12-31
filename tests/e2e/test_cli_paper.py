@@ -28,7 +28,13 @@ from hulansiao.core.models import (
 from hulansiao.core.ports import Clock, FetchResult, FixedClock
 from hulansiao.mock_upstream.scholarly import routes
 from hulansiao.service.audit import Adapters, AuditService
-from hulansiao_testkit.pdfs import AUDIT_TIME, FIXTURE_PATH, HALLUCINATED_DOI, scholarly_options
+from hulansiao_testkit.pdfs import (
+    AUDIT_TIME,
+    FIXTURE_PATH,
+    HALLUCINATED_DOI,
+    pitch_deck_pdf,
+    scholarly_options,
+)
 
 
 def _run(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -65,6 +71,15 @@ def test_cli_audits_the_fixture_offline(tmp_path: Path) -> None:
         for notice in report.notices
     )
     assert "Hulan Score" in result.stdout
+
+
+def test_cli_routes_pdf_pitch_deck_by_content(tmp_path: Path) -> None:
+    (tmp_path / "report.pdf").write_bytes(pitch_deck_pdf())
+    result = _run("report.pdf", "-f", "json", "-o", "out", cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    report = AuditReport.model_validate_json((tmp_path / "out" / "hulan-report.json").read_bytes())
+    assert report.engine is EngineId.PPTX
+    assert any(finding.detector == "pptx.pagination" for finding in report.findings)
 
 
 def test_cli_identifier_offline_exits_with_a_hint(tmp_path: Path) -> None:

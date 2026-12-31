@@ -156,7 +156,7 @@ PYODIDE: Final = PyodideRelease(
 
 #: Pure-Python dependencies of the deck engine that the Pyodide distribution lacks. Their
 #: versions, URLs and digests come from uv.lock, so the browser runs what the tests ran.
-PYPI_WHEELS: Final = ("openpyxl", "et-xmlfile")
+PYPI_WHEELS: Final = ("openpyxl", "et-xmlfile", "pypdf")
 
 
 class BuildError(Exception):

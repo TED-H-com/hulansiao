@@ -34,6 +34,7 @@ from hulansiao.web.app import (
 )
 from hulansiao.web.jobs import Job, JobProgress, JobStatus, Runner
 from hulansiao_testkit.decks import build_deck, numbered
+from hulansiao_testkit.pdfs import pitch_deck_pdf
 
 AT = datetime(2026, 12, 30, 9, 0, tzinfo=UTC)
 BASE = "http://127.0.0.1:8790"
@@ -405,6 +406,27 @@ def test_uploaded_deck_runs_the_real_engine_and_is_cleaned_up(
         while upload_dirs(uploads):
             assert time.monotonic() < deadline, "upload directory was not removed"
             time.sleep(0.02)
+
+
+def test_pdf_upload_progress_and_report_use_the_final_deck_kind() -> None:
+    with client_for() as client:
+        response = client.post(
+            "/api/audits",
+            files={"file": ("report.pdf", pitch_deck_pdf(), "application/pdf")},
+            headers=CSRF,
+        )
+        assert response.status_code == 202
+        links = response.json()["links"]
+        events = read_sse(client, links["events"])
+        assert events[0][2]["kind"] == "pdf"
+        assert events[-1][1] == "done"
+        assert events[-1][2]["kind"] == "pptx"
+        assert client.get(links["self"]).json()["kind"] == "pptx"
+        assert client.get("/api/audits").json()["audits"][0]["kind"] == "pptx"
+        view = client.get(links["view"]).json()
+        assert view["engine"] == "pptx_forensics"
+        gap = next(f for f in view["findings"] if f["detector"] == "pptx.pagination")
+        assert "report.pdf, page 3" in gap["evidence"][0]["where"]
 
 
 @pytest.mark.parametrize(

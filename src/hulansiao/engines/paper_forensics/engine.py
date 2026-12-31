@@ -64,7 +64,7 @@ from hulansiao.engines.paper_forensics.laundering import (
 from hulansiao.engines.paper_forensics.laundering import documents as pair_documents
 from hulansiao.engines.paper_forensics.lookup import ScholarlyClient, Service
 from hulansiao.engines.paper_forensics.overclaim import find_claims, inventory, overclaim_findings
-from hulansiao.engines.paper_forensics.pdftext import PaperText, TextStatus, read_pdf
+from hulansiao.engines.paper_forensics.pdftext import PaperText, TextStatus, paper_text, read_pdf
 from hulansiao.engines.paper_forensics.references import (
     Reference,
     ReferenceList,
@@ -76,6 +76,7 @@ from hulansiao.engines.paper_forensics.structure import (
     sections,
     sentences,
 )
+from hulansiao.engines.pdf import PdfPages
 
 #: References looked up per paper; the rest are named in a notice.
 MAX_CHECKED: Final = 150
@@ -117,19 +118,27 @@ class PaperEngine:
         """Audit PDF bytes; shared by file, URL and upload inputs."""
         stages = Stages()
         ctx.step("paper.text", f"reading the text layer of {name}", 0.05)
-        paper = read_pdf(data, name, ctx)
-        if paper.status is not TextStatus.OK:
-            stages.done("paper.text", f"no text read ({paper.status.value})", StageStatus.FAILED)
-            return EngineResult(
-                title=paper.title or name,
-                findings=(),
-                notices=paper.notices,
-                stages=stages.records,
-                target_sha256=paper.sha256,
-                target_size=paper.size,
-            )
-        stages.done("paper.text", f"{paper.pages_read} of {paper.page_count} page(s) read")
-        return audit_paper(paper, ctx, stages)
+        return _analyze_text(read_pdf(data, name, ctx), ctx, stages)
+
+    def analyze_pdf(self, pages: PdfPages, ctx: EngineContext) -> EngineResult:
+        """Use the pages already extracted for deck and paper classification."""
+        stages = Stages()
+        return _analyze_text(paper_text(pages), ctx, stages)
+
+
+def _analyze_text(paper: PaperText, ctx: EngineContext, stages: Stages) -> EngineResult:
+    if paper.status is not TextStatus.OK:
+        stages.done("paper.text", f"no text read ({paper.status.value})", StageStatus.FAILED)
+        return EngineResult(
+            title=paper.title or paper.name,
+            findings=(),
+            notices=paper.notices,
+            stages=stages.records,
+            target_sha256=paper.sha256,
+            target_size=paper.size,
+        )
+    stages.done("paper.text", f"{paper.pages_read} of {paper.page_count} page(s) read")
+    return audit_paper(paper, ctx, stages)
 
 
 def direct_pdf_link(target: Target) -> str | None:

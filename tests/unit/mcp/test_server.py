@@ -17,6 +17,7 @@ from hulansiao.core.ports import FixedClock
 from hulansiao.mcp.server import INSTRUCTIONS, create_server
 from hulansiao.service.audit import AuditService
 from hulansiao_testkit.decks import build_deck, numbered
+from hulansiao_testkit.pdfs import citation_fixture_paper, image_only_pdf, pitch_deck_pdf
 
 AT = datetime(2026, 12, 30, 9, 0, tzinfo=UTC)
 TOOLS = ["audit_target", "diff_pptx_forensics", "verify_citations", "trace_repo_claims"]
@@ -149,3 +150,31 @@ def test_an_out_dir_that_cannot_be_written_is_a_tool_error(
     assert f"input_error: cannot create the report directory {tmp_path / 'taken'}" in message
     assert "hint: Name a directory you can write to" in message
     assert (tmp_path / "taken").read_text(encoding="utf-8") == "a file, not a directory"
+
+
+def test_pdf_tools_choose_the_right_checks_or_refuse(server: MCPServer, tmp_path: Path) -> None:
+    (tmp_path / "slides.pdf").write_bytes(pitch_deck_pdf())
+    (tmp_path / "article.pdf").write_bytes(citation_fixture_paper())
+    for tool, arg in (("audit_target", "target"), ("diff_pptx_forensics", "path")):
+        result = call(server, tool, {arg: "slides.pdf"})
+        assert not result.is_error
+        summary = result.structured_content
+        assert summary is not None
+        assert summary["engine"] == "pptx_forensics"
+        assert any(f["detector"] == "pptx.pagination" for f in summary["findings"])
+    result = call(server, "verify_citations", {"target": "article.pdf"})
+    assert not result.is_error
+    assert result.structured_content is not None
+    assert result.structured_content["engine"] == "paper_forensics"
+    for tool, arg, name in (
+        ("verify_citations", "target", "slides.pdf"),
+        ("diff_pptx_forensics", "path", "article.pdf"),
+    ):
+        message = error_text(call(server, tool, {arg: name}))
+        assert "Use audit_target" in message
+
+
+def test_pdf_scan_tells_the_deck_tool_to_request_ocr(server: MCPServer, tmp_path: Path) -> None:
+    (tmp_path / "scan.pdf").write_bytes(image_only_pdf())
+    message = error_text(call(server, "diff_pptx_forensics", {"path": "scan.pdf"}))
+    assert "OCR" in message

@@ -32,7 +32,7 @@ from hulansiao.report.summary import summarize
 from hulansiao.service.audit import AuditService
 
 INSTRUCTIONS: Final = """\
-hulansiao audits pitch decks (.pptx), guru posts (text, screenshots, short videos), code \
+hulansiao audits pitch decks (.pptx or PDF), guru posts (text, screenshots, short videos), code \
 repositories, papers (PDF, DOI, arXiv id) and news articles for hype. It returns a 0-100 \
 Hulan Score and findings, each with the evidence location (slide and XML part, file:line, \
 PDF page, image box, URL or registry entry) and a verbatim quote.
@@ -45,7 +45,7 @@ neutral: the evidence flags claims for human review, it does not establish inten
 """
 
 KIND_NAMES: Final = {
-    TargetKind.PPTX: "PowerPoint deck (.pptx)",
+    TargetKind.PPTX: "PowerPoint deck (.pptx) or PDF pitch deck",
     TargetKind.PAPER: "paper (PDF, DOI, arXiv id or paper URL)",
     TargetKind.REPO: "code repository (local directory or repository URL)",
     TargetKind.NEWS: "news article (URL or saved .html)",
@@ -98,6 +98,9 @@ def create_server(service: AuditService, *, base_dir: Path | None = None) -> MCP
             routed = route(target, base_dir=root)
         except HulansiaoError as exc:
             raise _tool_error(exc) from exc
+        # The audit worker identifies PDF decks from their contents before running any checks.
+        if expected is TargetKind.PPTX and routed.is_pdf:
+            return routed
         if expected is not None and routed.kind is not expected:
             raise ToolError(
                 f"{tool} needs a {KIND_NAMES[expected]}, but {routed.display_name} is a "
@@ -105,9 +108,17 @@ def create_server(service: AuditService, *, base_dir: Path | None = None) -> MCP
             )
         return routed
 
-    async def run(ctx: Context[Any, Any], routed: Target) -> AuditReport:
+    async def run(
+        ctx: Context[Any, Any], routed: Target, expected: TargetKind | None = None
+    ) -> AuditReport:
         token = CancelToken()
-        job = partial(service.audit_target, routed, progress=_ToolProgress(ctx), cancel=token)
+        job = partial(
+            service.audit_target,
+            routed,
+            progress=_ToolProgress(ctx),
+            cancel=token,
+            required_pdf_kind=expected,
+        )
         try:
             return await anyio.to_thread.run_sync(job, abandon_on_cancel=True)
         except anyio.get_cancelled_exc_class():
@@ -119,7 +130,7 @@ def create_server(service: AuditService, *, base_dir: Path | None = None) -> MCP
     async def audit(
         ctx: Context[Any, Any], target: str, tool: str, expected: TargetKind | None
     ) -> dict[str, JsonValue]:
-        return summarize(await run(ctx, resolve(target, tool, expected)))
+        return summarize(await run(ctx, resolve(target, tool, expected), expected))
 
     read_only = ToolAnnotations(read_only_hint=True, idempotent_hint=True, open_world_hint=True)
 
@@ -152,10 +163,10 @@ def create_server(service: AuditService, *, base_dir: Path | None = None) -> MCP
 
     @server.tool(
         name="diff_pptx_forensics",
-        title="PowerPoint forensics",
-        description="Deterministic .pptx forensics: printed page-number jumps (deleted "
-        "slides), hidden slides, slide text versus speaker notes, reporting-window and metric "
-        "switches, embedded workbooks versus charts, and other self-contradictions.",
+        title="Pitch deck forensics",
+        description="Check .pptx and PDF pitch decks for printed page-number gaps, changes "
+        "in reporting windows or metrics and inconsistent figures. PowerPoint files also "
+        "support checks of hidden slides, speaker notes and embedded workbooks.",
         annotations=read_only,
     )
     async def diff_pptx_forensics(path: TargetArg, ctx: Context[Any, Any]) -> dict[str, JsonValue]:

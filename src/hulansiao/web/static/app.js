@@ -4,7 +4,7 @@
 const I18N = {
   en: {
     headline: "Drop anything. Get evidence, not vibes.",
-    lead: "Pitch decks, guru posts, repositories, papers and news articles. Every finding points to the slide, line, page or pixel that proves it.",
+    lead: "Audit pitch decks (.pptx or PDF), guru posts, repositories, papers and news articles. PDF content determines whether we check slides or citations.",
     input_label: "Target to audit",
     placeholder: "Paste a URL, DOI, arXiv id or the post text — or drop a .pptx / .pdf / image / video here, or paste a screenshot.",
     choose_file: "Choose file",
@@ -17,7 +17,7 @@ const I18N = {
     dl_html: "HTML report", dl_json: "JSON", dl_md: "Markdown", dl_png: "Share card", dl_png_portrait: "Portrait card",
     claim: "Claim", evidence: "Evidence", raw_trace: "Raw trace", open: "Open",
     nothing: "Paste something or drop a file first.",
-    no_findings: "No findings: nothing in this target could be checked or flagged.",
+    no_findings: "No issues were flagged. Review the notices above to see which checks could run.",
     findings_n: (n) => `${n} finding${n === 1 ? "" : "s"}`,
     floor: (rule, value) => `Veto floor ${rule}: score lifted to at least ${value}`,
     queued: "Queued", started: "Started", running: "Running", done: "Done", cancelled: "Cancelled",
@@ -77,7 +77,7 @@ const I18N = {
   },
   zh: {
     headline: "丟進來就好。給你證據，不給感覺。",
-    lead: "募資簡報、大師貼文、程式碼庫、論文與新聞。每個發現都指向能證明它的投影片、程式行、頁碼或像素。",
+    lead: "查核投資簡報（.pptx 或 PDF）、大師貼文、程式碼庫、論文與新聞。系統會依 PDF 內容判斷要查核簡報或論文引文。",
     input_label: "要查核的目標",
     placeholder: "貼上網址、DOI、arXiv 編號或貼文內容，或把 .pptx / .pdf / 圖片 / 影片拖進來，也可以直接貼上截圖。",
     choose_file: "選擇檔案",
@@ -90,7 +90,7 @@ const I18N = {
     dl_html: "HTML 報告", dl_json: "JSON", dl_md: "Markdown", dl_png: "分享卡", dl_png_portrait: "直式分享卡",
     claim: "主張", evidence: "證據", raw_trace: "原始追蹤", open: "開啟",
     nothing: "請先貼上內容或拖入檔案。",
-    no_findings: "沒有發現：這個目標沒有可查核或可標示的內容。",
+    no_findings: "本次未標示問題。請查看上方說明，確認實際查核範圍。",
     findings_n: (n) => `${n} 個發現`,
     floor: (rule, value) => `否決下限 ${rule}：分數至少 ${value}`,
     queued: "排隊中", started: "開始", running: "執行中", done: "完成", cancelled: "已取消",

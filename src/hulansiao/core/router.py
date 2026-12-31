@@ -45,6 +45,15 @@ class Target:
         # `path` keeps them so the file opens, the name shown in progress and reports does not.
         object.__setattr__(self, "display_name", valid_unicode(self.display_name))
 
+    @property
+    def is_pdf(self) -> bool:
+        """PDF files and direct links need content-based routing in the audit worker.
+
+        Their initial PAPER kind is provisional. DOI and arXiv inputs have their own
+        scholarly routing, including arXiv's direct PDF links.
+        """
+        return self.media_type == "application/pdf"
+
 
 DOI_RE = re.compile(r"\b(10\.\d{4,9}/[^\s\"<>]+)", re.IGNORECASE)
 ARXIV_RE = re.compile(
@@ -263,7 +272,7 @@ def _route_path(raw: str, path: Path) -> Target:
     head = _head(resolved)
     suffix = resolved.suffix.lower()
     name = resolved.name
-    if head.startswith(b"%PDF-"):
+    if head.lstrip().startswith(b"%PDF-"):
         return Target(
             raw,
             TargetKind.PAPER,
@@ -327,7 +336,7 @@ def _check_listable(directory: Path) -> None:
         first.stat(follow_symlinks=False)
 
 
-def _head(path: Path, size: int = 64) -> bytes:
+def _head(path: Path, size: int = 1024) -> bytes:
     with path.open("rb") as handle:
         return handle.read(size)
 

@@ -95,6 +95,13 @@ class Job:
     def report(self) -> AuditReport | None:
         return self.outcome.report if self.outcome is not None else None
 
+    @property
+    def kind(self) -> str:
+        """The worker determines whether a PDF contains a deck or a paper."""
+        if self.target.is_pdf:
+            return self.report.target.kind.value if self.report is not None else "pdf"
+        return self.target.kind.value
+
     def begin(self) -> bool:
         """QUEUED -> RUNNING; False when the job was settled (cancelled) before it started."""
         with self._lock:
@@ -116,7 +123,7 @@ class Job:
             "id": self.id,
             "status": self.status.value,
             "display": self.display,
-            "kind": self.target.kind.value,
+            "kind": self.kind,
             "created_at": self.created_at,
         }
         if self.report is not None:
@@ -200,7 +207,7 @@ class JobManager:
             )
             self._jobs[job.id] = job
             self._evict_locked()
-            job.emit("queued", {"display": display, "kind": target.kind.value})
+            job.emit("queued", {"display": display, "kind": job.kind})
             self._futures[job.id] = self._executor.submit(self._run, job)
         return job
 
@@ -298,6 +305,7 @@ class JobManager:
                     "done",
                     {
                         "report_id": report.id,
+                        "kind": job.kind,
                         "score": report.score.value,
                         "band": report.score.band.value,
                         "findings": len(report.findings),
