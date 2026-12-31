@@ -94,6 +94,7 @@ def test_bind_picks_a_free_loopback_port_and_reports_a_busy_one() -> None:
 
 
 @pytest.mark.sockets
+@pytest.mark.usefixtures("terminal_sigint")
 def test_the_module_entry_point_serves_over_tcp_on_a_free_port(tmp_path: Path) -> None:
     (tmp_path / "llm").mkdir()
     (tmp_path / "llm" / "scripted.txt").write_text("scripted answer", encoding="utf-8")

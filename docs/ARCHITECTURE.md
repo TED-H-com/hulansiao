@@ -153,6 +153,12 @@ it audits with read-only `git` commands (`engines.repo_forensics.gitinfo`). It a
 start git through `core.processes`, where each git command leads a process group of its own
 (a POSIX session, or a Windows process group) that is killed with everything git started when
 the audit is cancelled, interrupted or out of time, or when the program exits.
+On the main thread, `core.processes.run_group` defers Ctrl+C during startup and clean-up.
+Between wait slices it delivers pending interrupts to the program's handler. A raised
+`KeyboardInterrupt` stops the group. The exit handler waits up to five seconds for a worker
+to finish registering a group. A longer startup can outlast that wait. If Python terminates
+without running clean-up (for example on SIGTERM or SIGHUP by default, or a custom handler
+that terminates the process directly), git can keep running.
 
 ## Entry points
 

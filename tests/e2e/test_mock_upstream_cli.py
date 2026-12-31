@@ -33,6 +33,7 @@ def _run(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
 
 
 @pytest.mark.sockets
+@pytest.mark.usefixtures("terminal_sigint")
 def test_it_prints_the_url_serves_the_mocks_and_stops_on_ctrl_c(tmp_path: Path) -> None:
     (tmp_path / "llm").mkdir()
     (tmp_path / "llm" / "scripted.txt").write_text("scripted answer", encoding="utf-8")

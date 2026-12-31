@@ -62,7 +62,13 @@ and directories at HEAD are counted against the 20,000-file limit before anythin
 out; the checkout then writes every file exactly as committed, with no line-ending, ident,
 filter or encoding conversion. Each git command leads a process group of its own, which is
 killed with everything git started (on Windows, its process tree) at the deadline, when the
-audit is cancelled or runs out of time, on Ctrl+C and when the program exits.
+audit is cancelled or runs out of time, on a Python KeyboardInterrupt and during normal exit.
+The exit handler waits up to five seconds for a worker to register a starting git process.
+A longer startup can escape clean-up. So can termination that bypasses Python's exit handlers,
+including SIGTERM and SIGHUP by default, or a custom signal handler that calls `os._exit`.
+In those cases git can keep running without the clone size limit and leave downloaded files
+in a temporary directory.
+
 The history of a folder you audit is read with read-only git commands (rev-parse, rev-list, log
 without patches, ls-tree, for-each-ref) that run no filters, hooks or transports. Its `.git`
 must be a directory inside the folder, or the gitfile of a linked worktree whose repository

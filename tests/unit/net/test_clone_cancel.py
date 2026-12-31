@@ -153,6 +153,7 @@ def stop(child: subprocess.Popen[bytes]) -> None:
         child.stdin.close()
 
 
+@pytest.mark.usefixtures("terminal_sigint")
 def test_ctrl_c_stops_git_and_its_helpers(tmp_path: Path) -> None:
     with StalledGitHost() as host:
         child = start_child(tmp_path, host, "cloner.clone(url, Path(dest))")

@@ -15,12 +15,11 @@ Every rule below is enforced before or around the git process:
   checked out as plain files, no fsmonitor, no submodules, no redirects, no system or global
   config, no credential prompts, a scrubbed environment with an empty HOME (no ~/.netrc),
   and a wall-clock deadline.
-* git never outlives the audit that started it. Each git command leads a group of its own
-  (core.processes: a session on POSIX, a process group on Windows), and the whole group
-  (git-remote-https included) is killed when the deadline passes, within CANCEL_POLL_S of the
-  audit's cancel (the user's, or the audit's time limit), on any exception, Ctrl+C and
-  SystemExit included, and, for a command still running on another thread, when the
-  interpreter exits.
+* Each git command leads a separate group (a POSIX session or a Windows process group).
+  core.processes stops the whole group, including git-remote-https, on timeout, cancellation
+  (polled every CANCEL_POLL_S), or an exception such as KeyboardInterrupt or SystemExit.
+  Normal interpreter exit also stops registered groups, waiting up to five seconds for
+  startup. A longer startup or abrupt termination without exit handlers can leave git running.
 * Blobs above the per-file limit are never downloaded: the clone is partial
   (``--filter=blob:limit=<n>``) and unchecked out, the missing blobs are excluded through a
   sparse-checkout file, and only then is the tree checked out with lazy fetching disabled.
@@ -57,7 +56,7 @@ from hulansiao.core.errors import (
 )
 from hulansiao.core.limits import DEFAULT_LIMITS, Limits
 from hulansiao.core.ports import CancelToken
-from hulansiao.core.processes import Drain, OutputLimitError, kill_group, release, start_group, wait
+from hulansiao.core.processes import OutputLimitError, run_group
 from hulansiao.net.deadline import CANCEL_POLL_S, Cancellable
 
 DEFAULT_HOSTS: Final = frozenset({"github.com", "gitlab.com", "bitbucket.org", "codeberg.org"})
@@ -158,31 +157,27 @@ def run_git(
     cancel: Cancellable | None = None,
     max_output: int | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
-    """Run git as the leader of a group of its own, so that stopping it stops
-    git-remote-https too.
+    """Run git as the leader of a group of its own (core.processes.run_group), so that
+    stopping it stops git-remote-https too.
 
     Threads drain git's output while this thread waits for git in CANCEL_POLL_S slices. The
     whole group is killed once `timeout` has passed (TimeoutExpired), once `cancel` raises (its
     error), once standard output passes `max_output` bytes (OutputLimitError), and on any
-    other exception, KeyboardInterrupt and SystemExit included: the terminal's Ctrl+C never
-    reaches a process in another group.
+    other exception, KeyboardInterrupt and SystemExit included. The main thread defers
+    Ctrl+C during startup and clean-up.
     """
     if cancel is not None:
         cancel.raise_if_cancelled()
-    proc = start_group(argv, env=env, cwd=cwd)
-    try:
-        out = Drain(proc.stdout, limit=max_output)
-        err = Drain(proc.stderr, keep_last=_STDERR_KEPT)
-        check = cancel.raise_if_cancelled if cancel is not None else None
-        wait(proc, (out, err), timeout=timeout, poll_s=CANCEL_POLL_S, check=check)
-    except BaseException:
-        kill_group(proc.pid)
-        proc.wait()
-        raise
-    else:
-        return subprocess.CompletedProcess(list(argv), proc.returncode, out.data(), err.data())
-    finally:
-        release(proc.pid)
+    return run_group(
+        argv,
+        env=env,
+        cwd=cwd,
+        timeout=timeout,
+        poll_s=CANCEL_POLL_S,
+        check=cancel.raise_if_cancelled if cancel is not None else None,
+        max_output=max_output,
+        keep_stderr=_STDERR_KEPT,
+    )
 
 
 def resolve_host(host: str) -> list[str]:

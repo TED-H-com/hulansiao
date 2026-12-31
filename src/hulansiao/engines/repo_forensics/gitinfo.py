@@ -37,14 +37,7 @@ from typing import Final
 
 from hulansiao.core.models import valid_unicode
 from hulansiao.core.ports import CancelToken
-from hulansiao.core.processes import (
-    Drain,
-    OutputLimitError,
-    kill_group,
-    release,
-    start_group,
-    wait,
-)
+from hulansiao.core.processes import OutputLimitError, run_group
 from hulansiao.engines.repo_forensics.tree import read_regular
 
 GIT_TIMEOUT_S: Final = 30.0
@@ -328,39 +321,33 @@ class _Runner:
         argv = [self.git, "--no-pager", "--no-replace-objects", f"--git-dir={self.git_dir}"]
         for option in HARDENING:
             argv += ["-c", option]
+        # run_group kills git's group on the cancel, a limit, KeyboardInterrupt or anything else.
         try:
-            proc = start_group([*argv, *args], env=_env(self.home, self.common_dir), cwd=self.home)
+            result = run_group(
+                [*argv, *args],
+                env=_env(self.home, self.common_dir),
+                cwd=self.home,
+                timeout=self.timeout,
+                poll_s=POLL_S,
+                check=self.cancel.raise_if_cancelled,
+                max_output=LS_TREE_MAX_BYTES,
+                keep_stderr=_STDERR_KEPT,
+            )
         except FileNotFoundError as exc:
             raise GitMetadataError(
                 "git is not installed, so git history was not inspected"
             ) from exc
+        except subprocess.TimeoutExpired as exc:
+            raise GitMetadataError(f"git did not answer within {self.timeout:g} s") from exc
+        except OutputLimitError as exc:
+            raise GitMetadataError("git output exceeded the size limit") from exc
         except OSError as exc:
             raise GitMetadataError(f"git could not be started ({exc.strerror})") from exc
-        try:
-            out = Drain(proc.stdout, limit=LS_TREE_MAX_BYTES)
-            err = Drain(proc.stderr, keep_last=_STDERR_KEPT)
-            wait(
-                proc,
-                (out, err),
-                timeout=self.timeout,
-                poll_s=POLL_S,
-                check=self.cancel.raise_if_cancelled,
-            )
-        except BaseException as exc:  # the cancel, a limit, KeyboardInterrupt or anything else
-            kill_group(proc.pid)
-            proc.wait()
-            if isinstance(exc, subprocess.TimeoutExpired):
-                raise GitMetadataError(f"git did not answer within {self.timeout:g} s") from exc
-            if isinstance(exc, OutputLimitError):
-                raise GitMetadataError("git output exceeded the size limit") from exc
-            raise
-        finally:
-            release(proc.pid)
-        if proc.returncode != 0:
+        if result.returncode != 0:
             if allow_fail:
                 return b""
-            raise GitMetadataError(_failure(err.data()))
-        return out.data()
+            raise GitMetadataError(_failure(result.stderr))
+        return result.stdout
 
     def lines(self, *args: str, allow_fail: bool = False) -> list[str]:
         text = self.run(*args, allow_fail=allow_fail).decode("utf-8", "replace")

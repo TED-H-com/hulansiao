@@ -72,6 +72,7 @@ def test_serve_audits_an_upload_and_stops_on_sigterm(tmp_path: Path) -> None:
     assert "Traceback" not in log
 
 
+@pytest.mark.usefixtures("terminal_sigint")
 def test_ctrl_c_ends_an_audit_that_waits_for_its_llm(tmp_path: Path) -> None:
     deck = build_deck(numbered(20, skip=range(16, 20)), title="Fixture bakery deck")
     own_llm = {"X-Hulansiao-LLM": "ollama", "X-Hulansiao-LLM-Model": "fictional-thinker-1"}

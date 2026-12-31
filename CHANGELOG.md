@@ -4,6 +4,24 @@ All notable changes to hulansiao are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Pressing Ctrl+C while git started or just after cancellation or timeout could leave git
+  and its helpers running. The cloner and repository history reader now defer Ctrl+C during
+  startup and clean-up. The exit handler also waits up to five seconds for a worker thread
+  to register a git process and defers Ctrl+C while stopping registered groups.
+- On Windows, taskkill now runs in its own process group so a console Ctrl+C cannot
+  interrupt it while it stops git and its helpers.
+
+### Known issues
+
+- If Python exits without running clean-up, for example on SIGTERM or SIGHUP with their
+  default handlers, git can keep running. A clone can then exceed the size limit and leave
+  files in a temporary directory. Stopping the systemd service stops its whole control group,
+  including git.
+
 ## [0.1.0] - 2026-12-30
 
 First release.
@@ -101,4 +119,5 @@ First release.
 - CI runs the test suite on Linux only. On Windows and macOS it installs the wheel and audits a
   deck; repository audits, which run git, are not tested there.
 
+[Unreleased]: https://github.com/TED-H-com/hulansiao/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/TED-H-com/hulansiao/releases/tag/v0.1.0
