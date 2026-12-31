@@ -1,8 +1,8 @@
 # Builds the project site with scripts/build_site.py and deploys it to GitHub Pages.
 #
 # The build audits the fictional demo fixtures offline, measures perf.json on the runner,
-# builds the hulansiao wheel, and downloads the Pyodide runtime, its packages and the two
-# PyPI wheels the deck engine needs; every downloaded file is checked against a digest pinned
+# builds the hulansiao wheel, and downloads the Pyodide runtime, its packages and the
+# PyPI wheels the deck engine needs. Every downloaded file is checked against a digest pinned
 # in the script, in Pyodide's lock file or in uv.lock. Actions are pinned to full commit SHAs.
 name: Pages
 
@@ -48,6 +48,13 @@ jobs:
 
       - name: Build the site
         run: uv run --frozen python scripts/build_site.py --out _site
+
+      - name: Check the built PPTX and PDF reader in Chromium
+        env:
+          HULANSIAO_SITE_DIR: _site
+        run: |
+          uv run --frozen playwright install --with-deps chromium
+          uv run --frozen pytest -q tests/e2e/test_site.py::test_in_browser_audit_matches_the_native_facade
 
       - name: Upload the site
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1

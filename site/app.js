@@ -24,12 +24,12 @@
 
       "catches.title": "What it catches",
       "catches.lead": "Concrete detectors across five target types, grounded in the underlying file structure and public records.",
-      "catches.deck.meta": ".pptx",
+      "catches.deck.meta": "PPTX / PDF",
       "catches.deck.title": "Pitch decks",
-      "catches.deck.1": "Printed page numbers that jump (15 → 20 means pages 16–19 are not in this file) and hidden slides.",
-      "catches.deck.2": "Speaker notes that contradict the slide, cropped images, and charts whose figures differ from the workbook embedded behind them.",
+      "catches.deck.1": "Gaps in printed page numbers, such as a jump from 15 to 20.",
+      "catches.deck.2": "In PPTX files, hidden slides, speaker notes that contradict the slide, cropped images and charts that disagree with embedded workbooks.",
       "catches.deck.3": "Related metrics on one slide measured over different time windows (Mar–Aug vs Jan–Sep vs Jan–Nov), or total growth from new stores while same-store sales fell.",
-      "catches.deck.4": "A per-store target set at a multiple (for example 3.2×) of the benchmark store cited on the same slide.",
+      "catches.deck.4": "A monthly revenue target far above the cited store’s results (for example 3.2×), even when the figures appear on different slides.",
 
       "catches.guru.meta": "text, screenshots, short videos",
       "catches.guru.title": "Guru posts",
@@ -113,32 +113,34 @@
       "findings.other": "{n} findings",
 
       "try.title": "Try it in your browser",
-      "try.lead": "Checks a .pptx deck with the deterministic deck engine, entirely in this browser tab via WebAssembly (Pyodide). The file is not uploaded anywhere.",
+      "try.lead": "Check a PowerPoint or PDF pitch deck in this tab. The file stays in your browser. For PDFs, the checker reads selectable text. Use the original PowerPoint to check speaker notes and embedded workbooks.",
       "try.size": "The first check downloads about {mb} MB (the Python runtime, its packages and hulansiao), so it takes a moment; later checks in this tab reuse them.",
-      "try.dropTitle": "Drop a .pptx file here, or click to choose",
-      "try.dropHint": "PowerPoint (.pptx) only, checked in this browser.",
+      "try.dropTitle": "Drop a PPTX or PDF deck here, or click to choose",
+      "try.dropHint": "For scanned pages, run OCR first.",
       "try.limit": "Up to {mb} MB.",
       "try.unavailable": "The in-browser checker is not available here. Use the command line instead.",
       "try.stage.file": "Reading the file…",
       "try.stage.runtime": "Loading the Python runtime…",
       "try.stage.packages": "Loading Python packages…",
       "try.stage.install": "Installing hulansiao…",
-      "try.stage.read": "Reading the slide XML…",
-      "try.stage.facts": "Extracting figures from slides, notes, charts and tables…",
+      "try.stage.read": "Reading the deck…",
+      "try.stage.facts": "Extracting figures from the deck…",
       "try.stage.checks": "Running the deck checks…",
       "try.stage.render": "Writing the reports…",
       "try.done": "Check complete.",
-      "try.err.not_pptx": "Only .pptx files can be checked in the browser. Use the command line for other formats.",
+      "try.err.unsupported_target": "Choose a PPTX or PDF pitch deck. For other formats, use the command line.",
       "try.err.too_large": "This file is larger than {mb} MB, the limit of the in-browser checker. Use the command line instead.",
       "try.err.unavailable": "The in-browser checker is not available here. Use the command line instead.",
       "try.err.runtime": "The Python runtime could not be loaded in this browser. Reload the page to try again, or use the command line.",
-      "try.err.input_error": "This file could not be read as a PowerPoint deck.",
+      "try.err.no_readable_text": "No readable text was found. Use the original deck or run text recognition (OCR) on scanned pages, then try again.",
+      "try.err.input_error": "This file could not be read as a PPTX or PDF deck.",
       "try.err.limit_exceeded": "This deck goes over one of the checker's safety limits (size, number of parts or compression ratio).",
       "try.err.unsafe_input": "This deck contains a part the checker refuses to open for safety reasons.",
       "try.err.internal": "The checker stopped with an internal error. Reload the page to try again, or use the command line.",
       "try.err.detail": "Details: {detail}",
+      "try.coverage": "Coverage and limitations",
       "try.findingsTitle": "Findings",
-      "try.noFindings": "No findings: the deck checks flagged nothing in this file.",
+      "try.noFindings": "No issues were flagged in the content the checker could read. Review the coverage notes above for missing text or unsupported content.",
       "try.downloadLabel": "Download the report:",
       "try.downloadHtml": "HTML",
       "try.downloadJson": "JSON",
@@ -201,12 +203,12 @@
 
       "catches.title": "能抓出哪些問題",
       "catches.lead": "針對五類常見目標，直接深入底層檔案結構與公開紀錄進行具體檢驗。",
-      "catches.deck.meta": ".pptx",
+      "catches.deck.meta": "PPTX / PDF",
       "catches.deck.title": "募資簡報",
-      "catches.deck.1": "頁碼跳號（例如 15 → 20 代表第 16–19 頁不在這份檔案裡）以及隱藏投影片。",
-      "catches.deck.2": "與投影片內容矛盾的講者備忘稿、遭裁切的圖片，以及數字與背後內嵌試算表不符的圖表。",
+      "catches.deck.1": "簡報上印出的頁碼有跳號，例如從第 15 頁跳到第 20 頁。",
+      "catches.deck.2": "PPTX 檔案另可檢查隱藏投影片、與投影片內容矛盾的講者備忘稿、遭裁切的圖片，以及數字與內嵌試算表不符的圖表。",
       "catches.deck.3": "同一張投影片上的相關指標各自挑選不同時間區間（3–8 月 vs 1–9 月 vs 1–11 月），或是總營收靠新展店撐起、既有同店營收卻下滑。",
-      "catches.deck.4": "將單店業績目標直接設為同一張投影片所引標竿店家的倍數（例如 3.2×）。",
+      "catches.deck.4": "單店月營收目標遠高於參考門市實績（例如 3.2 倍），即使兩個數字分別出現在不同頁。",
 
       "catches.guru.meta": "文字、截圖、短影音",
       "catches.guru.title": "大師貼文",
@@ -290,32 +292,34 @@
       "findings.other": "{n} 項發現",
 
       "try.title": "在瀏覽器中試用",
-      "try.lead": "透過 WebAssembly（Pyodide）在此瀏覽器分頁內以確定性簡報引擎檢驗 .pptx 簡報。檔案不會上傳至任何地方。",
+      "try.lead": "在此分頁檢驗 PowerPoint 或 PDF 投資簡報，檔案不會上傳。PDF 僅讀取可選取的文字。如需檢查講者備忘稿或內嵌試算表，請使用 PowerPoint 原檔。",
       "try.size": "第一次檢驗會下載約 {mb} MB（Python 執行環境、相關套件與 hulansiao），需要一點時間；同一分頁之後的檢驗會直接沿用。",
-      "try.dropTitle": "將 .pptx 檔案拖放到此處，或點擊選擇檔案",
-      "try.dropHint": "僅限 PowerPoint（.pptx）檔案，完全在本機瀏覽器內檢驗。",
+      "try.dropTitle": "將 PPTX 或 PDF 簡報拖放到此處，或點擊選擇檔案",
+      "try.dropHint": "掃描頁面請先做文字辨識（OCR）。",
       "try.limit": "上限 {mb} MB。",
       "try.unavailable": "這裡無法使用瀏覽器內建檢驗器，請改用命令列工具。",
       "try.stage.file": "正在讀取檔案…",
       "try.stage.runtime": "正在載入 Python 執行環境…",
       "try.stage.packages": "正在載入 Python 套件…",
       "try.stage.install": "正在安裝 hulansiao…",
-      "try.stage.read": "正在讀取投影片 XML…",
-      "try.stage.facts": "正在擷取投影片、備忘稿、圖表與表格中的數字…",
+      "try.stage.read": "正在讀取簡報…",
+      "try.stage.facts": "正在擷取簡報中的數字…",
       "try.stage.checks": "正在執行簡報檢驗…",
       "try.stage.render": "正在產生報告…",
       "try.done": "檢驗完成。",
-      "try.err.not_pptx": "瀏覽器內只能檢驗 .pptx 檔案，其他格式請改用命令列工具。",
+      "try.err.unsupported_target": "請選擇 PPTX 或 PDF 投資簡報。其他格式請改用命令列工具。",
       "try.err.too_large": "檔案超過瀏覽器檢驗器的 {mb} MB 上限，請改用命令列工具。",
       "try.err.unavailable": "這裡無法使用瀏覽器內建檢驗器，請改用命令列工具。",
       "try.err.runtime": "此瀏覽器無法載入 Python 執行環境。請重新整理頁面再試一次，或改用命令列工具。",
-      "try.err.input_error": "無法將這個檔案當作 PowerPoint 簡報讀取。",
+      "try.err.no_readable_text": "找不到可讀取的文字。請使用簡報原檔，或先對掃描頁面做文字辨識（OCR）再試一次。",
+      "try.err.input_error": "無法將這個檔案當作 PPTX 或 PDF 簡報讀取。",
       "try.err.limit_exceeded": "這份簡報超出檢驗器的安全上限（檔案大小、內部檔案數量或壓縮比）。",
       "try.err.unsafe_input": "這份簡報含有檢驗器基於安全考量拒絕開啟的內容。",
       "try.err.internal": "檢驗器發生內部錯誤而中止。請重新整理頁面再試一次，或改用命令列工具。",
       "try.err.detail": "詳細訊息：{detail}",
+      "try.coverage": "檢驗範圍與限制",
       "try.findingsTitle": "發現",
-      "try.noFindings": "沒有發現：簡報檢驗沒有在這份檔案中標記任何問題。",
+      "try.noFindings": "在可讀取的內容中未發現問題。請查看上方的檢驗範圍，確認是否有無法讀取的文字或不支援的內容。",
       "try.downloadLabel": "下載報告：",
       "try.downloadHtml": "HTML",
       "try.downloadJson": "JSON",
@@ -379,11 +383,12 @@
 
   /* Error codes from try.js (and the engine) that have their own message. */
   const TRY_ERRORS = new Set([
-    "not_pptx",
+    "unsupported_target",
     "too_large",
     "unavailable",
     "runtime",
     "input_error",
+    "no_readable_text",
     "limit_exceeded",
     "unsafe_input"
   ]);
@@ -537,8 +542,12 @@
   }
 
   function formatBadgeText(score, rawBand) {
+    const band = normalizeBand(rawBand);
+    const label = t("band." + band);
+    if (band === "INSUFFICIENT") {
+      return label;
+    }
     const number = formatScoreNumber(score);
-    const label = t("band." + normalizeBand(rawBand));
     return number ? number + " · " + label : label;
   }
 
@@ -875,6 +884,10 @@
     badge.textContent = formatBadgeText(score.value, score.band);
     byId("try-result-findings").textContent = formatFindings(findings.length);
 
+    const notices = Array.isArray(report.notices) ? report.notices : [];
+    byId("try-notices").replaceChildren(...notices.map((text) => el("li", null, text)));
+    byId("try-coverage").hidden = notices.length === 0;
+
     const items = [];
     for (const finding of findings) {
       const severity = hasKey(SEVERITY_CLASSES, finding.severity) ? finding.severity : "INFO";
@@ -893,7 +906,7 @@
 
   function downloadName(fileName, suffix) {
     const base = String(fileName || "deck")
-      .replace(/\.pptx$/i, "")
+      .replace(/\.(?:pptx|pdf)$/i, "")
       .replace(/[^a-zA-Z0-9._\u4e00-\u9fff-]+/g, "-")
       .replace(/^[-.]+|-+$/g, "");
     return (base || "deck") + "-hulan-report" + suffix;
@@ -961,15 +974,6 @@
       failTry("unavailable");
       return;
     }
-    if (!/\.pptx$/i.test(file.name || "")) {
-      failTry("not_pptx");
-      return;
-    }
-    if (file.size > info.maxDeckBytes) {
-      failTry("too_large", { mb: formatMb(info.maxDeckBytes) });
-      return;
-    }
-
     const runId = tryState.runId;
     tryState.busy = true;
     setTryEnabled(false);

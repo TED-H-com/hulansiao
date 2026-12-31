@@ -64,13 +64,13 @@
 
         <div class="catches-grid">
           <article class="card">
-            <span class="target-meta" data-i18n="catches.deck.meta">.pptx</span>
+            <span class="target-meta" data-i18n="catches.deck.meta">PPTX / PDF</span>
             <h3 data-i18n="catches.deck.title">Pitch decks</h3>
             <ul class="detector-list">
-              <li data-i18n="catches.deck.1">Printed page numbers that jump (15 → 20 means pages 16–19 are not in this file) and hidden slides.</li>
-              <li data-i18n="catches.deck.2">Speaker notes that contradict the slide, cropped images, and charts whose figures differ from the workbook embedded behind them.</li>
+              <li data-i18n="catches.deck.1">Gaps in printed page numbers, such as a jump from 15 to 20.</li>
+              <li data-i18n="catches.deck.2">In PPTX files, hidden slides, speaker notes that contradict the slide, cropped images and charts that disagree with embedded workbooks.</li>
               <li data-i18n="catches.deck.3">Related metrics on one slide measured over different time windows (Mar–Aug vs Jan–Sep vs Jan–Nov), or total growth from new stores while same-store sales fell.</li>
-              <li data-i18n="catches.deck.4">A per-store target set at a multiple (for example 3.2×) of the benchmark store cited on the same slide.</li>
+              <li data-i18n="catches.deck.4">A monthly revenue target far above the cited store’s results (for example 3.2×), even when the figures appear on different slides.</li>
             </ul>
           </article>
 
@@ -281,14 +281,14 @@
       <div class="container">
         <div class="section-header">
           <h2 id="try-heading" class="section-title" data-i18n="try.title">Try it in your browser</h2>
-          <p class="section-lead" data-i18n="try.lead">Checks a .pptx deck with the deterministic deck engine, entirely in this browser tab via WebAssembly (Pyodide). The file is not uploaded anywhere.</p>
+          <p class="section-lead" data-i18n="try.lead">Check a PowerPoint or PDF pitch deck in this tab. The file stays in your browser. For PDFs, the checker reads selectable text. Use the original PowerPoint to check speaker notes and embedded workbooks.</p>
           <p id="try-size" class="section-lead try-size" data-i18n="try.size" hidden>The first check downloads the Python runtime, its packages and hulansiao, so it takes a moment; later checks in this tab reuse them.</p>
         </div>
 
         <p id="try-unavailable" class="neutral-notice" data-i18n="try.unavailable" hidden>The in-browser checker is not available here. Use the command line instead.</p>
 
         <div id="try-picker" class="try-picker">
-          <input type="file" id="try-file-input" class="file-input-hidden" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation">
+          <input type="file" id="try-file-input" class="file-input-hidden" accept=".pptx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation">
           <label for="try-file-input" id="try-dropzone" class="dropzone">
             <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
@@ -296,8 +296,8 @@
               <line x1="12" y1="18" x2="12" y2="12"/>
               <polyline points="9 15 12 12 15 15"/>
             </svg>
-            <span class="dropzone-title" data-i18n="try.dropTitle">Drop a .pptx file here, or click to choose</span>
-            <span class="dropzone-hint"><span data-i18n="try.dropHint">PowerPoint (.pptx) only, checked in this browser.</span> <span id="try-limit" data-i18n="try.limit" hidden>Up to the size limit of the checker.</span></span>
+            <span class="dropzone-title" data-i18n="try.dropTitle">Drop a PPTX or PDF deck here, or click to choose</span>
+            <span class="dropzone-hint"><span data-i18n="try.dropHint">For scanned pages, run OCR first.</span> <span id="try-limit" data-i18n="try.limit" hidden>Up to the size limit of the checker.</span></span>
           </label>
         </div>
 
@@ -322,10 +322,15 @@
             </div>
           </div>
 
+          <section id="try-coverage" class="neutral-notice" aria-labelledby="try-coverage-heading" hidden>
+            <h3 id="try-coverage-heading" data-i18n="try.coverage">Coverage and limitations</h3>
+            <ul id="try-notices"></ul>
+          </section>
+
           <div class="card try-findings-card">
             <h3 id="try-findings-heading" class="try-findings-heading" data-i18n="try.findingsTitle">Findings</h3>
             <ol id="try-findings" class="finding-list" aria-labelledby="try-findings-heading"></ol>
-            <p id="try-findings-empty" class="try-findings-empty" data-i18n="try.noFindings" hidden>No findings: the deck checks flagged nothing in this file.</p>
+            <p id="try-findings-empty" class="try-findings-empty" data-i18n="try.noFindings" hidden>No issues were flagged in the content the checker could read. Review the coverage notes above for missing text or unsupported content.</p>
             <div class="try-downloads">
               <span class="try-downloads-label" data-i18n="try.downloadLabel">Download the report:</span>
               <a id="try-download-html" class="btn btn-primary" data-i18n="try.downloadHtml">HTML</a>

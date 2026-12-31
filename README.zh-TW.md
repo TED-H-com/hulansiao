@@ -74,13 +74,15 @@ wrote hulansiao-out/hulan-card.png
 
 | 目標 | hulansiao 會找什麼 |
 |---|---|
-| **募資簡報**（`.pptx`） | 印出的頁碼跳號（15 → 20：本檔案沒有第 16–19 頁）。投影片與自己的講者備忘稿不一致。相關指標用不同的期間衡量（3–8月、1–9月、1–11月）。總營收成長靠新店撐起、同店卻衰退（−48%）。目標遠高於簡報自己引用的基準（3.2 倍）。圖表與內嵌活頁簿的數字不符。數字或門市狀態在不同投影片間改變。隱藏投影片、裁切過的圖片、審閱註解與被刪除投影片的殘跡。 |
+| **投資與募資簡報**（`.pptx` 或 PDF） | 印出的頁碼跳號（例如從 15 跳到 20）。相關指標用不同的期間衡量（3–8月、1–9月、1–11月）。總營收成長靠新店撐起、同店卻衰退（−48%）。目標遠高於簡報自己引用的基準（3.2 倍）。數字或門市狀態在不同投影片間改變。提供 `.pptx` 原檔還能比對投影片與講者備忘稿、圖表與內嵌活頁簿，並檢查隱藏投影片、裁切過的圖片、審閱註解與被刪除投影片的殘跡。 |
 | **大師與社群貼文**（文字、含圖片／GIF／影片的貼文資料夾、網址） | 已停用的 AI 工具被說成仍在運作，或被宣稱具備它沒有的能力（比對有日期、有原文出處的登錄資料）。號稱即時的儀表板上帶著 `示意 (Demo)` 標記。文字與圖片中的人名不一致。組織圖的職位塞滿 AI 產品名稱。動畫停在同一個狀態、進度條原地循環。互動誘餌，以及無從查證的人力宣稱。 |
 | **程式碼庫**（github.com、gitlab.com、bitbucket.org 或 codeberg.org 上的公開 https 網址，或目錄） | 比對 README 的宣稱與程式碼：README 點名的函式，每一處定義都只是空殼；宣稱的能力（AI 模型、代理人、向量搜尋）背後只有空殼或執行不到的程式碼。以 tree-sitter 在 Python、JavaScript 與 TypeScript 中找出空殼函式、寫死的資料、先等待再回傳固定結果的「假工作」，以及什麼都不做的 UI 事件處理器。沒有任何進入點會執行到的 agent 與 engine 模組。測試替換掉自己要測的程式碼，或只斷言常數。測試失敗也不會讓 CI 失敗。建置與覆蓋率徽章的結果直接寫在圖片網址裡。授權條款、鎖定檔、測試與可見的提交歷史。被稽核的程式碼從不執行，git 只做唯讀查詢。 |
 | **論文**（PDF、DOI、arXiv 編號） | Crossref、OpenAlex、Semantic Scholar 或 arXiv 都查不到的參考文獻。已撤稿的參考文獻。日期晚於稽核日期的 arXiv 編號。編號大於參考文獻清單最後一號的內文引用。引用某篇文獻來支持其摘要並未提到的內容。宣稱最佳表現、顯著性或首創，卻沒有基準、變異數或檢定。 |
 | **新聞報導**（網址或 HTML） | 標題比內文更強烈：絕對化用語、拿掉內文的保留語氣、內文沒有的數字或引述。彼此矛盾的數字。事實查核比對（設定 `COFACTS_APP_ID` 時查詢 Cofacts，以及選用的台灣事實查核中心與 MyGoPen 站內搜尋）。由你提供的 Media Bias/Fact Check CSV 媒體評等。 |
 
-發現只描述證據呈現的事實，措辭中性（「本檔案沒有第 16–19 頁」、「截至 2026-12-30 未獲佐證」），並標記為需要人工複核，從不揣測動機。
+**投資簡報是 PDF 嗎？** 執行 `hulansiao check deck.pdf`、把檔案拖進 `hulansiao serve` 的網頁，或交給 MCP 工具 `audit_target`。系統會依 PDF 檔案或 `.pdf` 直連網址的內容，判斷要查核簡報或論文。報告會列出實際查核範圍，並附上 PDF 頁碼與可選取的原文。若是純圖片掃描檔，請先做文字辨識（OCR），或從原檔匯出可選取文字的 PDF。
+
+發現只描述證據呈現的事實，措辭中性（「印出的頁碼從 15 跳到 20」、「截至 2026-12-30 未獲佐證」），並標記為需要人工複核，從不揣測動機。
 
 ## 分數怎麼算
 
@@ -106,7 +108,7 @@ score = 100 · Σ(wᵢ · cᵢ · fᵢ) / Σ(wᵢ · cᵢ)
 
 - **命令列。** `hulansiao check <目標>`，可搭配 `-f html,json,md,png`、`-o 目錄`、`--card portrait`、`--offline`、`--timeout 秒數`、`--llm 供應商`、`--model 模型` 與 `--browser-profile 目錄`。另有 `history list|show|delete`、`cache purge`、`registry list|show|verify`、`doctor` 與 `mock-upstream`。結束碼：0 已稽核、2 輸入錯誤、3 設定錯誤、4 網路錯誤、5 逾時、6 缺少選用相依套件、130 已取消。
 - **網頁版。** `hulansiao serve`（127.0.0.1:8790）：拖放檔案，或貼上網址、DOI、文字，即時看稽核進度。路徑若是 http(s) 網址，就會被當成目標，所以 `http://127.0.0.1:8790/https://example.com/post` 會稽核該頁面。可在瀏覽器中使用自己的 LLM 金鑰，用 **追問這個漏洞（Interrogate this flaw）** 針對單一發現詢問模型，並瀏覽已儲存的報告。
-- **MCP 伺服器。** `hulansiao mcp` 提供代理程式四個工具：`audit_target`、`diff_pptx_forensics`、`verify_citations` 與 `trace_repo_claims`。
+- **MCP 伺服器。** `hulansiao mcp` 提供 `audit_target`、`diff_pptx_forensics`（PowerPoint 或 PDF 簡報）、`verify_citations`（論文）與 `trace_repo_claims` 四個工具。
 
   ```sh
   claude mcp add hulansiao -- uvx --from git+https://github.com/TED-H-com/hulansiao hulansiao mcp
@@ -120,7 +122,7 @@ score = 100 · Σ(wᵢ · cᵢ · fᵢ) / Σ(wᵢ · cᵢ)
   ```
 
   [`skills/hulansiao`](skills/hulansiao/SKILL.md) 裡的代理技能會教代理程式執行稽核，並負責任地轉述發現。
-- **在瀏覽器裡。** [網站](https://ted-h-com.github.io/hulansiao/)以 WebAssembly（Pyodide）執行簡報檢查，簡報不會離開你的裝置。
+- **在瀏覽器裡。** [網站](https://ted-h-com.github.io/hulansiao/)以 WebAssembly（Pyodide）在你的裝置上查核簡報，支援 50 MiB 以內的 `.pptx` 與 PDF，檔案不會上傳。網站一律把 PDF 當作簡報。要查核論文與引文，請用命令列、本機網頁版或 MCP 伺服器。
 - **容器。** `docker build -t hulansiao .`，接著 `docker run --rm -p 127.0.0.1:8790:8790 -v hulansiao-data:/data hulansiao`。
 - **使用者服務。** `sh scripts/install.sh --service` 以 uv 安裝命令列工具，並把網頁版以 `systemd --user` 服務跑在 127.0.0.1（可加 `--port N`、`--wheel 檔案`、`--uninstall`）。
 

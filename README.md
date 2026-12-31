@@ -87,14 +87,20 @@ wrote hulansiao-out/hulan-card.png
 
 | Target | What hulansiao looks for |
 |---|---|
-| **Pitch decks** (`.pptx`) | Printed page numbers that jump (15 → 20: pages 16–19 are not in this file). Slides that disagree with their own speaker notes. Related metrics measured over different windows (3–8月, 1–9月, 1–11月). Total growth from new stores while same-store sales fell (−48%). Targets set far above the benchmark the deck cites (3.2×). Charts that disagree with their embedded workbooks. Figures and store statuses that change between slides. Hidden slides, cropped pictures, reviewer comments and traces of removed slides. |
+| **Pitch decks** (`.pptx` or PDF) | Gaps in printed page numbers (15 → 20 skips 16–19). Related metrics measured over different windows (3–8月, 1–9月, 1–11月). Total growth from new stores while same-store sales fell (−48%). Targets far above the cited benchmark (3.2×). Figures and store statuses that change between slides. The original `.pptx` also lets you check speaker notes against slides, charts against embedded workbooks, hidden slides, cropped pictures, reviewer comments and traces of removed slides. |
 | **Guru and social posts** (text, a post folder with images, GIFs or video, a URL) | AI tools named as working after they were retired, or credited with capabilities they do not have, checked against a dated, source-quoted registry. `示意 (Demo)` badges on dashboards presented as live. Names that differ between the text and the image. Org charts whose roles are filled with AI product names. Animations stuck on one state, progress bars that loop. Engagement bait, and workforce claims with nothing to check them against. |
 | **Code repositories** (a public https URL on github.com, gitlab.com, bitbucket.org or codeberg.org, or a directory) | README claims checked against the code: a function the README names whose every definition is a stub, and capabilities (AI models, agents, vector search) that rest only on hollow or unreachable code. Stubs, hard-coded data, sleep-then-return “work” and UI handlers that do nothing, found with tree-sitter in Python, JavaScript and TypeScript. Agent and engine modules that no entry point reaches. Tests that patch the very code they test, or assert constants. CI that cannot fail when the tests fail. Build and coverage badges whose result is written into the image URL. Licence, lockfile, tests and visible history. The audited code is never run, and git only reads. |
 | **Papers** (PDF, DOI, arXiv id) | References that Crossref, OpenAlex, Semantic Scholar or arXiv cannot find. Retracted references. arXiv ids dated after the audit date. Numbered in-text citations beyond the end of the reference list. Sentences that cite a work for something its abstract does not say. State-of-the-art, significance and priority claims without baselines, variance or tests. |
 | **News articles** (URL or HTML) | Headlines stronger than the body: absolute wording, dropped hedges, numbers or quotes the body does not carry. Figures that contradict each other. Fact-check lookups (Cofacts when `COFACTS_APP_ID` is set, plus optional Taiwan FactCheck Center and MyGoPen site searches). Outlet ratings from a Media Bias/Fact Check CSV you supply. |
 
-Findings describe what the evidence shows, in neutral words ("pages 16–19 are not in this
-file", "not corroborated as of 2026-12-30"), and flag the claim for human review. They never
+**Checking an investor presentation in PDF.** Run `hulansiao check deck.pdf`, drop it into
+`hulansiao serve` or give it to the MCP tool `audit_target`. For files and direct `.pdf` links,
+hulansiao uses the content to choose between deck and paper checks. Check the report notices
+to see which checks ran. PDF findings point to the page and quote the selectable text.
+For image-only scans, run OCR first or export a PDF with selectable text.
+
+Findings describe what the evidence shows, in neutral words ("printed numbers skip pages
+16–19", "not corroborated as of 2026-12-30"), and flag the claim for human review. They never
 guess at intent.
 
 ## How the score works
@@ -137,7 +143,8 @@ With too little checkable evidence (Σ wᵢ · cᵢ below 0.5) the band is `INSU
   the browser, ask a model about one finding with **Interrogate this flaw**, and browse saved
   reports.
 - **MCP server.** `hulansiao mcp` gives agents four tools: `audit_target`,
-  `diff_pptx_forensics`, `verify_citations` and `trace_repo_claims`.
+  `diff_pptx_forensics` (PowerPoint or PDF decks), `verify_citations` (papers) and
+  `trace_repo_claims`.
 
   ```sh
   claude mcp add hulansiao -- uvx --from git+https://github.com/TED-H-com/hulansiao hulansiao mcp
@@ -152,8 +159,9 @@ With too little checkable evidence (Σ wᵢ · cᵢ below 0.5) the band is `INSU
 
   The agent skill in [`skills/hulansiao`](skills/hulansiao/SKILL.md) teaches an agent to run
   audits and report findings responsibly.
-- **In your browser.** The [website](https://ted-h-com.github.io/hulansiao/) runs the deck
-  check in WebAssembly (Pyodide). The deck never leaves your device.
+- **In your browser.** The [website](https://ted-h-com.github.io/hulansiao/) checks `.pptx`
+  and PDF files up to 50 MiB as pitch decks in WebAssembly (Pyodide). The deck never leaves
+  your device. For paper and citation checks, use the CLI, local web app or MCP server.
 - **Container.** `docker build -t hulansiao .` then
   `docker run --rm -p 127.0.0.1:8790:8790 -v hulansiao-data:/data hulansiao`.
 - **As a user service.** `sh scripts/install.sh --service` installs the CLI with uv and runs the

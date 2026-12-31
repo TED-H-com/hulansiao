@@ -12,7 +12,7 @@
  * window.HulansiaoTry.audit(file, onProgress)
  *   -> Promise<{report, html, json, markdown}>; onProgress({stage, fraction}) where stage is
  *      runtime | packages | install | read | facts | checks | render and fraction is 0-1 or
- *      null. Rejects with an Error whose `code` is not_pptx, too_large, unavailable,
+ *      null. Rejects with an Error whose `code` is unsupported_target, too_large, unavailable,
  *      runtime, internal or an engine error code (input_error, limit_exceeded, ...), and
  *      whose `detail` is the underlying message.
  */
@@ -20,7 +20,7 @@
   "use strict";
 
   const BOOT_STAGES = new Set(["runtime", "packages", "install"]);
-  const ENGINE_STAGES = { "pptx.read": "read", "pptx.facts": "facts", "report.render": "render" };
+  const ENGINE_STAGES = { "pptx.read": "read", "pdf.read": "read", "pptx.facts": "facts", "report.render": "render" };
 
   let manifestPromise = null;
   let worker = null;
@@ -56,7 +56,7 @@
     }
     if (!manifestPromise) {
       manifestPromise = window
-        .fetch("try.json", { headers: { Accept: "application/json" } })
+        .fetch("try.json", { cache: "no-cache", headers: { Accept: "application/json" } })
         .then(function (response) {
           if (!response.ok) {
             throw failure("unavailable", "try.json: HTTP " + response.status);
@@ -166,8 +166,8 @@
 
   async function audit(file, onProgress) {
     const manifest = await loadManifest();
-    if (!file || !/\.pptx$/i.test(file.name || "")) {
-      throw failure("not_pptx");
+    if (!file || !/\.(?:pptx|pdf)$/i.test(file.name || "")) {
+      throw failure("unsupported_target");
     }
     if (file.size > manifest.max_deck_bytes) {
       throw failure("too_large", file.size + " bytes");

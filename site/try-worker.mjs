@@ -27,6 +27,8 @@ function lastLine(text) {
 
 async function fetchWheel(wheel) {
   const response = await fetch(new URL(wheel.url, self.location.href), {
+    // A new deployment can replace a wheel without changing its versioned filename.
+    cache: "no-cache",
     integrity: wheel.integrity,
     credentials: "same-origin"
   });

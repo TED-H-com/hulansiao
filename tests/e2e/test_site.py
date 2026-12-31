@@ -4,12 +4,13 @@ scripts/build_site.py builds the site (demo reports and perf.json, without the i
 checker) and the page is checked at desktop (1440 px) and phone (390 px) widths: no
 horizontal overflow, every same-origin link and image answers 200 and other links are https,
 the language toggle translates every data-i18n element, the demo cards come from
-reports/index.json, and the console stays free of errors. The Try section's own refusals (not
-a .pptx, too large) are checked against a stand-in try.json, before any runtime loads.
+reports/index.json, and the console stays free of errors. The Try section's own refusals
+(unsupported format, too large) are checked against a stand-in try.json, before any runtime loads.
 
-The in-browser audit needs Pyodide on disk: set HULANSIAO_PYODIDE_DIR to a Pyodide 314.0.8
-directory (for example node_modules/pyodide). Wheels it lacks (openpyxl and et-xmlfile, as
-pinned by uv.lock) are then downloaded and checked against their pinned digests.
+Pages tests the built site using HULANSIAO_SITE_DIR. To build the checker locally,
+set HULANSIAO_PYODIDE_DIR to a Pyodide 314.0.8
+directory (for example node_modules/pyodide). Wheels it lacks (openpyxl, et-xmlfile and
+pypdf, as pinned by uv.lock) are then downloaded and checked against their pinned digests.
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ from playwright.sync_api import (
 
 from hulansiao import __version__
 from hulansiao.browser import audit_pptx
+from hulansiao_testkit.pdfs import image_only_pdf, pitch_deck_pdf, text_pdf
 from hulansiao_testkit.pitch_deck import FIXTURE
 from hulansiao_testkit.scripts import load_script
 
@@ -156,6 +158,8 @@ def visit(browser: Browser) -> Iterator[Callable[..., Visit]]:
 
         def request(sent: Request) -> None:
             seen.requests.append(sent.url)
+            if sent.method != "GET":
+                seen.problems.append(f"unexpected {sent.method} to {sent.url}")
 
         page.on("console", console)
         page.on("pageerror", lambda error: seen.problems.append(f"pageerror: {error}"))
@@ -301,6 +305,8 @@ def test_try_refuses_other_files_before_loading_the_checker(
     seen = visit(base_url, 390, 844, before=stand_in)
     page = seen.page
     expect(page.locator("#try-file-input")).to_be_enabled()
+    accept = (page.locator("#try-file-input").get_attribute("accept") or "").split(",")
+    assert {".pptx", ".pdf", "application/pdf"} <= set(accept)
     expect(page.locator("#try-size")).to_contain_text("about 18 MB")
     expect(page.locator("#try-limit")).to_have_text("Up to 1 MB.")
     expect(page.locator("#try-unavailable")).to_be_hidden()
@@ -310,16 +316,17 @@ def test_try_refuses_other_files_before_loading_the_checker(
     )
     error = page.locator("#try-error-text")
     expect(error).to_have_text(
-        "Only .pptx files can be checked in the browser. Use the command line for other formats."
+        "Choose a PPTX or PDF pitch deck. For other formats, use the command line."
     )
     page.locator("#lang-toggle").click()
-    expect(error).to_have_text("瀏覽器內只能檢驗 .pptx 檔案，其他格式請改用命令列工具。")
+    expect(error).to_have_text("請選擇 PPTX 或 PDF 投資簡報。其他格式請改用命令列工具。")
     page.locator("#lang-toggle").click()
 
-    page.locator("#try-file-input").set_input_files(
-        {"name": "big.pptx", "mimeType": "application/octet-stream", "buffer": bytes(MB + 1)}
-    )
-    expect(error).to_contain_text("larger than 1 MB")
+    for name in ("big.pdf", "big.pptx"):
+        page.locator("#try-file-input").set_input_files(
+            {"name": name, "mimeType": "application/octet-stream", "buffer": bytes(MB + 1)}
+        )
+        expect(error).to_contain_text("larger than 1 MB")
     expect(page.locator("#try-result")).to_be_hidden()
     assert_fits(page)
     loaded = [url for url in seen.requests if "/pyodide/" in url or "try-worker" in url]
@@ -327,9 +334,10 @@ def test_try_refuses_other_files_before_loading_the_checker(
     assert seen.problems == []
 
 
-def test_in_browser_audit_matches_the_native_facade(
-    visit: Callable[..., Visit], site: Path, tmp_path: Path
-) -> None:
+def _checker_site(site: Path, tmp_path: Path) -> Path:
+    built = os.environ.get("HULANSIAO_SITE_DIR")
+    if built:
+        return Path(built)
     pyodide_dir = os.environ.get(PYODIDE_ENV)
     if not pyodide_dir:
         pytest.skip(
@@ -345,29 +353,78 @@ def test_in_browser_audit_matches_the_native_facade(
         wheel=None,
         pypi=build_site.pypi_artifacts(build_site.PYPI_WHEELS, lock_text),
     )
-    native = json.loads(audit_pptx(FIXTURE.read_bytes(), FIXTURE.name)["json"])
 
-    with serve(checker_site) as base_url:
+    return checker_site
+
+
+def test_in_browser_audit_matches_the_native_facade(
+    visit: Callable[..., Visit], site: Path, tmp_path: Path
+) -> None:
+    with serve(_checker_site(site, tmp_path)) as base_url:
         seen = visit(base_url)
         page = seen.page
         expect(page.locator("#try-size")).to_be_visible()
-        page.locator("#try-file-input").set_input_files(str(FIXTURE))
-        expect(page.locator("#try-result")).to_be_visible(timeout=180_000)
+        assert_deck_report(page, FIXTURE)
+        page.locator("#try-reset").click()
+        expect(page.locator("#try-result")).to_be_hidden()
 
-        score = native["score"]
-        badge = page.locator("#try-result-badge").inner_text()
-        assert badge.startswith(f"{round(score['value'])} · ")
-        titles = page.locator("#try-findings .finding-title").all_text_contents()
-        assert titles == [finding["title"] for finding in native["findings"]]
-        frame = page.frame_locator("#try-iframe")
-        expect(frame.locator("h1").first).to_have_text(native["title"])
-        assert page.locator("#try-iframe").get_attribute("sandbox") == ""
+        # The PDF goes through the same browser worker. Every finding still needs evidence.
+        page.set_viewport_size({"width": 390, "height": 844})
+        pdf = tmp_path / "coppercloud.PDF"
+        pdf.write_bytes(pitch_deck_pdf())
+        assert_deck_report(page, pdf)
+        page.locator("#lang-toggle").click()
+        expect(page.locator("#try-coverage-heading")).to_have_text("檢驗範圍與限制")
+        assert_fits(page)
 
-        with page.expect_download() as download:
-            page.locator("#try-download-json").click()
-        browser_report = json.loads(Path(download.value.path()).read_text(encoding="utf-8"))
-        assert download.value.suggested_filename == "fixture_pitch_deck_forensics-hulan-report.json"
-        for key in ("target", "title", "score", "findings", "labels", "notices"):
-            assert browser_report[key] == native[key], key
+        # A partly readable PDF needs a coverage warning, even when nothing was flagged.
+        page.locator("#try-reset").click()
+        page.locator("#try-file-input").set_input_files(
+            {
+                "name": "partial.pdf",
+                "mimeType": "application/pdf",
+                "buffer": text_pdf([["Coppercloud Bakery pitch deck"], []]),
+            }
+        )
+        expect(page.locator("#try-findings-empty")).to_be_visible(timeout=30_000)
+        expect(page.locator("#try-result-badge")).to_have_text("證據不足")
+        expect(page.locator("#try-coverage")).to_be_visible()
+        expect(page.locator("#try-notices")).to_contain_text("OCR")
+
+        # A scan with no text should explain the limitation, without showing a clean result.
+        page.locator("#try-file-input").set_input_files(
+            {"name": "scan.pdf", "mimeType": "application/pdf", "buffer": image_only_pdf()}
+        )
+        expect(page.locator("#try-error-text")).to_contain_text("文字辨識", timeout=30_000)
+        expect(page.locator("#try-result")).to_be_hidden()
+        page.locator("#lang-toggle").click()
+        expect(page.locator("#try-error-text")).to_contain_text("No readable text")
+        assert_fits(page)
         assert foreign(seen.requests, base_url) == []
         assert seen.problems == []
+
+
+def assert_deck_report(page: Page, path: Path) -> None:
+    native = json.loads(audit_pptx(path.read_bytes(), path.name)["json"])
+    assert any(f["detector"] == "pptx.pagination" for f in native["findings"])
+    page.locator("#try-file-input").set_input_files(str(path))
+    expect(page.locator("#try-result")).to_be_visible(timeout=180_000)
+    assert_fits(page)
+
+    score = native["score"]
+    badge = page.locator("#try-result-badge").inner_text()
+    assert badge.startswith(f"{round(score['value'])} · ")
+    titles = page.locator("#try-findings .finding-title").all_text_contents()
+    assert titles == [finding["title"] for finding in native["findings"]]
+    expect(page.locator("#try-coverage")).to_be_visible()
+    assert page.locator("#try-notices li").all_text_contents() == native["notices"]
+    frame = page.frame_locator("#try-iframe")
+    expect(frame.locator("h1").first).to_have_text(native["title"])
+    assert page.locator("#try-iframe").get_attribute("sandbox") == ""
+
+    with page.expect_download() as download:
+        page.locator("#try-download-json").click()
+    browser_report = json.loads(Path(download.value.path()).read_text(encoding="utf-8"))
+    assert download.value.suggested_filename == f"{path.stem}-hulan-report.json"
+    for key in ("target", "title", "score", "findings", "labels", "notices"):
+        assert browser_report[key] == native[key], key

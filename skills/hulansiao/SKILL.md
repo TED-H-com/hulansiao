@@ -1,6 +1,6 @@
 ---
 name: hulansiao
-description: Audit a pitch deck (.pptx), guru or social post, code repository, paper (PDF, DOI, arXiv id) or news article for hype and unsupported claims with hulansiao, then report evidence-anchored findings in neutral wording. Use when the user asks whether a deck, post, README, paper or article is credible, inflated, cherry-picked or self-contradictory.
+description: Audit a pitch deck (.pptx or PDF), guru or social post, code repository, paper (PDF, DOI, arXiv id) or news article for hype and unsupported claims with hulansiao, then report evidence-anchored findings in neutral wording. Use when the user asks whether a deck, post, README, paper or article is credible, inflated, cherry-picked or self-contradictory.
 ---
 
 # hulansiao: evidence-grounded hype audits
@@ -21,6 +21,11 @@ With hulansiao installed, the command is `hulansiao check <target> -f json,md -o
 
 - `<target>` is a local file or directory, a URL, a DOI, an arXiv id, or the pasted text of a
   post (quote it).
+- For a PDF file or direct `.pdf` link, check the selected engine and the report notices.
+  hulansiao chooses deck or paper checks from the content. A PDF deck provides only
+  selectable text. Cite the PDF page and quote. For image-only scans, request a searchable
+  PDF or run OCR locally. Use the original `.pptx` to check speaker notes, hidden slides,
+  cropped pictures and embedded workbooks.
 - `-f/--format` takes any of `html,json,md,png` (default: all four). `-o/--out` is the output
   directory (default `hulansiao-out`). `--card portrait` renders a portrait share card.
   `--timeout SECONDS` stops a long audit (default 600; `0` for no limit). `--offline` makes
@@ -58,7 +63,7 @@ With hulansiao installed, the command is `hulansiao check <target> -f json,md -o
 ## Use it as an MCP server
 
 `hulansiao mcp` serves four tools over stdio: `audit_target` (any target, optional `out_dir`
-for the report files), `diff_pptx_forensics` (.pptx only), `verify_citations` (papers only)
+for the report files), `diff_pptx_forensics` (.pptx or PDF decks), `verify_citations` (papers only)
 and `trace_repo_claims` (repositories only). Relative paths resolve against the server's
 working directory, so prefer absolute paths.
 

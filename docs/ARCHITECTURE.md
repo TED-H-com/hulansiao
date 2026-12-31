@@ -45,7 +45,9 @@ Imports only point down. `lint-imports` enforces three contracts on every build:
 ```mermaid
 flowchart LR
     input["path · URL · DOI · arXiv id · text"] --> router["core.router<br/>Target"]
-    router --> engine["engine.analyze(target, ctx)<br/>deterministic findings + material"]
+    router -- "PDF file or direct .pdf link" --> pdf["engines.pdf.read_pages<br/>deck or paper?"]
+    pdf --> engine["deterministic engine<br/>findings + material"]
+    router -- "other inputs" --> engine
     engine --> llm{"LLM configured?"}
     llm -- yes --> adversarial["engines.adversarial<br/>persona review, quotes checked"]
     llm -- no --> assemble
@@ -59,8 +61,13 @@ flowchart LR
    by their magic bytes, so a renamed file still reaches the right engine. Input from the web
    app is routed with `allow_local=False`: text typed into a browser never names a file on the
    server.
-2. **Run the engine.** `service.audit` picks the engine for the target kind and calls
-   `engine.analyze(target, ctx)`. The `EngineContext` carries the limits, the clock, a cancel
+2. **Run the engine.** `service.audit` normally picks the engine for the target kind and calls
+   `engine.analyze(target, ctx)`. For PDF files and direct `.pdf` links, the worker reads the
+   pages once with `engines.pdf.read_pages`. It uses `is_pdf_deck` to check for pitch language,
+   financial metrics, page layout and scholarly headings. The selected deck or paper engine
+   receives those same pages through `analyze_pdf(pages, ctx)`. Only papers go on to scholarly
+   lookups. DOI and arXiv inputs, including arXiv PDF links, retain the paper workflow.
+   The `EngineContext` carries the limits, the clock, a cancel
    token, a progress sink and the injected ports (fetcher, LLM, OCR, frame extractor,
    repository cloner, page capturer). An engine returns deterministic findings and the
    material a second stage may read.
@@ -126,11 +133,17 @@ Bands: below 20 `SOLID`, below 40 `MOSTLY_SOLID`, below 60 `MIXED`, below 80 `HY
 
 | Engine | Input | What it checks |
 |---|---|---|
-| `pptx_forensics` | `.pptx` | printed page numbers against slide order, slides against their speaker notes, measurement windows that differ per metric, short samples, total growth against same-store growth, targets against benchmarks, figures and store statuses across slides, metric labels that switch, charts against their embedded workbooks, cropped pictures, hidden slides, traces of removed slides, reviewer comments and file metadata |
+| `pptx_forensics` | `.pptx` or PDF pitch deck | printed page numbers against slide order, measurement windows that differ per metric, short samples, total growth against same-store growth, targets against benchmarks, figures and store statuses across slides, metric labels that switch. PowerPoint also supports comparisons with speaker notes and embedded workbooks, checks for cropped pictures, hidden slides, traces of removed slides, reviewer comments and file metadata |
 | `social_guru` | post bundles, images, GIFs and videos, social URLs | AI tools named as working after they were retired, or credited with capabilities they do not have (dated AI tool registry); demo badges on dashboards; names that disagree between the text and the image; org charts filled with product names; stuck animations and cosmetic progress loops; engagement bait; workforce claims with nothing to check them against |
 | `repo_forensics` | public git repositories, local directories | README claims against implemented, reachable code (FABRICATED when a README names a function that is only a stub; the VAPORWARE label), stubs, hard-coded data, simulated work and no-op UI handlers found with tree-sitter (Python, JavaScript, TypeScript), modules no entry point reaches, tests that call mocks of the code they test, CI that cannot fail, static status badges, repository hygiene; git runs read-only |
 | `paper_forensics` | PDF, DOI, arXiv id | references that cannot be found in Crossref, OpenAlex, Semantic Scholar or arXiv; retracted references; arXiv identifiers dated after the audit date; numbered in-text citations beyond the end of the reference list; sentences that cite a work for something its abstract does not say (citation laundering); claims of state-of-the-art results, significance or priority without the baselines, variance or tests to back them |
 | `news_forensics` | article URLs and HTML | headlines against the body (absolute wording, dropped hedges, numbers and quotes the body does not carry), figures that contradict each other, fact-check lookups (Cofacts when `COFACTS_APP_ID` is set, and the TFC and MyGoPen site searches when enabled), outlet ratings from a CSV you supply |
+
+PDF deck checks use selectable text and preserve printed numbers. Each physical PDF page
+corresponds to one slide. Findings use `TextSpanAnchor` with the page and character offsets
+in its normalized text. The PDF reader performs no OCR and has no access to the PowerPoint
+OOXML parts. The paper reader separately removes running headers and footers and rejoins
+wrapped sentences.
 
 ## Ports and adapters
 
@@ -173,10 +186,12 @@ that terminates the process directly), git can keep running.
   "Interrogate this flaw" drawer streams a model's answer to a question about one finding, and
   a panel lists, searches and deletes saved reports.
 - **MCP server** (`mcp.server`): `audit_target`, `diff_pptx_forensics`, `verify_citations` and
-  `trace_repo_claims` over stdio. Each returns a compact summary: up to 25 findings, each with
-  all of its anchors and quotes, and the number left out.
-- **Pages site**: static pages with the fixture reports, plus a deck check that runs
-  `hulansiao.browser` in Pyodide. The deck never leaves the browser.
+  `trace_repo_claims` over stdio. For a PDF, `audit_target` chooses the engine automatically.
+  The deck and citation tools reject a mismatched document before running checks.
+  Each summary includes up to 25 findings with all their anchors and quotes, plus the number
+  left out.
+- **Pages site** runs `hulansiao.browser.audit_pptx` in Pyodide for both `.pptx` and PDF
+  presentations. It always runs deck checks. The deck never leaves the browser.
 
 ## Storage and configuration
 

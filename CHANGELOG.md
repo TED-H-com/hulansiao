@@ -6,7 +6,22 @@ All notable changes to hulansiao are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Check PDF pitch decks in the browser, on the command line, in the local web app and
+  through MCP. Findings cite the PDF page and the extracted text. Scans need OCR first.
+- Compare monthly targets with a reference store named on another slide. Check combined
+  growth against changes in monthly figures disclosed in the speaker notes.
+- The browser checker shows what it read, including pages without readable text and gaps in
+  cached PowerPoint slide numbers that need confirmation.
+
 ### Fixed
+
+- PowerPoint decks using package-root paths could appear to contain zero slides. These
+  paths now resolve to the slides and their supporting parts. An unreadable slide stops
+  the check before later slides can be misnumbered.
+- Recognize figures and reporting windows in separate labels, including stacked text boxes.
+  Keep store counts for a promotion separate from company-wide totals.
 
 - Pressing Ctrl+C while git started or just after cancellation or timeout could leave git
   and its helpers running. The cloner and repository history reader now defer Ctrl+C during

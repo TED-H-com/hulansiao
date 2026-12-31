@@ -39,6 +39,14 @@ access turned off, and also refuses a parsed tree that has a DTD. Images are cap
 count before decoding; video frames are extracted by `ffmpeg` with a byte cap, a frame cap and a
 time limit. Limits live in `core.limits.Limits`.
 
+**PDF files.** The CLI, local web app and MCP server read the text layer of a PDF file or
+direct `.pdf` link once, then use its content to select deck or paper checks. The reader
+processes at most 400 pages, with text limits of 200,000 characters per page and 2,000,000
+per document by default. It does not run OCR. Only the paper checks query scholarly indexes.
+Automatic detection can misclassify a document. For confidential material, use a local file
+with `hulansiao check deck.pdf --offline --llm none --no-history` to disable network lookups,
+model review and history storage. The command still writes report files to the output directory.
+
 **URLs.** Every URL that came from the user or from audited content is fetched by the
 SSRF-guarded fetcher (`net.http`) with `trusted=False`, except a repository URL, which git
 clones (see **Repositories**), and a post opened through a browser profile (see **Pages that
@@ -133,6 +141,7 @@ that is removed afterwards, and text input never names a server-side path.
 local file paths, exactly like the CLI. URLs go through the same guarded fetcher.
 
 **Pages site.** The in-browser deck check runs Python in WebAssembly (Pyodide) on your device.
+It treats both `.pptx` and PDF files as presentations and runs deterministic checks only.
 The deck is never uploaded.
 
 **Supply chain.** Dependencies are locked with hashes in `uv.lock`; the CI gates install them
