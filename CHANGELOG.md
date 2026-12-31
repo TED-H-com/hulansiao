@@ -14,6 +14,9 @@ All notable changes to hulansiao are recorded here. The format follows
   to register a git process and defers Ctrl+C while stopping registered groups.
 - On Windows, taskkill now runs in its own process group so a console Ctrl+C cannot
   interrupt it while it stops git and its helpers.
+- The web app's key dialog now waits for the provider list and retries failed requests
+  when reopened. If loading takes longer than ten seconds, the dialog displays an error
+  and still lets the user remove a saved key.
 
 ### Known issues
 

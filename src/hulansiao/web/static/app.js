@@ -43,6 +43,7 @@ const I18N = {
     model_bad: "A model name uses letters, digits and . _ : / @ + - only, up to 200 characters.",
     model_has_key: "The model field holds the API key. Put the key in the key field.",
     storage_off: "This browser does not allow local storage, so the key cannot be saved.",
+    config_failed: "The server's settings could not be loaded, so no provider can be chosen. Close this window and open it again to retry.",
     forget: "Forget key",
     close: "Close",
     save: "Save",
@@ -115,6 +116,7 @@ const I18N = {
     model_bad: "模型名稱只能使用英數字與 . _ : / @ + -，最多 200 個字元。",
     model_has_key: "模型欄位填的是 API 金鑰，請把金鑰移到金鑰欄位。",
     storage_off: "這個瀏覽器不允許本機儲存，因此無法儲存金鑰。",
+    config_failed: "無法載入伺服器的設定，因此無法選擇供應商。請關閉這個視窗後再開啟一次以重試。",
     forget: "忘記金鑰",
     close: "關閉",
     save: "儲存",
@@ -164,6 +166,8 @@ function initialLanguage() {
 
 const state = {
   lang: initialLanguage(), file: null, job: null, source: null, shown: null, config: null, drawer: null,
+  // The /api/config request under way, and whether the key dialog is waiting for it to open.
+  configRequest: null, keyOpening: false,
   // The audit history panel: mode is on, off or unavailable (null until /api/health answers).
   saved: { mode: null, query: "", reports: [], more: false, loaded: false, ticket: 0, timer: null },
 };
@@ -303,7 +307,7 @@ function chooseProvider() {
   updateKeyHints();
 }
 
-function openKeyDialog() {
+function fillKeyDialog() {
   const providers = (state.config && state.config.providers) || [];
   const own = readByok();
   const select = $("key-provider");
@@ -313,8 +317,19 @@ function openKeyDialog() {
   $("key-offline").hidden = !(state.config && state.config.offline);
   $("key-forget").disabled = !own;
   chooseProvider();
+  if (!state.config) keyError(t("config_failed"));
+}
+
+// The providers come from /api/config, which the page asks for as it starts: a dialog opened
+// before the answer waits for it, and one opened after the request failed asks again.
+async function openKeyDialog() {
+  if (state.keyOpening || $("key-dialog").open) return;
+  state.keyOpening = true;
+  if (!state.config) await loadConfig();
+  state.keyOpening = false;
+  fillKeyDialog();
   $("key-dialog").showModal();
-  select.focus();
+  $("key-provider").focus();
 }
 
 function closeKeyDialog() {
@@ -330,7 +345,7 @@ function saveKey(event) {
   const typed = $("key-secret").value.trim();
   const model = $("key-model").value.trim();
   const key = typed || (own && own.provider === provider ? own.key : "");
-  if (!info) return keyError(t("key_missing"));
+  if (!info) return keyError(state.config ? t("key_missing") : t("config_failed"));
   if (!key && info.needs_key) return keyError(t("key_missing"));
   if (key && !KEY_PATTERN.test(key)) return keyError(t("key_bad"));
   if (model && !MODEL_PATTERN.test(model)) return keyError(t("model_bad"));
@@ -365,13 +380,26 @@ function wireKeyDialog() {
   });
 }
 
-async function loadConfig() {
-  try {
-    state.config = await api("/api/config");
-  } catch (error) {
-    state.config = null; // the chip shows "LLM off" and the dialog lists no provider
+// One request at a time: whoever asks while one is under way waits for that one.
+function loadConfig() {
+  if (!state.configRequest) {
+    // A stalled request must not keep the user from opening the dialog to forget a key.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    state.configRequest = api("/api/config", { signal: controller.signal })
+      .then((config) => {
+        state.config = config;
+      })
+      .catch(() => {
+        state.config = null; // the chip shows "LLM off" and the key dialog says why it is empty
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        state.configRequest = null;
+        renderChip();
+      });
   }
-  renderChip();
+  return state.configRequest;
 }
 
 function showError(message) {

@@ -20,7 +20,15 @@ from pathlib import Path
 
 import pytest
 import uvicorn
-from playwright.sync_api import Browser, ConsoleMessage, Page, Request, expect, sync_playwright
+from playwright.sync_api import (
+    Browser,
+    ConsoleMessage,
+    Page,
+    Request,
+    Route,
+    expect,
+    sync_playwright,
+)
 
 from hulansiao.core.ports import FixedClock
 from hulansiao.mock_upstream.server import bind, bound_url
@@ -317,3 +325,128 @@ def test_own_key_from_the_dialog_drives_the_audit(
     assert KEY not in server.log_path.read_text(encoding="utf-8", errors="replace")
     data = server.log_path.parent / ".xdg-data"
     assert not any(KEY.encode() in path.read_bytes() for path in data.rglob("*") if path.is_file())
+
+
+# ----------------------------------------------------------------- the settings arrive late
+
+CONFIG = "**/api/config"
+CONFIG_FAILED = (
+    "The server's settings could not be loaded, so no provider can be chosen. "
+    "Close this window and open it again to retry."
+)
+
+
+def held_requests(page: Page, held: list[Route]) -> None:
+    """Wait until the page's request for its settings is held."""
+    deadline = time.monotonic() + 30
+    while not held:
+        assert time.monotonic() < deadline, "the page never asked for its settings"
+        page.wait_for_timeout(20)
+
+
+def save_key_for_openai(page: Page) -> None:
+    page.select_option("#key-provider", "openai")
+    page.fill("#key-secret", KEY)
+    page.click("#key-save")
+    expect(page.locator("#key-dialog")).to_be_hidden()
+    expect(page.locator("#llm-chip")).to_have_text("Your key: openai")
+
+
+def test_the_key_dialog_opened_before_the_settings_arrive_lists_the_providers(
+    server: RunningServer, browser: Browser
+) -> None:
+    # The dialog filled its provider list once, as it opened; opened before /api/config
+    # answered, it stayed empty, and no key could be saved.
+    page = browser.new_page(viewport={"width": 390, "height": 844}, locale="en-US")
+    errors: list[str] = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    held: list[Route] = []
+    page.route(CONFIG, held.append)
+    try:
+        page.goto(server.base_url)
+        held_requests(page, held)
+        page.click("#key-button")
+        held[0].continue_()
+        expect(page.locator("#key-dialog")).to_be_visible()
+        expect(page.locator("#key-provider")).to_be_focused()
+        expect(page.locator("#key-error")).to_be_hidden()
+        save_key_for_openai(page)
+        assert len(held) == 1  # the dialog waited for the page's own request
+        assert not errors, errors
+    finally:
+        page.close()
+
+
+def test_stalled_settings_still_let_the_user_forget_a_key_and_retry(
+    server: RunningServer, browser: Browser
+) -> None:
+    page = browser.new_page(locale="en-US")
+    held: list[Route] = []
+    try:
+        page.clock.install()
+        page.goto(server.base_url)
+        page.click("#key-button")
+        save_key_for_openai(page)
+        assert stored_key(page) == KEY
+
+        # The settings request on reload never answers. Advance only the browser's clock.
+        page.route(CONFIG, held.append, times=1)
+        page.reload()
+        held_requests(page, held)
+        page.click("#key-button")
+        page.clock.fast_forward(10_000)
+        expect(page.locator("#key-error")).to_have_text(CONFIG_FAILED)
+        page.click("#key-forget")
+        expect(page.locator("#key-dialog")).to_be_hidden()
+        assert stored_key(page) is None
+
+        page.click("#key-button")
+        expect(page.locator("#key-dialog")).to_be_visible()
+        expect(page.locator("#key-error")).to_be_hidden()
+        save_key_for_openai(page)
+    finally:
+        page.close()
+
+
+def test_the_key_dialog_asks_for_the_settings_again_after_they_failed_to_load(
+    server: RunningServer, browser: Browser
+) -> None:
+    # A failed /api/config left the dialog empty, with no word of why, until the page was
+    # reloaded.
+    page = browser.new_page(viewport={"width": 1440, "height": 900}, locale="en-US")
+    errors: list[str] = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    answered: list[int] = []
+    failing = True
+
+    def config(route: Route) -> None:
+        if failing:
+            answered.append(503)
+            route.fulfill(status=503, json={"error": {"message": "unavailable", "hint": ""}})
+        else:
+            answered.append(200)
+            route.continue_()
+
+    page.route(CONFIG, config)
+    try:
+        page.goto(server.base_url)
+        page.click("#key-button")
+        expect(page.locator("#key-dialog")).to_be_visible()
+        expect(page.locator("#key-error")).to_have_text(CONFIG_FAILED)
+        expect(page.locator("#key-provider option")).to_have_count(0)
+        page.click("#key-save")
+        expect(page.locator("#key-error")).to_have_text(CONFIG_FAILED)
+        page.keyboard.press("Escape")
+        expect(page.locator("#key-dialog")).to_be_hidden()
+        failing = False
+        page.click("#key-button")
+        expect(page.locator("#key-dialog")).to_be_visible()
+        expect(page.locator("#key-error")).to_be_hidden()
+        save_key_for_openai(page)
+        # Each opening asked again, unless it could wait for a request under way (the page's
+        # own, at the first opening): failures until the server answered, then one success.
+        assert answered[-1] == 200, answered
+        assert set(answered[:-1]) == {503}, answered
+        assert not errors, errors
+    finally:
+        page.close()
