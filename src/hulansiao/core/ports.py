@@ -175,6 +175,7 @@ class CapturedPage:
     text: str
     screenshot_png: bytes | None
     captured_at: datetime
+    text_truncated: bool = False
 
 
 # --------------------------------------------------------------------------- vision

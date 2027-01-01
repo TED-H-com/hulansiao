@@ -175,6 +175,7 @@ class SocialGuruEngine:
             target_sha256=sha256,
             target_size=size,
             material=material(post, media),
+            review_skip_reason=post.review_skip_reason,
         )
 
 

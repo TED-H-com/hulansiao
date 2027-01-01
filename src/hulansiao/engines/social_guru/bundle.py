@@ -142,6 +142,7 @@ class Post:
     sha256: str | None = None
     size: int | None = None
     notices: tuple[str, ...] = ()
+    review_skip_reason: str = ""
 
 
 class _Digest:

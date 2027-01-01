@@ -169,7 +169,7 @@ class PlaywrightCapture:
                 hint="hulansiao only captures public pages.",
             )
         title = page.title()
-        text = page.inner_text("body")[: self._max_text_chars]
+        text = page.inner_text("body")
         height = page.evaluate(
             "Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)"
         )
@@ -182,7 +182,8 @@ class PlaywrightCapture:
         return CapturedPage(
             url=page.url,
             title=title,
-            text=text,
+            text=text[: self._max_text_chars],
+            text_truncated=len(text) > self._max_text_chars,
             screenshot_png=screenshot,
             captured_at=self._clock.now(),
         )

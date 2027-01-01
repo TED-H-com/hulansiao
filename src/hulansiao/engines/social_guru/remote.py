@@ -72,13 +72,20 @@ def _captured(url: str, ctx: EngineContext) -> Post:
         raise InputError(f"{url} needs a browser capture", hint=BROWSER_HINT)
     ctx.step("social.capture", f"capturing {url} with the configured browser profile")
     page = ctx.capturer.capture(url)
-    text = page.text.strip()[: ctx.limits.text_max_chars]
+    captured = page.text.strip()
+    truncated = page.text_truncated or len(captured) > ctx.limits.text_max_chars
+    text = captured[: ctx.limits.text_max_chars]
     notices = [
         (
             f"Captured {page.url} through the configured browser profile at "
             f"{page.captured_at.isoformat()}."
         )
     ]
+    if truncated:
+        notices.append(
+            f"Captured text reached the text limit. Only the first {len(text)} characters "
+            "were checked. Supply the complete post for AI review."
+        )
     stills: tuple[Still, ...] = ()
     if page.screenshot_png:
         image = open_image(page.screenshot_png, "page screenshot", ctx.limits)
@@ -111,6 +118,7 @@ def _captured(url: str, ctx: EngineContext) -> Post:
         platform=_host(page.url),
         url=page.url,
         stills=stills,
+        review_skip_reason="incomplete browser capture" if truncated else "",
         notices=tuple(notices),
     )
 
@@ -147,6 +155,7 @@ def _preview(url: str, ctx: EngineContext) -> Post:
         posted_at=posted_at,
         posted_on=posted_on,
         url=result.url,
+        review_skip_reason="only a link preview was available",
         notices=tuple(notices),
     )
 

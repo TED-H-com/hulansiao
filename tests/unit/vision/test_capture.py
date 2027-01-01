@@ -135,7 +135,12 @@ def test_read_only_capture_and_routing(tmp_path: Path, launch: MagicMock) -> Non
     )
     result = capture.capture(_URL)
     assert result == CapturedPage(
-        _URL + "/final", "Quarterly update", "Fictional Corp", b"page image", _CLOCK.now()
+        _URL + "/final",
+        "Quarterly update",
+        "Fictional Corp",
+        b"page image",
+        _CLOCK.now(),
+        text_truncated=True,
     )
     launch.assert_called_once_with(
         str(tmp_path),

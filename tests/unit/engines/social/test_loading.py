@@ -40,6 +40,7 @@ from hulansiao.core.ports import (
 )
 from hulansiao.core.router import LocatorKind, Target, route
 from hulansiao.engines.base import EngineContext
+from hulansiao.engines.social_guru import SocialGuruEngine
 from hulansiao.engines.social_guru.bundle import Post, load_local
 from hulansiao.engines.social_guru.remote import load_url, read_meta
 from hulansiao_testkit import guru
@@ -798,3 +799,26 @@ def test_empty_browser_capture(tmp_path: Path) -> None:
     capturer = FakeCapturer(_page("   ", None))
     with pytest.raises(UpstreamError, match="contained no text"):
         load_url(route(_FICTIONAL_POST), _ctx(tmp_path, capturer=capturer))
+
+
+@pytest.mark.parametrize("boundary", ["capturer", "engine", "exact"])
+def test_browser_capture_reports_partial_text(tmp_path: Path, boundary: str) -> None:
+    text = "12 of 50 participants (60%)."
+    page = replace(
+        _page(text + (" Additional words." if boundary == "engine" else ""), None),
+        text_truncated=boundary == "capturer",
+    )
+    ctx = _ctx(tmp_path, capturer=FakeCapturer(page), limits=Limits(text_max_chars=len(text)))
+    result = SocialGuruEngine().analyze(route(_FICTIONAL_POST), ctx)
+    assert any(f.detector == "social.proportion" for f in result.findings)
+    if boundary == "exact":
+        assert not result.review_skip_reason
+    else:
+        assert result.review_skip_reason == "incomplete browser capture"
+        assert any("text limit" in notice for notice in result.notices)
+
+
+def test_link_preview_alone_cannot_qualify_for_full_review(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, fetcher=FakeFetcher(_result()))
+    result = SocialGuruEngine().analyze(route(_FICTIONAL_POST), ctx)
+    assert result.review_skip_reason == "only a link preview was available"
