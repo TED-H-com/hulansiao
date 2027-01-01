@@ -94,7 +94,16 @@ _IMAGE_MAGIC: tuple[tuple[bytes, str], ...] = (
     (b"GIF87a", "image/gif"),
     (b"GIF89a", "image/gif"),
 )
-_TEXT_SUFFIXES = frozenset({".md", ".markdown", ".txt"})
+TEXT_SUFFIXES = frozenset({".md", ".markdown", ".txt", ".csv", ".tsv"})
+OFFICE_SUFFIXES = {
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
+_OFFICE_PARTS = {
+    ".pptx": "ppt/presentation.xml",
+    ".docx": "word/document.xml",
+    ".xlsx": "xl/workbook.xml",
+}
 _HTML_SUFFIXES = frozenset({".html", ".htm", ".xhtml"})
 _CODE_SUFFIXES = frozenset({".py", ".js", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java", ".rb"})
 MIN_INLINE_TEXT = 12
@@ -282,9 +291,22 @@ def _route_path(raw: str, path: Path) -> Target:
             media_type="application/pdf",
         )
     if head.startswith(b"PK\x03\x04"):
-        if _zip_has(resolved, "ppt/presentation.xml"):
+        kind = _office_format(resolved)
+        if kind == ".pptx":
             return Target(raw, TargetKind.PPTX, LocatorKind.LOCAL_FILE, name, path=resolved)
-        raise UnsupportedTargetError(f"{name} is a ZIP container but not a PowerPoint .pptx file")
+        if kind == suffix and suffix in OFFICE_SUFFIXES:
+            return Target(
+                raw,
+                TargetKind.SOCIAL,
+                LocatorKind.LOCAL_FILE,
+                name,
+                path=resolved,
+                media_type=OFFICE_SUFFIXES[suffix],
+            )
+        raise UnsupportedTargetError(
+            f"{name} is not a supported Office document",
+            hint="Choose an original PPTX, DOCX or XLSX with the matching file extension.",
+        )
     media = _image_type(head) or _video_type(head)
     if media is not None:
         return Target(
@@ -308,7 +330,7 @@ def _route_path(raw: str, path: Path) -> Target:
             path=resolved,
             media_type="application/json",
         )
-    if suffix in _TEXT_SUFFIXES:
+    if suffix in TEXT_SUFFIXES:
         return Target(
             raw,
             TargetKind.SOCIAL,
@@ -316,6 +338,11 @@ def _route_path(raw: str, path: Path) -> Target:
             name,
             path=resolved,
             media_type="text/plain",
+        )
+    if suffix in {".doc", ".xls"}:
+        raise UnsupportedTargetError(
+            f"{name} is a legacy binary {suffix} file",
+            hint=f"Save it as {suffix}x or a searchable PDF first.",
         )
     if suffix == ".ppt":
         raise UnsupportedTargetError(
@@ -341,13 +368,15 @@ def _head(path: Path, size: int = 1024) -> bytes:
         return handle.read(size)
 
 
-def _zip_has(path: Path, member: str) -> bool:
-    """Whether the ZIP lists `member`; InputError when its directory cannot be read at all."""
+def _office_format(path: Path) -> str | None:
+    """Identify a single Office root without unpacking. SafeZip validates before extraction."""
     try:
         with zipfile.ZipFile(path) as archive:
-            return member in archive.namelist()
+            names = archive.namelist()
+            kinds = [ext for ext, part in _OFFICE_PARTS.items() if part in names]
+            return kinds[0] if len(kinds) == 1 else None
     except OSError:
-        return False
+        return None
     except (zipfile.BadZipFile, NotImplementedError, ValueError) as exc:
         # A truncated download, a name that is not the UTF-8 it claims, an unknown ZIP version.
         raise InputError(f"{path.name} is not a valid ZIP container: {exc}") from exc

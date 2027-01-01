@@ -139,6 +139,8 @@ def test_full_width_characters_outside_the_host_still_route() -> None:
         ("data.json", b'{"post":"hello"}', TargetKind.SOCIAL, "application/json"),
         ("post.md", b"# Title", TargetKind.SOCIAL, "text/plain"),
         ("post.txt", b"Title", TargetKind.SOCIAL, "text/plain"),
+        ("table.CSV", b"Title,Amount", TargetKind.SOCIAL, "text/plain"),
+        ("table.tsv", b"Title\tAmount", TargetKind.SOCIAL, "text/plain"),
     ],
 )
 def test_local_file_routing(
@@ -417,3 +419,35 @@ def test_a_file_name_that_is_not_utf8_is_shown_with_a_replacement_character(
     assert target.display_name == "paper\ufffd.pdf"
     assert target.path == path.resolve()
     assert target.path.read_bytes() == b"%PDF-1.7\n"
+
+
+@pytest.mark.parametrize(
+    ("suffix", "member", "media"),
+    [
+        ("DOCX", "word/document.xml", "wordprocessingml.document"),
+        ("xlsx", "xl/workbook.xml", "spreadsheetml.sheet"),
+    ],
+)
+def test_office_container_requires_a_matching_member(
+    tmp_path: Path, suffix: str, member: str, media: str
+) -> None:
+    path = tmp_path / f"Quarterly.{suffix}"
+    with ZipFile(path, "w") as archive:
+        archive.writestr(ZipInfo(member), b"<root/>")
+    target = route(str(path))
+    assert target.kind is TargetKind.SOCIAL
+    assert target.locator is LocatorKind.LOCAL_FILE
+    assert target.media_type == "application/vnd.openxmlformats-officedocument." + media
+    with ZipFile(path, "a") as archive:
+        archive.writestr(ZipInfo("ppt/presentation.xml"), b"<presentation/>")
+    with pytest.raises(UnsupportedTargetError):
+        route(str(path))
+
+
+@pytest.mark.parametrize("suffix", [".doc", ".xls"])
+def test_older_office_formats_have_a_conversion_hint(tmp_path: Path, suffix: str) -> None:
+    path = tmp_path / f"Report{suffix}"
+    path.write_bytes(b"unrecognized document")
+    with pytest.raises(UnsupportedTargetError) as exc:
+        route(str(path))
+    assert f"{suffix}x" in (exc.value.hint or "")
