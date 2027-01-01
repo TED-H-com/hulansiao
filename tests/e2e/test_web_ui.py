@@ -347,3 +347,31 @@ def test_manual_pdf_checks_use_the_selected_engine(browser: Browser, tmp_path: P
             assert not problems
         finally:
             page.close()
+
+
+def test_document_picker_explains_scope_before_submission(
+    browser: Browser, server: RunningServer
+) -> None:
+    page, problems = open_page(browser, f"{server.base_url}/", 390, 844)
+    picker = page.locator("#file")
+    accepted = set((picker.get_attribute("accept") or "").split(","))
+    assert {".docx", ".xlsx", ".csv", ".tsv", ".markdown"} <= accepted
+    hint = page.locator("#document-scope")
+    expect(hint).to_be_hidden()
+    for name, note in (
+        ("report.DOCX", "body paragraphs"),
+        ("report.csv", "checked as text"),
+        ("report.xlsx", "stored values"),
+    ):
+        picker.set_input_files(
+            {"name": name, "mimeType": "application/octet-stream", "buffer": b"sample"}
+        )
+        expect(hint).to_contain_text(note)
+        assert_no_horizontal_overflow(page, 390)
+    page.click("#lang-toggle")
+    expect(hint).to_contain_text("隱藏的列或欄")
+    page.click("#file-clear")
+    expect(hint).to_be_hidden()
+    expect(hint).to_be_empty()
+    assert not problems
+    page.close()

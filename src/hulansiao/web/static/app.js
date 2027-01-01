@@ -6,7 +6,10 @@ const I18N = {
     headline: "Drop anything. Get evidence, not vibes.",
     lead: "Audit pitch decks (.pptx or PDF), guru posts, repositories, papers and news articles. Choose PDF checks or let us select them automatically.",
     input_label: "Target to audit",
-    placeholder: "Paste a URL, DOI, arXiv id or the post text — or drop a .pptx / .pdf / image / video here, or paste a screenshot.",
+    placeholder: "Paste a URL, DOI, arXiv id, post or screenshot. Drop a PPTX, PDF, DOCX, XLSX, text file, image or video here.",
+    scope_docx: "Only body paragraphs and tables are checked. Headers, footers, notes and drawings are excluded. AI review uses the extracted text.",
+    scope_xlsx: "Checks stored values from visible sheets. Hidden rows and columns may be included. AI sees the extracted text. Cached results may be stale. Formulas are never run.",
+    scope_text: "The file is checked as text. Table structure and formulas are not evaluated.",
     choose_file: "Choose file",
     audit: "Audit",
     official_label: "Compare with Taiwan official data",
@@ -112,7 +115,10 @@ const I18N = {
     headline: "丟進來就好。給你證據，不給感覺。",
     lead: "查核投資簡報（.pptx 或 PDF）、大師貼文、程式碼庫、論文與新聞。可自選 PDF 查核方式，也可由系統自動判斷。",
     input_label: "要查核的目標",
-    placeholder: "貼上網址、DOI、arXiv 編號或貼文內容，或把 .pptx / .pdf / 圖片 / 影片拖進來，也可以直接貼上截圖。",
+    placeholder: "貼上網址、DOI、arXiv 編號、貼文或截圖。也可拖放 PPTX、PDF、DOCX、XLSX、文字檔、圖片或影片。",
+    scope_docx: "只查正文段落和表格，不含頁首頁尾、註腳與圖形。AI 複核使用擷取到的文字。",
+    scope_xlsx: "只查可見工作表的儲存值，可能包含隱藏的列或欄。AI 複核使用擷取到的文字。公式快取可能過期，系統不會執行公式。",
+    scope_text: "按原文查核，不會檢查表格結構或執行公式。",
     choose_file: "選擇檔案",
     audit: "開始查核",
     official_label: "比對台灣官方資料",
@@ -269,6 +275,7 @@ function applyLanguage() {
   }
   $("lang-toggle").textContent = t("lang_button");
   renderChip();
+  renderDocumentScope();
   if ($("key-dialog").open) updateKeyHints();
 }
 
@@ -537,8 +544,18 @@ function showError(message) {
   box.hidden = !message;
 }
 
+function renderDocumentScope() {
+  const name = state.file?.name || "";
+  const key = /\.docx$/i.test(name) ? "scope_docx" : /\.xlsx$/i.test(name) ? "scope_xlsx" :
+    /\.(?:csv|tsv|md|markdown)$/i.test(name) ? "scope_text" : "";
+  const hint = $("document-scope");
+  hint.textContent = key ? t(key) : "";
+  hint.hidden = !key;
+}
+
 function setFile(file) {
   state.file = file;
+  renderDocumentScope();
   $("file-chip").hidden = !file;
   $("file-name").textContent = file ? `${file.name} · ${(file.size / 1024).toFixed(0)} KB` : "";
 }

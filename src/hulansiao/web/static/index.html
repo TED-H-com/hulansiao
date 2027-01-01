@@ -92,11 +92,12 @@
   <form id="drop-form" class="drop" autocomplete="off">
     <label for="target" class="sr-only" data-i18n="input_label">Target to audit</label>
     <textarea id="target" name="target" rows="4" data-i18n-placeholder="placeholder"
-      placeholder="Paste a URL, DOI, arXiv id or the post text — or drop a .pptx / .pdf / image / video here, or paste a screenshot."></textarea>
+      placeholder="Paste a URL, DOI, arXiv id, post or screenshot. Drop a PPTX, PDF, DOCX, XLSX, text file, image or video here."></textarea>
     <div id="file-chip" class="chip" hidden>
       <span id="file-name"></span>
       <button type="button" id="file-clear" class="ghost small" aria-label="Remove file">×</button>
     </div>
+    <p id="document-scope" class="muted fine" role="status" hidden></p>
     <div class="pdf-option">
       <label for="pdf-mode" data-i18n="pdf_mode">PDF checks for this audit</label>
       <select id="pdf-mode" name="pdf_mode" aria-describedby="pdf-hint">
@@ -124,7 +125,7 @@
     </div>
     <div class="drop-actions">
       <label class="file-pick ghost">
-        <input type="file" id="file" name="file" accept=".pptx,.pdf,.png,.jpg,.jpeg,.gif,.webp,.mp4,.mov,.webm,.html,.htm,.json,.md,.txt">
+        <input type="file" id="file" name="file" accept=".pptx,.pdf,.docx,.xlsx,.csv,.tsv,.markdown,.png,.jpg,.jpeg,.gif,.webp,.mp4,.mov,.webm,.html,.htm,.json,.md,.txt">
         <span data-i18n="choose_file">Choose file</span>
       </label>
       <button type="submit" id="submit" class="primary" data-i18n="audit" disabled>Audit</button>
