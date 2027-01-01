@@ -1,7 +1,7 @@
 """Relays an LLM's answer about one finding to the browser as Server-Sent Events.
 
-Events: `token` ({"text"}) for each piece of the answer as the provider streams it, then
-`done` ({"provider", "model", "chars"}), or `error` ({"code", "message", "hint"}).
+Optional evidence precedes token events. A successful done event includes provider, model,
+character count and an opt-in continuation token. An error ends the stream without a token.
 
 The provider's stream blocks, so a daemon thread pumps it into an asyncio queue and the event
 loop only waits on that queue. When the response ends early (the reader pressed Stop or left,
@@ -28,12 +28,15 @@ from starlette.types import Receive, Scope, Send
 from hulansiao.core.errors import BusyError, HulansiaoError
 from hulansiao.core.ports import CancelToken
 from hulansiao.service.byok import OwnKeyLLM
+from hulansiao.service.evidence_tools import EvidenceResult
 from hulansiao.service.interrogation import stoppable
+from hulansiao.web.conversations import MAX_ANSWER_CONTEXT
 
 logger = logging.getLogger(__name__)
 
 #: Answers relayed at the same time; each one holds a provider connection and a thread.
 MAX_ANSWERS: Final = 4
+MAX_PENDING_EVENTS: Final = 32
 POLL_S: Final = 0.2
 KEEPALIVE_S: Final = 15.0
 SHUTTING_DOWN: Final[dict[str, JsonValue]] = {
@@ -75,18 +78,20 @@ class Answer:
 
     def __init__(
         self,
-        pieces: Iterator[str],
+        pieces: Iterator[str | EvidenceResult],
         *,
         provider: str,
         model: str,
         own: OwnKeyLLM | None,
         release: Callable[[], None],
+        remember: Callable[[str], str] | None = None,
     ) -> None:
         self._pieces = pieces
         self._provider = provider
         self._model = model
         self._own = own
         self._release = release
+        self._remember = remember
         self._stop = CancelToken()
         self._lock = threading.Lock()
         self._released = False
@@ -97,8 +102,16 @@ class Answer:
         """The SSE stream. The provider is asked when the first event is requested."""
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[Event] = asyncio.Queue()
+        # Count callbacks waiting on the event loop as well as queued events. A slow
+        # browser must not let the provider fill memory, or block stop() indefinitely.
+        pending = threading.BoundedSemaphore(MAX_PENDING_EVENTS)
 
         def put(event: Event) -> None:
+            while not self._stop.cancelled:
+                if pending.acquire(timeout=POLL_S):
+                    break
+            else:
+                return
             try:
                 loop.call_soon_threadsafe(queue.put_nowait, event)
             except RuntimeError:  # the event loop is gone: nobody is listening any more
@@ -112,6 +125,7 @@ class Answer:
         idle = 0.0
         while True:
             if closing():
+                self.stop()
                 yield sse("error", dict(SHUTTING_DOWN))
                 return
             try:
@@ -122,9 +136,10 @@ class Answer:
                     idle = 0.0
                     yield ": keepalive\n\n"
                 continue
+            pending.release()
             idle = 0.0
             yield sse(kind, data)
-            if kind != "token":
+            if kind in {"done", "error"}:
                 return
 
     def stop(self) -> None:
@@ -156,17 +171,28 @@ class Answer:
         if not self._begin():
             return
         chars = 0
+        retained = ""
         try:
             with stoppable(self._stop):
                 for piece in self._pieces:
                     if self._stop.cancelled:
                         return
-                    chars += len(piece)
-                    put(("token", {"text": piece}))
-            last: Event = (
-                "done",
-                {"provider": self._provider, "model": self._model, "chars": chars},
-            )
+                    if isinstance(piece, EvidenceResult):
+                        put(("evidence", piece.payload()))
+                    else:
+                        if self._remember and len(retained) <= MAX_ANSWER_CONTEXT:
+                            retained += piece[: MAX_ANSWER_CONTEXT + 1 - len(retained)]
+                        chars += len(piece)
+                        put(("token", {"text": piece}))
+                    self._stop.raise_if_cancelled()
+            done: dict[str, JsonValue] = {
+                "provider": self._provider,
+                "model": self._model,
+                "chars": chars,
+            }
+            if self._remember and retained.strip() and not self._stop.cancelled:
+                done["conversation_id"] = self._remember(retained)
+            last: Event = ("done", done)
         except HulansiaoError as exc:  # a read cut short by stop() ends with AuditCancelledError
             error: dict[str, JsonValue] = {
                 name: self._scrub(text) for name, text in exc.to_dict().items()
@@ -195,7 +221,7 @@ class Answer:
         so with one in play only the scrubbed message is logged, without the traceback."""
         message = "an answer failed with an unexpected %s: %s"
         if self._own is None:
-            logger.error(message, type(exc).__name__, exc, exc_info=exc)
+            logger.error("an answer failed with an unexpected %s", type(exc).__name__)
         else:
             logger.error(message, type(exc).__name__, self._own.scrub(str(exc)))
 

@@ -33,6 +33,7 @@ from hulansiao.core.router import Target
 from hulansiao.report.labels import BAND_LABELS
 from hulansiao.service.audit import AuditOutcome
 from hulansiao.service.byok import OwnKeyLLM
+from hulansiao.web.conversations import Conversations
 
 #: Event types sent to clients; "done", "error" and "cancelled" are terminal.
 TERMINAL_EVENTS: Final = frozenset({"done", "error", "cancelled"})
@@ -74,6 +75,7 @@ class Job:
     #: The LLM client for the adversarial stage when the user brought their own key; None
     #: means the server's provider (if any). Closed and dropped when the audit ends.
     llm: OwnKeyLLM | None = field(default=None, repr=False)
+    conversations: Conversations = field(default_factory=Conversations, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def emit(self, type_: str, data: dict[str, JsonValue]) -> JobEvent:

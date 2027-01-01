@@ -20,7 +20,7 @@ import respx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from hulansiao.core.errors import BusyError, LLMError
+from hulansiao.core.errors import BusyError, LLMError, NotReadyError
 from hulansiao.core.ports import FixedClock, LLMRequest, LLMResponse
 from hulansiao.core.router import route
 from hulansiao.llm.base import Secret
@@ -30,8 +30,15 @@ from hulansiao.service.audit import AuditOutcome, AuditService
 from hulansiao.service.byok import OwnKeyLLM, own_key_llm
 from hulansiao.service.config import DEFAULT_MODELS, load_settings
 from hulansiao.service.interrogation import MAX_QUESTION_CHARS, RUN_AGAIN
-from hulansiao.web.answers import Answer, AnswerSlots
+from hulansiao.web.answers import MAX_PENDING_EVENTS, Answer, AnswerSlots
 from hulansiao.web.app import MAX_QUESTION_BODY, WebConfig, create_app
+from hulansiao.web.conversations import (
+    CONTEXT_TTL_S,
+    MAX_ANSWER_CONTEXT,
+    MAX_SNAPSHOTS,
+    MAX_TURNS,
+    Conversations,
+)
 from hulansiao.web.jobs import Job, Runner
 from hulansiao_testkit.decks import claims_deck
 from hulansiao_testkit.llm_server import LoopbackProvider
@@ -497,3 +504,118 @@ def test_answer_slots_are_bounded() -> None:
     assert caught.value.http_status == 503
     release()
     slots.take()()
+
+
+def test_sse_tool_and_followup_use_only_history_from_this_finding(
+    deck: bytes, home: Path, upstream: respx.MockRouter
+) -> None:
+    with TestClient(app_for(home, **MOCK), base_url=BASE) as web:
+        job = audited(web, deck)
+        finding = job["view"]["findings"][0]["id"]
+        current = {"finding_id": finding, "question": QUESTION, "conversation_id": "new"}
+        status, _, body = ask(web, job["id"], {**current, "tools": True}, OWN)
+        assert status == 200
+        events = sse_events(body)
+        assert events[0][0] == "evidence"
+        assert events[0][1]["tool"] == "read_anchors"
+        assert events[0][1]["passages"]
+        assert events[-1][0] == "done"
+        assert len(upstream.calls) == 2
+        conversation = events[-1][1]["conversation_id"]
+        follow = {
+            "finding_id": finding,
+            "question": "And which month?",
+            "conversation_id": conversation,
+        }
+        status, _, second = ask(web, job["report_id"], follow, OWN)
+        assert status == 200
+        assert sse_events(second)[-1][1]["conversation_id"] != conversation
+        wire = upstream.calls.last.request.content.decode()
+        assert QUESTION in wire
+        assert "These statements need a source" in wire
+        assert "And which month?" in wire
+        assert KEY not in wire
+        assert conversation not in wire
+        assert conversation not in web.get(job["links"]["self"]).text
+        assert QUESTION not in web.get(job["links"]["view"]).text
+        assert ask(web, job["id"], {**follow, "finding_id": "other"}, OWN)[0] == 409
+        switched = {**OWN, "X-Hulansiao-LLM-Model": "other-model"}
+        assert ask(web, job["id"], follow, switched)[0] == 409
+        other = audited(web, deck)
+        assert ask(web, other["id"], follow, OWN)[0] == 409
+        assert len(upstream.calls) == 3
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"history": [{"answer": "private text"}]},
+        {"tools": 1},
+        {"tools": {"tool": "open"}},
+        {"conversation_id": "unknown"},
+    ],
+)
+def test_client_cannot_supply_history_or_tool_arguments(
+    outcome: AuditOutcome,
+    home: Path,
+    extra: dict[str, object],
+) -> None:
+    with respx.mock(), TestClient(app_for(home, lambda job: outcome), base_url=BASE) as web:
+        query = {"finding_id": outcome.report.findings[0].id, "question": QUESTION, **extra}
+        status, _, body = ask(web, finished_job(web), query, OWN)
+        assert status == 400
+        assert "private text" not in body
+
+
+def test_conversation_windows_expire_and_stay_bounded() -> None:
+    now = 0
+    memory = Conversations(clock=lambda: now)
+    scope = ("finding", "fake", "model", False)
+    first = memory.remember(scope, (), "first", "answer")
+    token = first
+    for n in range(MAX_SNAPSHOTS):
+        token = memory.remember(scope, memory.history(scope, token), str(n), "x" * 5000)
+    with pytest.raises(NotReadyError):
+        memory.history(scope, first)
+    history = memory.history(scope, token)
+    assert len(history) == MAX_TURNS
+    assert len(history[0][1]) <= MAX_ANSWER_CONTEXT
+    now += CONTEXT_TTL_S
+    with pytest.raises(NotReadyError):
+        memory.history(scope, token)
+
+
+def test_slow_reader_backs_up_the_pump_and_stop_discards_partial_answers() -> None:
+    closed = threading.Event()
+    remembered: list[str] = []
+    buffered: list[int] = []
+
+    def pieces() -> Iterator[str]:
+        for n in range(10_000):
+            buffered.append(n)
+            yield "delayed"
+
+    def remember(text: str) -> str:
+        remembered.append(text)
+        return "stored"
+
+    answer = Answer(
+        pieces(),
+        provider="fake",
+        model="fake-1",
+        own=None,
+        release=closed.set,
+        remember=remember,
+    )
+
+    async def consume_one() -> None:
+        events = answer.events(lambda: False)
+        await anext(events)
+        await asyncio.sleep(0.05)
+        answer.stop()
+        await events.aclose()
+
+    asyncio.run(consume_one())
+    assert closed.wait(2)
+    assert len(buffered) <= MAX_PENDING_EVENTS + 2
+    assert not remembered

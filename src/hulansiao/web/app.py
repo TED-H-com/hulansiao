@@ -57,9 +57,10 @@ from hulansiao.service.audit import AuditOutcome
 from hulansiao.service.byok import OwnKeyLLM, own_key_llm
 from hulansiao.service.compose import Runtime, open_runtime
 from hulansiao.service.config import LLM_PROVIDERS, PROVIDER_ENDPOINTS, Settings
-from hulansiao.service.interrogation import MAX_QUESTION_CHARS, RUN_AGAIN, NoLLMError, ask
+from hulansiao.service.interrogation import MAX_QUESTION_CHARS, RUN_AGAIN, NoLLMError, follow_up
 from hulansiao.store.audits import AuditStore
 from hulansiao.web.answers import Answer, AnswerResponse, AnswerSlots
+from hulansiao.web.conversations import Conversations
 from hulansiao.web.jobs import (
     TERMINAL_EVENTS,
     Job,
@@ -261,8 +262,8 @@ def own_llm(settings: Settings, headers: Headers) -> OwnKeyLLM | None:
     return own_key_llm(settings, provider, key=key, model=model)
 
 
-async def question_of(request: Request) -> tuple[str, str]:
-    """(finding_id, question) from a JSON body; the body is never quoted back."""
+async def question_of(request: Request) -> tuple[str, str, str | None, bool]:
+    """Read an optional opaque continuation token. Never accept a client transcript."""
     too_large = LimitExceededError(f"a question is limited to {MAX_QUESTION_BODY // 1024} KB")
     if _int_or(request.headers.get("content-length"), 0) > MAX_QUESTION_BODY:
         raise too_large
@@ -273,7 +274,7 @@ async def question_of(request: Request) -> tuple[str, str]:
             raise too_large
     try:
         data = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):
         data = None
     fields = data if isinstance(data, dict) else {}
     finding_id, question = fields.get("finding_id"), fields.get("question")
@@ -282,7 +283,20 @@ async def question_of(request: Request) -> tuple[str, str]:
             "a question needs a JSON body with finding_id and question strings",
             hint='Send {"finding_id": "...", "question": "..."} as application/json.',
         )
-    return finding_id, question
+    token = fields.get("conversation_id")
+    tools = fields.get("tools", False)
+    if (
+        set(fields) - {"finding_id", "question", "conversation_id", "tools"}
+        or not isinstance(tools, bool)
+        or (
+            token is not None
+            and (not isinstance(token, str) or not re.fullmatch(r"new|[A-Za-z0-9_-]{32}", token))
+        )
+    ):
+        raise InputError(
+            "Use only finding_id, question, a server conversation_id or 'new', and boolean tools."
+        )
+    return finding_id, question, token, tools
 
 
 def _layout(value: str) -> Layout:
@@ -552,7 +566,7 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
 
     # ------------------------------------------------------- questions about a finding
 
-    def answerable(audit_id: str) -> AuditOutcome:
+    def answerable(audit_id: str) -> tuple[AuditOutcome, Conversations]:
         """The outcome of a finished audit of this session, by job id or report id."""
         job = jobs.get(audit_id) or jobs.find_report(audit_id)
         if job is None:
@@ -568,7 +582,7 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
             )
         if job.outcome is None:
             raise NotReadyError(f"audit {job.id} is {job.status.value}, not done", hint=RUN_AGAIN)
-        return job.outcome
+        return job.outcome, job.conversations
 
     def answering_llm(own: OwnKeyLLM | None) -> LLMClient:
         if own is not None:
@@ -585,18 +599,34 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
     @app.post("/api/audits/{audit_id}/interrogate")
     async def interrogate(audit_id: str, request: Request) -> AnswerResponse:
         """Stream an LLM's answer to a question about one finding (job id or report id)."""
-        finding_id, question = await question_of(request)
-        outcome = answerable(audit_id)
+        finding_id, question, token, tools = await question_of(request)
+        outcome, conversations = answerable(audit_id)
         own = await asyncio.to_thread(own_llm, config.settings, request.headers)
         try:
             llm = answering_llm(own)
-            pieces = ask(outcome, finding_id, question, llm)
+            scope = (finding_id, llm.provider, llm.model, own is not None)
+            history = conversations.history(scope, token) if token is not None else ()
+            pieces = follow_up(outcome, finding_id, question, llm, history=history, tools=tools)
             release = answer_slots.take()
         except BaseException:
             if own is not None:
                 own.close()
             raise
-        answer = Answer(pieces, provider=llm.provider, model=llm.model, own=own, release=release)
+
+        def remember(text: str) -> str:
+            asked = question.strip()
+            if own is not None:
+                asked, text = own.scrub(asked), own.scrub(text)
+            return conversations.remember(scope, history, asked, text)
+
+        answer = Answer(
+            pieces,
+            provider=llm.provider,
+            model=llm.model,
+            own=own,
+            release=release,
+            remember=remember if token is not None else None,
+        )
         return AnswerResponse(answer, lambda: jobs.closed)
 
     @app.get("/api/audits/{job_id}/report.{fmt}")
