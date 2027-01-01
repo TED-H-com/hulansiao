@@ -87,9 +87,9 @@ def zero_artifact_findings(view: PostView) -> list[Finding]:
     for hit in view.workforce:
         if all(hit.sentence != s.sentence or hit.doc != s.doc for s in sentences):
             sentences.append(hit)
-    anchors: list[EvidenceAnchor] = [
-        view.sentence_span(hit.doc, hit.sentence) for hit in sentences[:3]
-    ]
+            if len(sentences) == 3:
+                break
+    anchors: list[EvidenceAnchor] = [view.sentence_span(hit.doc, hit.sentence) for hit in sentences]
     first = sentences[0]
     claim_words = [hit.doc.text[hit.start : hit.end] for hit in view.workforce]
     figures = [

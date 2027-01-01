@@ -79,6 +79,7 @@ class PostView:
         self._sentences = {doc.name: split_sentences(doc.text) for doc in self.docs}
         self.claim_day, self.dated, self.notices = _claim_day(post, audit_date)
         self.workforce: tuple[TextHit, ...] = tuple(self.find(WORKFORCE_CLAIM))
+        self._workforce_sentences = {(hit.doc, hit.sentence) for hit in self.workforce}
         self.artifacts: tuple[str, ...] = _artifacts(post, self.docs)
         self.pictures: tuple[Picture, ...] = tuple(
             Picture(s.image_id, s.name, s.width, s.height, s.tokens)
@@ -106,7 +107,7 @@ class PostView:
         sentences = self.sentences(doc)
         if doc.name == "post" and sentences and sentences[0] == sentence:
             return True
-        return any(hit.doc == doc and hit.sentence == sentence for hit in self.workforce)
+        return (doc, sentence) in self._workforce_sentences
 
     @staticmethod
     def span(doc: TextDoc, start: int, end: int) -> TextSpanAnchor:
@@ -169,7 +170,11 @@ def _artifacts(post: Post, docs: Sequence[TextDoc]) -> tuple[str, ...]:
 
 
 def _is_work_link(url: str) -> bool:
-    host = (urlsplit(url).hostname or "").lower().removeprefix("www.")
+    try:
+        host = (urlsplit(url).hostname or "").lower().removeprefix("www.")
+    except ValueError:
+        # OCR and copied text can contain incomplete IPv6 addresses or invalid hosts.
+        return False
     if not host or host in FUNNEL_HOSTS:
         return False
     return not (host in SOCIAL_HOSTS or any(host.endswith("." + h) for h in SOCIAL_HOSTS))

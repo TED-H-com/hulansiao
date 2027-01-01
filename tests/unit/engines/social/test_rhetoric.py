@@ -70,3 +70,26 @@ def test_linked_work_or_no_claim_means_no_finding() -> None:
     )
     assert zero_artifact_findings(guru.view(linked)) == []
     assert zero_artifact_findings(guru.view(guru.post("我們團隊有 13 位工程師。"))) == []
+
+
+def test_long_numeric_runs_and_staff_counts_do_not_claim_zero_employees() -> None:
+    text = "9" * 64_000 + "。我們有 10 名員工，20 位真人。"
+    assert not guru.view(guru.post(text)).workforce
+    for claim in ("0 名員工", "十三位 AI 代理", "20 AI agents"):
+        view = guru.view(guru.post(f"我們有 {claim}。"))
+        (hit,) = view.workforce
+        assert hit.doc.text[hit.start : hit.end] == claim
+
+
+def test_malformed_link_is_neither_a_crash_nor_a_supporting_artifact() -> None:
+    view = guru.view(guru.post("We have 13 AI agents. https://[broken"))
+    assert not view.artifacts
+    assert len(zero_artifact_findings(view)) == 1
+
+
+def test_many_workforce_claims_keep_the_first_three_sentences_and_all_claim_types() -> None:
+    text = "我們有13個 AI 員工。" * 1_000 + "團隊有0位真人。"
+    view = guru.view(guru.post(text))
+    (finding,) = zero_artifact_findings(view)
+    assert len(finding.evidence) == 3
+    assert finding.trace["claims"] == ["13個 AI 員工", "0位真人"]

@@ -175,7 +175,7 @@ ENGAGEMENT_BAIT: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     (
         "comment a keyword to receive",
         re.compile(
-            r"留言\s*[「『“\"']?[^」』”\"'\s，。]{1,12}[」』”\"']?\s*(?:我|就|即可|馬上)?\s*"
+            r"留言\s*[「『“\"']?[^」』”\"'\s，。]{1,12}[」』”\"']?\s*+(?:我|就|即可|馬上)?\s*"
             r"(?:私訊|傳|送|給|領|拿|索取)|"
             r"(?<![A-Za-z])comment\s+[\"“']?\w{1,20}[\"”']?\s+(?:below\s+)?"
             r"(?:to\s+(?:get|receive)|and\s+I(?:'ll|\s+will)\s+(?:send|DM))",
@@ -187,7 +187,7 @@ ENGAGEMENT_BAIT: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     (
         "share or tag to unlock",
         re.compile(
-            r"(?:分享|轉發|標記|tag)\s*\d*\s*(?:位|個)?\s*(?:朋友|好友)|"
+            r"(?:分享|轉發|標記|tag)\s*+\d*+\s*+(?:位|個)?\s*(?:朋友|好友)|"
             r"(?<![A-Za-z])tag\s+(?:a|\d+)\s+friends?|like\s+(?:and|&)\s+(?:share|comment)",
             _I,
         ),
@@ -195,10 +195,13 @@ ENGAGEMENT_BAIT: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     ("limited-time freebie", re.compile(r"限時(?:免費|領取|送)|前\s*\d+\s*(?:名|位)", _I)),
 )
 
+# Start once per numeric run. Also keep the zero in "10 名員工" from matching
+# a claim of zero human employees.
+_HAN_COUNT: Final = r"[一二兩三四五六七八九十]"
 WORKFORCE_CLAIM: Final = re.compile(
-    r"(?:\d+|[一二兩三四五六七八九十]+)\s*(?:個|位|名|隻)?\s*AI\s*"
+    rf"(?:(?<!\d)\d++|(?<!{_HAN_COUNT}){_HAN_COUNT}++)\s*+(?:個|位|名|隻)?\s*AI\s*"
     r"(?:員工|同事|代理|助理|夥伴|agents?|employees?|workers?|staff)|"
-    r"零(?:真人|人類|員工|人力)|0\s*(?:個|位|名)?\s*(?:真人|人類|員工)|"
+    r"零(?:真人|人類|員工|人力)|(?<![\d.．])0\s*+(?:個|位|名)?\s*(?:真人|人類|員工)|"
     r"沒有(?:任何)?(?:真人|人類)?員工|無人(?:公司|企業)|"
     r"全自動(?:公司|經營|營運)|AI\s*(?:自動)?(?:經營|營運)(?:整間)?公司|"
     r"(?<![A-Za-z])(?:zero[- ]human|no\s+humans?|zero\s+employees|"
