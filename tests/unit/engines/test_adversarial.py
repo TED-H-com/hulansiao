@@ -97,7 +97,9 @@ class FakeLLM:
             raise reply
         if isinstance(reply, LLMResponse):
             return reply
-        return LLMResponse(text=reply, provider=self.provider, model=self.model)
+        return LLMResponse(
+            text=reply, provider=self.provider, model=self.model, finish_reason="stop"
+        )
 
     def stream(self, request: LLMRequest) -> Iterator[str]:
         self.requests.append(request)
@@ -286,7 +288,9 @@ def test_normalise_maps_every_character_back_to_the_original() -> None:
 
 def test_quotes_found_in_another_document_are_rehomed(tmp_path: Path) -> None:
     llm = FakeLLM([answer(item(WINDOW, "slide-2"))])
-    (finding,) = run(tmp_path, llm).findings
+    outcome = run(tmp_path, llm)
+    assert not outcome.complete
+    (finding,) = outcome.findings
     assert isinstance(finding.evidence[0], TextSpanAnchor)
     assert finding.evidence[0].document == "notes-2"
     assert finding.trace["doc_id"] == "notes-2"
@@ -897,7 +901,12 @@ def test_dual_review_matches_evidence_without_sharing_suggestions(tmp_path: Path
     "other",
     [
         item(GROWTH, verdict="CHERRY_PICKED"),
-        item(GROWTH, verdict="INTERNAL_CONTRADICTION", counter_quote=LEADING),
+        item(
+            GROWTH,
+            verdict="INTERNAL_CONTRADICTION",
+            counter_doc_id="slide-2",
+            counter_quote=LEADING,
+        ),
     ],
 )
 def test_pair_must_agree_on_verdict_and_counter_evidence(
@@ -905,7 +914,14 @@ def test_pair_must_agree_on_verdict_and_counter_evidence(
 ) -> None:
     llm = FakeLLM(
         [
-            answer(item(GROWTH, verdict="INTERNAL_CONTRADICTION", counter_quote=WINDOW)),
+            answer(
+                item(
+                    GROWTH,
+                    verdict="INTERNAL_CONTRADICTION",
+                    counter_doc_id="notes-2",
+                    counter_quote=WINDOW,
+                )
+            ),
             answer(other),
         ]
     )
@@ -922,6 +938,34 @@ def test_pair_must_agree_on_verdict_and_counter_evidence(
     "bad",
     [
         '{"issues": [null]}',
+        '{"issues":[12],"issues":[]}',
+        answer(item(GROWTH)).replace('"kind":', '"kind":"challenge","kind":'),
+        answer({"kind": "issue", "verdict": "CHERRY_PICKED", "quote": GROWTH}),
+        answer(item(GROWTH, doc_id=" ")),
+        answer(item(GROWTH, doc_id="notes-2")),
+        answer(item(GROWTH, explanation="\ud800")),
+        answer(
+            item(
+                GROWTH,
+                verdict="INTERNAL_CONTRADICTION",
+                counter_doc_id="slide-2",
+                counter_quote=WINDOW,
+            )
+        ),
+        answer(item(GROWTH, target_finding_id="irrelevant")),
+        answer(item(GROWTH, impact="MADE_UP")),
+        answer(item(GROWTH, confidence=True)),
+        answer(item(GROWTH, confidence="0.9")),
+        answer(item(GROWTH, confidence=-0.1)),
+        answer(item(GROWTH, confidence=1.1)),
+        answer(item(GROWTH, confidence=float("nan"))),
+        answer(item(GROWTH, confidence=10**500)),
+        answer(item(GROWTH, counter_doc_id=[])),
+        answer(item(GROWTH, unknown=7)),
+        answer(item(GROWTH, verdict="INTERNAL_CONTRADICTION", counter_quote=WINDOW)),
+        answer(*[item(GROWTH) for _ in range(adversarial.MAX_ITEMS_PER_REQUEST + 1)]),
+        '```json\n{"issues":[]}\n```',
+        LLMResponse('{"issues":[]}', "fake", "fake"),
         '{"errors": []}',
         '{"issues": [{}]}',
         answer(item("Words that never occurred in the file")),

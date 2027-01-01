@@ -194,6 +194,8 @@ def test_contradiction_needs_two_quotes_in_both_passes(tmp_path: Path, *, agrees
         ("error", 502),
         ("redirect", 502),
         ("invented", 502),
+        ("duplicates", 502),
+        ("incomplete", 502),
         ("truncated", 502),
         ("unclosed", 502),
         ("overbudget", 502),
@@ -216,6 +218,16 @@ def test_fail_closed_without_retries_or_refunds(tmp_path: Path, fault: str, expe
             return httpx.Response(307, headers={"location": "https://example.invalid"})
         if fault == "invented":
             return answer("A quote outside the document")
+        if fault in ("duplicates", "incomplete"):
+            payload = answer().json()
+            payload["candidates"][0]["content"]["parts"][0]["text"] = (
+                '{"issues":[12],"issues":[]}'
+                if fault == "duplicates"
+                else json.dumps(
+                    {"issues": [{"kind": "issue", "verdict": "CHERRY_PICKED", "quote": QUOTE}]}
+                )
+            )
+            return httpx.Response(200, json=payload)
         if fault == "overbudget":
             return answer(tokens=1537)
         return answer(finish="MAX_TOKENS" if fault == "truncated" else "")

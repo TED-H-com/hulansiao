@@ -34,7 +34,9 @@ class Recorder:
 
     def complete(self, request: LLMRequest) -> LLMResponse:
         self.systems.append(request.system)
-        return LLMResponse(text='{"issues": []}', provider=self.provider, model=self.model)
+        return LLMResponse(
+            text='{"issues": []}', provider=self.provider, model=self.model, finish_reason="stop"
+        )
 
     def stream(self, request: LLMRequest) -> Iterator[str]:
         raise AssertionError(f"the review does not stream ({len(request.messages)} messages)")

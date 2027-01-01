@@ -435,8 +435,13 @@ def _openai_answer(*, flagged: bool) -> httpx.Response:
         "counter_quote": "",
         "target_finding_id": "",
     }
-    content = json.dumps({"issues": [item] if flagged else []})
-    return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+    return _completion(json.dumps({"issues": [item] if flagged else []}))
+
+
+def _completion(content: str) -> httpx.Response:
+    return httpx.Response(
+        200, json={"choices": [{"message": {"content": content}, "finish_reason": "stop"}]}
+    )
 
 
 @pytest.mark.parametrize("request_key", [False, True])
@@ -509,8 +514,21 @@ def test_challenge_cannot_start_without_budget(
     assert any("No adversarial LLM challenge" in n for n in report.notices)
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.Response(401, json={"error": {"message": "unauthorized"}}),
+        httpx.Response(200, json={"choices": [{"message": {"content": '{"issues":[]}'}}]}),
+        _completion('{"issues":[12],"issues":[]}'),
+        _completion(
+            json.dumps(
+                {"issues": [{"kind": "issue", "verdict": "CHERRY_PICKED", "quote": TRACTION}]}
+            )
+        ),
+    ],
+)
 def test_strict_service_rejects_second_pass_failure_before_history(
-    deck: Path, tmp_path: Path
+    deck: Path, tmp_path: Path, failure: httpx.Response
 ) -> None:
     settings = load_settings(
         env={
@@ -523,10 +541,7 @@ def test_strict_service_rejects_second_pass_failure_before_history(
     )
     with respx.mock() as router, open_runtime(settings) as runtime:
         router.route(host="llm.example.org").mock(
-            side_effect=[
-                _openai_answer(flagged=True),
-                httpx.Response(401, json={"error": {"message": "unauthorized"}}),
-            ]
+            side_effect=[_openai_answer(flagged=True), failure]
         )
         with pytest.raises(LLMError, match="Double review incomplete"):
             runtime.service.audit(str(deck))

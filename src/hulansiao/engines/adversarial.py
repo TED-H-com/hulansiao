@@ -494,14 +494,45 @@ def _cut(line: str, budget: int) -> list[str]:
 # --------------------------------------------------------------------------- parsing
 
 
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate field in a review answer")
+    return fields
+
+
+def _valid_issue(item: object) -> bool:
+    """Enforce the provider schema and the prompt's conditional fields locally."""
+    if not isinstance(item, dict) or item.keys() != _ITEM_PROPERTIES.keys():
+        return False
+    confidence = item["confidence"]
+    if (
+        isinstance(confidence, bool)
+        or not isinstance(confidence, int | float)
+        or not 0 <= confidence <= 1
+        or any(not isinstance(item[k], str) for k in _ITEM_PROPERTIES if k != "confidence")
+    ):
+        return False
+    contradiction = item["verdict"] == Verdict.INTERNAL_CONTRADICTION
+    return (
+        item["kind"] in ("issue", "challenge")
+        and item["verdict"] in VERDICTS
+        and item["impact"] in tuple(ImpactTier)
+        and all(_text(item, k) for k in ("doc_id", "quote", "title", "explanation"))
+        and bool(_text(item, "target_finding_id")) == (item["kind"] == "challenge")
+        and bool(_text(item, "counter_doc_id")) == contradiction
+        and bool(_text(item, "counter_quote")) == contradiction
+    )
+
+
 def parse_items(text: str, *, strict: bool = False) -> list[dict[str, object]] | None:
     """The items of a review answer, or None when the answer is not the requested JSON."""
     stripped = text.strip()
     fenced = _FENCE.match(stripped)
-    if fenced:
+    if fenced and not strict:
         stripped = fenced.group(1)
     try:
-        data: object = json.loads(stripped)
+        data: object = json.loads(stripped, object_pairs_hook=_unique_fields if strict else None)
     except (ValueError, RecursionError):
         if strict:
             return None
@@ -520,12 +551,14 @@ def parse_items(text: str, *, strict: bool = False) -> list[dict[str, object]] |
         items = data.get("issues", lists[0] if len(lists) == 1 else None)
     if not isinstance(items, list):
         return None
-    if strict and any(
-        not isinstance(item, dict)
-        or item.get("kind") not in ("issue", "challenge")
-        or item.get("verdict") not in VERDICTS
-        or not _text(item, "quote")
+    if strict and (len(items) > MAX_ITEMS_PER_REQUEST or not all(map(_valid_issue, items))):
+        return None
+    # Escaped lone surrogates decode in Python but would break UTF-8 report exports.
+    if any(
+        isinstance(value, str) and re.search(r"[\ud800-\udfff]", value)
         for item in items
+        if isinstance(item, dict)
+        for value in item.values()
     ):
         return None
     return [{str(k): v for k, v in item.items()} for item in items if isinstance(item, dict)]
@@ -540,7 +573,10 @@ def _confidence(item: Mapping[str, object]) -> float:
     value = item.get("confidence")
     if isinstance(value, bool) or not isinstance(value, int | float):
         return DEFAULT_MODEL_CONFIDENCE
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        return DEFAULT_MODEL_CONFIDENCE
     if not math.isfinite(number):
         return DEFAULT_MODEL_CONFIDENCE
     if 1.0 < number <= 100.0:  # a percentage
@@ -707,6 +743,7 @@ class _Run:
     challenges: dict[str, str] = field(default_factory=dict)
     dropped: Counter[str] = field(default_factory=Counter)
     returned: int = 0
+    misplaced_quote: bool = False
 
 
 def review(
@@ -808,13 +845,15 @@ def review(
             # response can never complete the pair or contribute to the score.
             valid = False
             items = parse_items(response.text)
-        if items is None or response.finish_reason not in ("", "stop"):
+            if items is not None:
+                notices.append(f"The LLM {label} response failed review schema validation.")
+        if items is None or response.finish_reason != "stop":
             valid = False
-            reason = (
-                "answer cut off at the output limit"
-                if response.finish_reason == "length"
-                else "answer not in the requested JSON format"
-            )
+            reason = "answer not in the requested JSON format"
+            if response.finish_reason == "length":
+                reason = "answer cut off at the output limit"
+            elif response.finish_reason != "stop":
+                reason = "provider did not confirm normal completion"
             run.dropped[reason] += 1
             continue
         run.returned += len(items)
@@ -829,6 +868,9 @@ def review(
         for reason in run.dropped
     ):
         valid = False
+    if run.misplaced_quote:
+        valid = False
+        notices.append(f"The LLM {label} attributed a quote to the wrong document.")
     notices.extend(run.challenges.values())
     notices.append(_summary(run, requests, label))
     kept = tuple(run.kept.values())
@@ -868,6 +910,8 @@ def _take(run: _Run, item: Mapping[str, object], model: str, request: int) -> No
     if located is None:
         run.dropped["quote not found verbatim in the material"] += 1
         return
+    if claimed_doc != located.document.doc_id:
+        run.misplaced_quote = True
     who = f"{run.llm.provider} {model}, {run.persona.name}"
     if kind == "challenge":
         _challenge(run, item, located, explanation, who)
@@ -882,6 +926,8 @@ def _take(run: _Run, item: Mapping[str, object], model: str, request: int) -> No
         if counter is None or located.overlaps(counter):
             run.dropped["contradiction without a verbatim counter-quote"] += 1
             return
+        if _text(item, "counter_doc_id") != counter.document.doc_id:
+            run.misplaced_quote = True
         evidence.append(anchor_for(counter, run.parts))
     if covered(located.quote, run.quoted):
         run.dropped["already covered by a deterministic finding"] += 1
