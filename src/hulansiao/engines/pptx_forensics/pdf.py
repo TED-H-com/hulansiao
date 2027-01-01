@@ -56,6 +56,49 @@ _METRICS = (
 )
 
 
+_ACADEMIC = re.compile(
+    r"^(?:(?:[0-9]+[. ]+)?(?:references|bibliography|works cited|methods|methodology|"
+    r"materials and methods|related work|literature review|研究方法|參考文獻|参考文献|文獻回顧)\b"
+    r"|(?:doi\s*:|https?://doi\.org/|keywords?\s*:|關鍵詞[：:]))",
+    re.IGNORECASE,
+)
+_REPORT_HEADING = re.compile(
+    r"年報|月報|季報|週報|營運|結算|收支|報表|帳單|請款|發票|採購|盤點|績效|"
+    r"\b(?:annual|quarterly|monthly|weekly|operations?|financial|sales) (?:reports?|"
+    r"results?|summar(?:y|ies)|statements?|review|figures|update)|"
+    r"\b(?:invoice|receipt|balance sheet|order book|expense report|reconciliation)\b",
+    re.IGNORECASE,
+)
+_MEASURED = re.compile(
+    r"[0-9][0-9,.]*\s*(?:[%％]|家|輛|人|台|位|名|筆|件|冊|間|份|戶|張|個|元|萬|億|小時|盞)"
+    r"|[$£€]\s*[0-9]|\b[0-9][0-9,.]*\s+[a-z]{2,}\b",
+    re.IGNORECASE,
+)
+
+
+def _operating_report(pages: PdfPages, lines: list[str], head: str, text: str) -> bool:
+    """Keep dated or quantified operational reports out of scholarly lookups."""
+    if any(_ACADEMIC.match(line.strip()) for line in lines):
+        return False
+    has_heading = _REPORT_HEADING.search(head) is not None
+    slide_like = pages.landscape_pages * 2 > len(pages.lines) and len(text) <= 1000 * len(
+        pages.lines
+    )
+    if not (slide_like or has_heading):
+        return False
+    for line in lines:
+        if not _MEASURED.search(line):
+            continue
+        # A date or page number alone is a weak signal. Look for two
+        # quantities in one passage or a distinct amount under a report heading.
+        values = re.findall(r"[0-9]+(?:[,.][0-9]+)*", line)
+        if len(values) >= 2 or (
+            has_heading and values and not re.fullmatch(r"(?:19|20)[0-9]{2}", values[0])
+        ):
+            return True
+    return False
+
+
 class NoReadableTextError(InputError):
     code: ClassVar[str] = "no_readable_text"
 
@@ -74,7 +117,9 @@ def is_pdf_deck(pages: PdfPages) -> bool:
         return True
     text = "\n".join(lines)
     finance = [bool(pattern.search(text)) for pattern in _METRICS]
-    if not any(finance[:3]) or not re.search(r"\d", text):
+    if not any(finance[:3]):
+        return _operating_report(pages, lines, head, text)
+    if not re.search(r"\d", text):
         return False
     if sum(finance) == 1 and any(
         line.casefold() in {"references", "bibliography", "works cited", "參考文獻", "参考文献"}
@@ -83,7 +128,12 @@ def is_pdf_deck(pages: PdfPages) -> bool:
         return False
     landscape = pages.landscape_pages * 2 > len(pages.lines)
     brief = len(text) <= 1000 * len(pages.lines)
-    return (landscape and brief) or (brief and sum(finance) >= 2) or sum(finance) >= 3
+    return (
+        (landscape and brief)
+        or (brief and sum(finance) >= 2)
+        or sum(finance) >= 3
+        or _operating_report(pages, lines, head, text)
+    )
 
 
 @dataclass(frozen=True)
