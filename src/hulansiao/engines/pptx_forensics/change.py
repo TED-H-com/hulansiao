@@ -122,8 +122,12 @@ def change_discrepancy(first: Decimal, last: Decimal, up: bool, rate: Decimal | 
 
 
 def change_findings(
-    sources: Iterable[ProportionSource], *, include_verified: bool = False
+    sources: Iterable[ProportionSource],
+    *,
+    include_verified: bool = False,
+    engine: EngineId = EngineId.PPTX,
 ) -> list[Finding]:
+    detector = f"{engine.name.lower()}.change"
     limit = DECK_EQUATION_LIMIT if include_verified else _LIMIT
     findings: list[Finding] = []
     seen: set[tuple[Decimal, Decimal, bool, Decimal | None]] = set()
@@ -187,8 +191,8 @@ def change_findings(
                 seen.add(key)
                 findings.append(
                     equation.finding(
-                        EngineId.PPTX,
-                        "pptx.change",
+                        engine,
+                        detector,
                         source.text[start:end],
                         source.anchor(source.offset + start, source.offset + end),
                     )
@@ -217,8 +221,8 @@ def change_findings(
             )
             findings.append(
                 make_finding(
-                    engine=EngineId.PPTX,
-                    detector="pptx.change",
+                    engine=engine,
+                    detector=detector,
                     title=title,
                     claim_text=source.text[start:end],
                     impact=ImpactTier.QUANTITATIVE_METRIC,

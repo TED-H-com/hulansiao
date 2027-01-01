@@ -95,6 +95,7 @@ def test_image_only_uses_sidecar_for_visual_checks_but_skips_text() -> None:
     assert stages["social.persona_mismatch"].status is StageStatus.RAN
     assert stages["social.box_stuffing"].status is StageStatus.RAN
     assert stages["social.proportion"].status is StageStatus.SKIPPED
+    assert stages["social.change"].status is StageStatus.SKIPPED
     assert stages["social.retired_tool"].status is StageStatus.SKIPPED
     assert "post text" in stages["social.retired_tool"].detail
 

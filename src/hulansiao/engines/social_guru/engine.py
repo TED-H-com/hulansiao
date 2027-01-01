@@ -33,6 +33,7 @@ from hulansiao.engines.base import (
 )
 from hulansiao.engines.equations import DECK_EQUATION_LIMIT
 from hulansiao.engines.pptx_forensics.arithmetic import arithmetic_findings
+from hulansiao.engines.pptx_forensics.change import change_findings
 from hulansiao.engines.proportions import ProportionSource, proportion_findings
 from hulansiao.engines.social_guru.animation import (
     PROGRESS_DETECTOR,
@@ -83,10 +84,15 @@ def _arithmetic(view: PostView) -> list[Finding]:
     return arithmetic_findings(_sources(view), engine=EngineId.SOCIAL)
 
 
+def _changes(view: PostView) -> list[Finding]:
+    return change_findings(_sources(view), engine=EngineId.SOCIAL, include_verified=True)
+
+
 DETECTORS: Final[tuple[tuple[str, str, Detector], ...]] = (
     ("social.internal_contradiction", "metric consistency", post_conflicts),
     ("social.proportion", "proportion", _proportions),
     ("social.arithmetic", "arithmetic", _arithmetic),
+    ("social.change", "changes", _changes),
     (RETIRED_DETECTOR, "retired tools", retired_tool_findings),
     (CAPABILITY_DETECTOR, "tool capabilities", capability_findings),
     (BADGE_DETECTOR, "demo badges", badge_findings),
@@ -151,7 +157,10 @@ class SocialGuruEngine:
             detail = counted(len(found) - len(checks), "finding")
             if checks:
                 detail += f", {counted(len(checks), 'check')} matched"
-            if detector in (_arithmetic, _proportions) and len(found) == DECK_EQUATION_LIMIT:
+            if (
+                detector in (_arithmetic, _proportions, _changes)
+                and len(found) == DECK_EQUATION_LIMIT
+            ):
                 view.notices += (f"{stage} reached the limit of {len(found)} distinct checks.",)
             records.append(
                 StageRecord(
