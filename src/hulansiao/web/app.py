@@ -23,7 +23,7 @@ import shutil
 import tempfile
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.resources import files
 from pathlib import Path
 from typing import Annotated, Final
@@ -53,8 +53,9 @@ from hulansiao.report.card import Layout, render_card
 from hulansiao.report.html import render_html
 from hulansiao.report.labels import BAND_LABELS
 from hulansiao.report.markdown import render_markdown
+from hulansiao.service.adapters import keyed_provider
 from hulansiao.service.audit import AuditOutcome
-from hulansiao.service.byok import OwnKeyLLM, own_key_llm
+from hulansiao.service.byok import LLMNotAllowedError, OwnKeyLLM, own_key_llm
 from hulansiao.service.compose import Runtime, open_runtime
 from hulansiao.service.config import LLM_PROVIDERS, PROVIDER_ENDPOINTS, Settings
 from hulansiao.service.interrogation import MAX_QUESTION_CHARS, RUN_AGAIN, NoLLMError, follow_up
@@ -240,6 +241,9 @@ class ServiceRunner:
             raise BusyError("the audit service is not running", hint="Restart hulansiao serve.")
         own = job.llm
         service = runtime.service if own is None else runtime.service.with_llm(own)
+        if job.require_review and not service.require_review:
+            # The runtime is shared by concurrent jobs. Strictness belongs to this request.
+            service = replace(service, require_review=True)
         return service.audit_outcome(job.target, progress=JobProgress(job), cancel=job.cancel)
 
 
@@ -420,6 +424,8 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
             },
         }
 
+    server_keyed = keyed_provider(config.settings.provider(), config.settings)
+
     @app.get("/api/config")
     def ui_config() -> dict[str, object]:
         settings = config.settings
@@ -427,6 +433,9 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
             "version": __version__,
             "offline": settings.offline,
             "server_llm": settings.llm_provider,
+            "require_review": settings.require_review,
+            "server_keyed": server_keyed,
+            "review_available": not settings.offline and settings.mock_upstream is None,
             "providers": [
                 {
                     "name": name,
@@ -442,13 +451,28 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
         }
 
     async def submit_audit(
-        target: str | None, file: UploadFile | None, own: OwnKeyLLM | None
+        target: str | None, file: UploadFile | None, own: OwnKeyLLM | None, *, require_review: bool
     ) -> Job:
+        if require_review and not (server_keyed if own is None else own.keyed_review):
+            hint = (
+                "Start the server online without the Local Mock Upstream."
+                if config.settings.offline or config.settings.mock_upstream is not None
+                else "Use the LLM key button or configure a server provider with an API key."
+            )
+            raise LLMNotAllowedError(
+                "Full review requires an online provider and API key.", hint=hint
+            )
         if file is not None and file.filename:
             upload_dir, saved = await save_upload(file, config.limits.max_input_bytes)
             try:
                 routed: Target = route(str(saved))
-                return jobs.submit(routed, display=saved.name, upload_dir=upload_dir, llm=own)
+                return jobs.submit(
+                    routed,
+                    display=saved.name,
+                    upload_dir=upload_dir,
+                    llm=own,
+                    require_review=require_review,
+                )
             except BaseException:
                 # Until a job owns the upload, any failure (not only a clean HulansiaoError)
                 # must not leave the uploaded file on disk.
@@ -456,7 +480,9 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
                 raise
         if target and target.strip():
             routed = route(target, allow_local=False)
-            return jobs.submit(routed, display=routed.display_name, llm=own)
+            return jobs.submit(
+                routed, display=routed.display_name, llm=own, require_review=require_review
+            )
         raise InputError(
             "nothing to audit", hint="Paste a URL, DOI, arXiv id or text, or drop a file."
         )
@@ -466,10 +492,15 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
         request: Request,
         target: Annotated[str | None, Form()] = None,
         file: Annotated[UploadFile | None, File()] = None,
+        require_review: Annotated[bool, Form()] = False,
     ) -> JSONResponse:
+        if len((await request.form()).getlist("require_review")) > 1:
+            raise InputError("Send only one require_review value.")
         own = await asyncio.to_thread(own_llm, config.settings, request.headers)
         try:
-            job = await submit_audit(target, file, own)
+            job = await submit_audit(
+                target, file, own, require_review=config.settings.require_review or require_review
+            )
         except BaseException:
             if own is not None:
                 own.close()

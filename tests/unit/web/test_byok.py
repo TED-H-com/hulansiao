@@ -234,3 +234,115 @@ def test_config_tells_the_dialog_which_providers_need_a_key(home: Path) -> None:
     assert providers["ollama"]["needs_key"] is False
     assert providers["openai"]["needs_key"] is True
     assert providers["openai"]["model"] == "gpt-6-luna"
+
+
+def test_review_requires_an_eligible_key_before_submitting_any_work(
+    deck: bytes, home: Path
+) -> None:
+    with client(home, OPENAI_API_KEY=KEY) as web:
+        config = web.get("/api/config").json()
+        assert config["review_available"]
+        assert not config["server_keyed"]
+        assert not config["require_review"]
+        files = {"file": ("example.pptx", deck, PPTX)}
+        refused = web.post(
+            "/api/audits", headers=CSRF, files=files, data={"require_review": "true"}
+        )
+        assert refused.status_code == 409
+        assert refused.json()["error"]["code"] == "llm_not_allowed"
+        assert "LLM key" in refused.json()["error"]["hint"]
+        assert KEY not in refused.text
+        assert web.get("/api/audits").json()["audits"] == []
+        assert (
+            web.post("/api/audits", headers=CSRF, data={"require_review": "maybe"}).status_code
+            == 422
+        )
+        duplicate = web.post(
+            "/api/audits", headers=CSRF, data={"require_review": ["true", "false"]}, files=files
+        )
+        assert duplicate.status_code == 400
+
+
+@pytest.mark.parametrize("mode", ["offline", "mock"])
+def test_operator_strict_review_cannot_be_bypassed(home: Path, mode: str) -> None:
+    options = (
+        {"HULANSIAO_OFFLINE": "1"}
+        if mode == "offline"
+        else {"HULANSIAO_MOCK_UPSTREAM": f"http://{MOCK_HOST}"}
+    )
+    with client(home, HULANSIAO_REQUIRE_REVIEW="1", **options) as web:
+        config = web.get("/api/config").json()
+        assert config["require_review"]
+        assert not config["review_available"]
+        for params in ({}, {"require_review": "false"}):
+            headers = {**CSRF, **OWN} if mode == "mock" else CSRF
+            refused = web.post(
+                "/api/audits", headers=headers, data={"target": "A fictional claim", **params}
+            )
+            assert refused.status_code == 409
+            assert KEY not in refused.text
+            assert "online" in refused.text
+        assert web.get("/api/audits").json()["audits"] == []
+
+
+def test_review_is_per_job_and_incomplete_work_is_not_saved(
+    deck: bytes, home: Path, upstream: respx.MockRouter
+) -> None:
+    with client(home, HULANSIAO_OPENAI_BASE_URL=f"http://{MOCK_HOST}/openai") as web:
+        files = {"file": ("example.pptx", deck, PPTX)}
+        strict = {"require_review": "true"}
+        created = web.post("/api/audits", headers={**CSRF, **OWN}, files=files, data=strict)
+        assert created.status_code == 202
+        assert created.json()["require_review"]
+        job = finished(web, created.json()["id"])
+        assert job["status"] == "done"
+        assert job["require_review"]
+        assert len(upstream.calls) == 2
+        assert web.get(job["links"]["view"]).json()["review_status"] == "DOUBLE_REVIEWED"
+        bad = {**CSRF, **OWN, "X-Hulansiao-LLM-Model": "mock-bad-json"}
+        target = {"target": "Our fictional company doubled revenue in the past month."}
+        failed = web.post("/api/audits", headers=bad, data={**strict, **target})
+        assert failed.status_code == 202
+        error = finished(web, failed.json()["id"])
+        assert error["status"] == "failed"
+        assert error["require_review"]
+        assert "incomplete" in error["error"]["message"]
+        assert len(web.get("/api/history").json()["reports"]) == 1
+        normal = web.post("/api/audits", headers=CSRF, data=target)
+        assert normal.status_code == 202
+        local = finished(web, normal.json()["id"])
+        assert local["status"] == "done"
+        assert not local["require_review"]
+        assert web.get(local["links"]["view"]).json()["review_status"] == "PRELIMINARY"
+
+
+def test_configured_server_review_and_no_downgrade_via_own_key(
+    deck: bytes, home: Path, upstream: respx.MockRouter
+) -> None:
+    with client(
+        home,
+        HULANSIAO_REQUIRE_REVIEW="1",
+        HULANSIAO_LLM="openai",
+        HULANSIAO_OPENAI_BASE_URL=f"http://{MOCK_HOST}/openai",
+        OPENAI_API_KEY=KEY,
+    ) as web:
+        config = web.get("/api/config").json()
+        assert config["server_keyed"]
+        assert config["require_review"]
+        files = {"file": ("example.pptx", deck, PPTX)}
+        deny = web.post(
+            "/api/audits",
+            files=files,
+            headers={**CSRF, "X-Hulansiao-LLM": "ollama"},
+            data={"require_review": "false"},
+        )
+        assert deny.status_code == 409
+        created = web.post(
+            "/api/audits", headers=CSRF, files=files, data={"require_review": "false"}
+        )
+        assert created.status_code == 202
+        assert created.json()["require_review"]
+        job = finished(web, created.json()["id"])
+        assert job["status"] == "done"
+        assert len(upstream.calls) == 2
+        assert web.get(job["links"]["view"]).json()["review_status"] == "DOUBLE_REVIEWED"
