@@ -8,7 +8,7 @@ Inputs (see core.router): a post bundle (directory with post.json, or a .json fi
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from functools import partial
 from typing import Final
 
@@ -20,6 +20,7 @@ from hulansiao.core.models import (
     MediaItem,
     StageRecord,
     StageStatus,
+    Verdict,
 )
 from hulansiao.core.router import LocatorKind, Target
 from hulansiao.core.text import counted, truncate
@@ -30,6 +31,8 @@ from hulansiao.engines.base import (
     EngineResult,
     dedupe,
 )
+from hulansiao.engines.equations import DECK_EQUATION_LIMIT
+from hulansiao.engines.pptx_forensics.arithmetic import arithmetic_findings
 from hulansiao.engines.proportions import ProportionSource, proportion_findings
 from hulansiao.engines.social_guru.animation import (
     PROGRESS_DETECTOR,
@@ -65,16 +68,25 @@ from hulansiao.engines.social_guru.view import PostView
 Detector = Callable[[PostView], list[Finding]]
 
 
+def _sources(view: PostView) -> Iterator[ProportionSource]:
+    # Only submitted text and captions. Raw image OCR needs visual confirmation.
+    for doc in view.docs:
+        yield ProportionSource(doc.text, partial(view.span, doc))
+
+
 def _proportions(view: PostView) -> list[Finding]:
-    return proportion_findings(
-        EngineId.SOCIAL,
-        (ProportionSource(doc.text, partial(view.span, doc)) for doc in view.docs),
-    )
+    return proportion_findings(EngineId.SOCIAL, _sources(view), include_verified=True)
+
+
+def _arithmetic(view: PostView) -> list[Finding]:
+    # Parenthesized shares are handled exclusively by the proportion detector.
+    return arithmetic_findings(_sources(view), engine=EngineId.SOCIAL)
 
 
 DETECTORS: Final[tuple[tuple[str, str, Detector], ...]] = (
     ("social.internal_contradiction", "metric consistency", post_conflicts),
     ("social.proportion", "proportion", _proportions),
+    ("social.arithmetic", "arithmetic", _arithmetic),
     (RETIRED_DETECTOR, "retired tools", retired_tool_findings),
     (CAPABILITY_DETECTOR, "tool capabilities", capability_findings),
     (BADGE_DETECTOR, "demo badges", badge_findings),
@@ -122,6 +134,7 @@ class SocialGuruEngine:
         registry = load_registry()
         view = PostView(post, audit_date=ctx.clock.today(), registry=registry)
         findings: list[Finding] = []
+        verifications: list[Finding] = []
         records: list[StageRecord] = []
         for position, (stage, label, detector) in enumerate(DETECTORS, start=1):
             reason = _skip_reason(stage, view)
@@ -132,12 +145,19 @@ class SocialGuruEngine:
                 continue
             tick = time.perf_counter()
             found = dedupe(detector(view))
-            findings.extend(found)
+            checks = [f for f in found if f.verdict is Verdict.VERIFIED]
+            verifications.extend(checks)
+            findings.extend(f for f in found if f.verdict is not Verdict.VERIFIED)
+            detail = counted(len(found) - len(checks), "finding")
+            if checks:
+                detail += f", {counted(len(checks), 'check')} matched"
+            if detector in (_arithmetic, _proportions) and len(found) == DECK_EQUATION_LIMIT:
+                view.notices += (f"{stage} reached the limit of {len(found)} distinct checks.",)
             records.append(
                 StageRecord(
                     name=stage,
                     status=StageStatus.RAN,
-                    detail=counted(len(found), "finding"),
+                    detail=detail,
                     duration_ms=round((time.perf_counter() - tick) * 1000, 2),
                 )
             )
@@ -148,6 +168,7 @@ class SocialGuruEngine:
         return EngineResult(
             title=title(post, target),
             findings=unique,
+            verifications=dedupe(verifications),
             media=media,
             notices=(inventory(post, registry), *post.notices, *view.notices),
             stages=tuple(records),

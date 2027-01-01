@@ -241,6 +241,15 @@ def test_scan_excerpt_requires_manual_resubmission(
     assert field.input_value().startswith("[OCR excerpt page 1]")
     expect(page.locator("#file-chip")).to_be_hidden()
     assert len(submitted) == 1
+    field.fill(
+        "[OCR excerpt page 1]\n"
+        "We bought 12 chairs at $19 each for a total price of $250.\n"
+        "購買3張票，每張80元，總價共計240元。"
+    )
+    page.click("#submit")
+    expect(page.locator("#cards .card h3")).to_contain_text("228$")
+    expect(page.locator("#cards details p")).to_contain_text("3 × 80")
+    assert len(submitted) == 2
     assert_no_horizontal_overflow(page, 390)
     assert not problems
     page.close()

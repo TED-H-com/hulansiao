@@ -532,7 +532,9 @@ def arithmetic_equations(raw: str) -> Iterator[tuple[int, int, str, Equation]]:
             yield start, end, compact, eq
 
 
-def arithmetic_findings(sources: Iterable[ProportionSource]) -> list[Finding]:
+def arithmetic_findings(
+    sources: Iterable[ProportionSource], *, engine: EngineId = EngineId.PPTX
+) -> list[Finding]:
     findings: list[Finding] = []
     # Different subjects can share a calculation. Collapse repeated captions only.
     seen: set[str] = set()
@@ -543,8 +545,8 @@ def arithmetic_findings(sources: Iterable[ProportionSource]) -> list[Finding]:
             seen.add(compact)
             findings.append(
                 eq.finding(
-                    EngineId.PPTX,
-                    "pptx.arithmetic",
+                    engine,
+                    f"{engine.name.lower()}.arithmetic",
                     source.text[start:end],
                     source.anchor(source.offset + start, source.offset + end),
                 )
