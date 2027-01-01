@@ -304,6 +304,26 @@ def test_another_tool_counts_as_context(matcher: ToolMatcher) -> None:
     assert [m.entry_id for m in found] == ["devin", "chatgpt"]
 
 
+def test_context_stays_in_its_sentence_and_excludes_the_alias_itself(
+    matcher: ToolMatcher,
+) -> None:
+    text = "Copilot. Jules Verne。A.I.Cursor! Google Jules. Devin 跟 ChatGPT 開會。Make"
+    assert [m.alias for m in matcher.find(text)] == [
+        "Cursor",
+        "Google Jules",
+        "Devin",
+        "ChatGPT",
+    ]
+    assert matcher.find("Gemİni Notebook") == []
+
+
+def test_repeated_names_preserve_offsets_and_longest_match(matcher: ToolMatcher) -> None:
+    text = "Jules and Google Jules and ChatGPT. " * 1_000
+    matches = matcher.find(text)
+    assert [m.alias for m in matches] == ["Jules", "Google Jules", "ChatGPT"] * 1_000
+    assert all(text[m.start : m.end] == m.alias for m in matches)
+
+
 def test_context_can_be_forced(matcher: ToolMatcher) -> None:
     assert [m.entry_id for m in matcher.find("Cursor", context=True)] == ["cursor"]
     assert matcher.find("Cursor 是 AI 工具", context=False) == []

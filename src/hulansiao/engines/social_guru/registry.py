@@ -12,11 +12,13 @@ from __future__ import annotations
 import datetime as dt
 import re
 import unicodedata
+from bisect import bisect_left
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import cache
 from importlib import resources
+from itertools import groupby
 from typing import Annotated, Final, Literal
 
 import yaml
@@ -395,15 +397,24 @@ class ToolMatcher:
         Context aliases (common words and personal names) count when `context` is True, or,
         when it is None, when the same sentence has an AI cue or another tool mention.
         """
-        mentions = [self._mention(m, contextual=False) for m in self._plain.finditer(text)]
-        taken = [(m.start, m.end) for m in mentions]
+        plain = [self._mention(m, contextual=False) for m in self._plain.finditer(text)]
+        if context is False:
+            return plain
+        candidates: list[Mention] = []
+        index = 0
         for match in self._context.finditer(text):
-            if any(match.start() < end and start < match.end() for start, end in taken):
+            # Both regex iterators advance in source order. Each plain alias
+            # can overlap a longer name only until that name has ended.
+            while index < len(plain) and plain[index].end <= match.start():
+                index += 1
+            if index < len(plain) and plain[index].start < match.end():
                 continue
-            mention = self._mention(match, contextual=True)
-            if context is True or (context is None and _has_context(text, mention, mentions)):
-                mentions.append(mention)
-        return sorted(mentions, key=lambda m: m.start)
+            candidates.append(self._mention(match, contextual=True))
+        if not candidates:
+            return plain
+        if context is None:
+            candidates = list(_in_context(text, plain, candidates))
+        return sorted(plain + candidates, key=lambda m: m.start)
 
     def _mention(self, match: re.Match[str], *, contextual: bool) -> Mention:
         entry, _ = self._lookup[alias_key(match.group(0))]
@@ -415,21 +426,38 @@ def _alternation(names: Sequence[str], *, ignore_case: bool) -> re.Pattern[str]:
     if not ordered:
         return re.compile(r"(?!x)x")
     body = "|".join(re.escape(name) for name in ordered)
-    flags = re.IGNORECASE if ignore_case else 0
+    # The registry's case-insensitive aliases use ASCII Latin letters. Unicode
+    # IGNORECASE also matches dotted/dotless I that have different lookup keys.
+    flags = re.IGNORECASE | re.ASCII if ignore_case else 0
     return re.compile(rf"(?<![{_ALNUM}])(?:{body})(?![{_ALNUM}])", flags)
 
 
-_SENTENCE_STOP = re.compile(r"[。！？!?\n]|\.\s")
+_SENTENCE_STOP = re.compile(r"[。！？!?\n]|\.(?=\s)")
 
 
-def _has_context(text: str, mention: Mention, others: Sequence[Mention]) -> bool:
-    start = mention.start
-    while start > 0 and not _SENTENCE_STOP.match(text, start - 1):
-        start -= 1
-    end = mention.end
-    while end < len(text) and not _SENTENCE_STOP.match(text, end):
-        end += 1
-    if any(start <= o.start < end and o.entry.id != mention.entry.id for o in others):
-        return True
-    window = text[start : mention.start] + " " + text[mention.end : end]
-    return AI_CONTEXT.search(window) is not None
+def _in_context(text: str, plain: list[Mention], candidates: list[Mention]) -> Iterator[Mention]:
+    """Index tool IDs and scan for AI cues once per sentence, even in long OCR runs."""
+    stops = [match.start() for match in _SENTENCE_STOP.finditer(text)]
+    stops.append(len(text))
+    tools: dict[int, set[str]] = {}
+    for item in plain:
+        tools.setdefault(bisect_left(stops, item.start), set()).add(item.entry_id)
+    for sentence, group in groupby(candidates, key=lambda m: bisect_left(stops, m.start)):
+        start = stops[sentence - 1] + 1 if sentence else 0
+        end = stops[sentence]
+        cue = AI_CONTEXT.search(text, start, end)
+        known = tools.get(sentence, set())
+        for mention in group:
+            other_tool = len(known) > 1 or bool(known and mention.entry_id not in known)
+            if not other_tool:
+                if cue is None:
+                    # Masking a name can expose the word boundary in A.I.Cursor.
+                    if not AI_CONTEXT.search(text, max(start, mention.start - 4), mention.start):
+                        continue
+                elif cue.start() < mention.end and mention.start < cue.end():
+                    # An alias such as "Copilot" cannot be its own AI context.
+                    window = text[start : mention.start] + " " + text[mention.end : end]
+                    if not AI_CONTEXT.search(window):
+                        continue
+            known.add(mention.entry_id)
+            yield mention

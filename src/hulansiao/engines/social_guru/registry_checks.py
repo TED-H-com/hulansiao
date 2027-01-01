@@ -77,15 +77,33 @@ def work_claims(view: PostView) -> Iterator[WorkClaim]:
             if PAST_CUE.search(sentence.text) or not WORK_CUE.search(sentence.text):
                 continue
             ending = RETIREMENT_CUE.search(sentence.text) is not None
-            for mention in view.matcher.find(sentence.text):
-                phrase = _clause(sentence.text, mention, _PHRASE_STOP)
+            mentions = view.matcher.find(sentence.text)
+            if not mentions:
+                continue
+            anchor = view.sentence_span(doc, sentence)
+            headline = view.is_headline(doc, sentence)
+            phrase_end = clause_end = 0
+            working = False
+            clause = ""
+            aliases: set[str] = set()
+            for mention in mentions:
+                if mention.start >= phrase_end:
+                    phrase, phrase_end = _clause(sentence.text, mention, _PHRASE_STOP)
+                    working = not ending and WORK_CUE.search(phrase) is not None
+                if mention.start >= clause_end:
+                    clause, clause_end = _clause(sentence.text, mention, _CLAUSE_STOP)
+                    aliases.clear()
+                # Repeating the same name in one clause supplies no new evidence.
+                if mention.alias in aliases:
+                    continue
+                aliases.add(mention.alias)
                 yield WorkClaim(
                     mention=mention,
                     doc=doc,
-                    anchor=view.sentence_span(doc, sentence),
-                    clause=_clause(sentence.text, mention),
-                    headline=view.is_headline(doc, sentence),
-                    working=not ending and WORK_CUE.search(phrase) is not None,
+                    anchor=anchor,
+                    clause=clause,
+                    headline=headline,
+                    working=working,
                 )
 
 
@@ -316,12 +334,11 @@ def _by_entry(claims: Iterator[WorkClaim]) -> dict[str, list[WorkClaim]]:
     return grouped
 
 
-def _clause(text: str, mention: Mention, stop: re.Pattern[str] = _CLAUSE_STOP) -> str:
-    """The clause of `text` around a mention (between commas, semicolons or sentence ends)."""
+def _clause(text: str, mention: Mention, stop: re.Pattern[str]) -> tuple[str, int]:
+    """Clause around a mention and the boundary where the next search can start."""
     start = mention.start
     while start > 0 and not stop.match(text, start - 1):
         start -= 1
-    end = mention.end
-    while end < len(text) and not stop.match(text, end):
-        end += 1
-    return text[start:end]
+    boundary = stop.search(text, mention.end)
+    end = boundary.start() if boundary else len(text)
+    return text[start:end], end

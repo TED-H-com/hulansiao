@@ -18,11 +18,32 @@ from hulansiao.engines.social_guru.registry import parse_registry
 from hulansiao.engines.social_guru.registry_checks import (
     capability_findings,
     retired_tool_findings,
+    work_claims,
 )
 from hulansiao.engines.social_guru.view import PostView
 from hulansiao_testkit import guru
 
 POST_DAY = date(2026, 12, 20)
+
+
+def test_repeated_tool_mentions_in_one_clause_share_evidence() -> None:
+    text = "Jules ChatGPT " * 1_000 + "每天自動寫程式。"
+    view = guru.view(guru.post(text, posted_on=POST_DAY))
+    claims = list(work_claims(view))
+    assert [claim.mention.alias for claim in claims] == ["Jules", "ChatGPT"]
+    assert all(claim.working and claim.anchor.quote == text for claim in claims)
+    (finding,) = retired_tool_findings(view)
+    assert len([a for a in finding.evidence if isinstance(a, TextSpanAnchor)]) == 1
+
+
+def test_repeated_alias_across_clauses_keeps_each_work_cue_local() -> None:
+    text = "Jules 是 AI 工具，Jules、ChatGPT 每天自動寫程式。"
+    claims = list(work_claims(guru.view(guru.post(text, posted_on=POST_DAY))))
+    assert [(c.mention.alias, c.working) for c in claims] == [
+        ("Jules", False),
+        ("Jules", True),
+        ("ChatGPT", True),
+    ]
 
 
 def test_retired_tool_on_a_dated_post() -> None:

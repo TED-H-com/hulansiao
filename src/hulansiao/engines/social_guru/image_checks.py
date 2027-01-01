@@ -230,9 +230,16 @@ def staffed_boxes(view: PostView) -> list[StaffedBox]:
     for doc in view.docs:
         offset = 0
         for line in doc.text.splitlines(keepends=True):
+            if not _SEPARATOR.search(line) or not STAFF_ROLE.search(line):
+                offset += len(line)
+                continue
+            staffed: set[str] = set()
             for mention in view.matcher.find(line, context=line_context):
+                if mention.entry_id in staffed:
+                    continue
                 rest = line[: mention.start] + " " + line[mention.end :]
                 if STAFF_ROLE.search(rest) and _SEPARATOR.search(rest):
+                    staffed.add(mention.entry_id)
                     text = line.strip()
                     start = offset + line.index(text)
                     boxes.append(
