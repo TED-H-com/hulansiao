@@ -216,6 +216,9 @@ class PptxEngine:
         cutoffs: list[str] = []
         records: list[StageRecord] = []
         total = len(DETECTORS) if pdf is None else len(_TEXT_CHECKS)
+        incomplete_pdf = pdf is not None and (
+            bool(pdf.source.partial_pages) or pdf.readable_pages < pdf.source.page_count
+        )
         position = 0
         for stage, message, detector in DETECTORS:
             if pdf is not None and stage not in _TEXT_CHECKS:
@@ -227,11 +230,7 @@ class PptxEngine:
                     )
                 )
                 continue
-            if (
-                stage == "pptx.citations"
-                and pdf is not None
-                and (pdf.source.partial_pages or pdf.readable_pages < pdf.source.page_count)
-            ):
+            if stage == "pptx.citations" and incomplete_pdf:
                 records.append(
                     StageRecord(
                         name=stage,
@@ -302,6 +301,7 @@ class PptxEngine:
             target_sha256=deck.sha256,
             target_size=deck.size,
             material=material(deck, facts, pdf=pdf),
+            review_skip_reason="incomplete PDF text" if incomplete_pdf else "",
         )
 
 
