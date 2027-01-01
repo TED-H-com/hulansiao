@@ -225,6 +225,7 @@ def test_identifier_material_carries_the_abstract(
     result = PaperEngine().analyze(route("arXiv:1706.03762"), ctx)
     assert result.material is not None
     (document,) = result.material.documents
+    assert "only index records" in result.review_skip_reason
     assert "dispensing with recurrence and convolutions entirely" in document.text
     assert result.title == "Attention Is All You Need"
 
@@ -471,3 +472,53 @@ def test_does_not_join_counts_across_an_unreadable_page(offline_ctx: EngineConte
     )
     result = PaperEngine().analyze_pdf(pages, offline_ctx)
     assert not result.findings
+
+
+@pytest.mark.parametrize("section", ["abstract", "body", "exact"])
+def test_bounded_peer_review_excerpt_never_certifies_a_cut_paper(
+    offline_ctx: EngineContext, monkeypatch: pytest.MonkeyPatch, section: str
+) -> None:
+    abstract = "We examined orchard records for the past year."
+    body = "Twelve teams documented three fictional orchards each."
+    limit = len("Introduction\n\n" + body)
+    monkeypatch.setattr(engine, "MAX_BODY_CHARS", limit)
+    tail = " This sentence is outside the bounded review excerpt."
+    lines = (
+        "Abstract",
+        abstract + (tail if section == "abstract" else ""),
+        "Introduction",
+        body + (tail if section == "body" else ""),
+    )
+    pages = PdfPages("study.pdf", "a" * 64, 500, (lines,), 1)
+    result = PaperEngine().analyze_pdf(pages, offline_ctx)
+    assert result.material is not None
+    assert all(len(doc.text) <= limit for doc in result.material.documents)
+    if section == "exact":
+        assert not result.review_skip_reason
+        assert len(result.material.documents[-1].text) == limit
+    else:
+        assert section in result.review_skip_reason
+        assert any("review limit" in notice for notice in result.notices)
+
+
+def test_paper_abstract_without_body_cannot_complete_double_review(
+    offline_ctx: EngineContext,
+) -> None:
+    lines = ("Abstract", "We report a new model of fictional orchards.")
+    pages = PdfPages("study.pdf", "a" * 64, 500, (lines,), 1)
+    result = PaperEngine().analyze_pdf(pages, offline_ctx)
+    assert "no paper body" in result.review_skip_reason
+
+
+@pytest.mark.parametrize("middle", [("Figure 1",), ()], ids=["sparse", "empty"])
+def test_only_a_missing_page_precludes_ai_review_with_a_complete_body(
+    offline_ctx: EngineContext, middle: tuple[str, ...]
+) -> None:
+    lines = (
+        ("Introduction", "We examined several fictional orchards."),
+        middle,
+        ("Results", "The fruit was counted twice after the harvest."),
+    )
+    pages = PdfPages("study.pdf", "a" * 64, 500, lines, 3)
+    result = PaperEngine().analyze_pdf(pages, offline_ctx)
+    assert result.review_skip_reason == ("" if middle else "some PDF pages had no usable text")

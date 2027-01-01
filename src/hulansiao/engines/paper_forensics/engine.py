@@ -326,6 +326,11 @@ def audit_paper(paper: PaperText, ctx: EngineContext, stages: Stages) -> EngineR
 
     gaps = gap_notice(client)
     title = paper.title or paper.name
+    review_material, reason = _review_material(paper, parts, pairs, displays, title)
+    if reason and not paper.incomplete:
+        notices.append(f"AI review unavailable because {reason}.")
+    if parts.references is not None and parts.references.end < len(paper.flat):
+        notices.append("AI review excludes sections following the reference list.")
     return EngineResult(
         title=title,
         findings=dedupe(findings),
@@ -339,8 +344,8 @@ def audit_paper(paper: PaperText, ctx: EngineContext, stages: Stages) -> EngineR
         stages=stages.records,
         target_sha256=paper.sha256,
         target_size=paper.size,
-        material=None if paper.incomplete else material(paper, parts, pairs, displays, title),
-        review_skip_reason="incomplete PDF text" if paper.incomplete else "",
+        material=review_material,
+        review_skip_reason=reason,
     )
 
 
@@ -452,31 +457,31 @@ def summary(
     )
 
 
-def _excerpt(text: str, start: int, end: int, limit: int) -> str:
-    """text[start:end] trimmed, cut at the last sentence end before `limit` characters."""
-    chunk = text[start:end].strip()
-    if len(chunk) <= limit:
-        return chunk
-    cut = chunk.rfind(". ", 0, limit)
-    return chunk[: cut + 1] if cut > 0 else chunk[:limit]
-
-
-def material(
+def _review_material(
     paper: PaperText,
     parts: Layout,
     pairs: Sequence[Pair],
     displays: Mapping[int, str],
     title: str,
-) -> AuditMaterial:
+) -> tuple[AuditMaterial | None, str]:
+    """Keep local excerpts bounded and never mark a clipped paper as doubly reviewed."""
+    if paper.incomplete:
+        return None, "incomplete PDF text"
     documents: list[AuditDocument] = []
+    clipped: list[str] = []
 
     def excerpt(doc_id: str, label: str, start: int, end: int) -> None:
-        text = _excerpt(paper.flat, start, end, MAX_BODY_CHARS)
-        if text:
-            # _excerpt trims leading whitespace, but page offsets refer to the full PDF.
-            offset = paper.flat.index(text, start, end)
-            starts = tuple(page.start - offset for page in paper.pages)
-            documents.append(AuditDocument(doc_id, label, text, page_starts=starts))
+        text = paper.flat[start:end].strip()
+        if not text:
+            return
+        if len(text) > MAX_BODY_CHARS:
+            clipped.append(doc_id)
+            cut = text.rfind(". ", 0, MAX_BODY_CHARS)
+            text = text[: cut + 1] if cut > 0 else text[:MAX_BODY_CHARS]
+        # Leading whitespace was stripped, but offsets refer to the full PDF.
+        offset = paper.flat.index(text, start, end)
+        starts = tuple(page.start - offset for page in paper.pages)
+        documents.append(AuditDocument(doc_id, label, text, page_starts=starts))
 
     body_from = parts.body_start
     if parts.abstract is not None:
@@ -484,7 +489,17 @@ def material(
         body_from = max(body_from, parts.abstract[1])
     documents.extend(pair_documents(pairs, displays, paper))
     excerpt("body", f"Text of {title} up to its references", body_from, parts.body_end)
-    return AuditMaterial(persona=PERSONA, documents=tuple(documents), focus=FOCUS)
+    prepared = AuditMaterial(persona=PERSONA, documents=tuple(documents), focus=FOCUS)
+    if clipped:
+        return (
+            prepared,
+            f"the {' and '.join(clipped)} exceeded the {MAX_BODY_CHARS}-character review limit",
+        )
+    if not any(doc.doc_id == "body" for doc in documents):
+        return prepared, "no paper body was available beyond the abstract and references"
+    if any(page.start == page.end for page in paper.pages):
+        return prepared, "some PDF pages had no usable text"
+    return prepared, ""
 
 
 # --------------------------------------------------------------------------- DOI / arXiv id
@@ -546,4 +561,5 @@ def analyze_identifier(target: Target, ctx: EngineContext) -> EngineResult:
         material=AuditMaterial(persona=PERSONA, documents=documents, focus=FOCUS)
         if documents
         else None,
+        review_skip_reason="only index records and an abstract were available" if documents else "",
     )
