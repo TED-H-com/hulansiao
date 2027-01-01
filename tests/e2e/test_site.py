@@ -540,7 +540,9 @@ def test_excerpt_demo_is_explicit_and_rejects_ungrounded_results(
             "resets_at": "2027-01-01T00:00:00Z",
         }
         if request.method == "POST":
-            calls.append(request.post_data_json)
+            body = request.post_data_json
+            assert isinstance(body, dict)
+            calls.append(body)
             quote = "🌿<b>x</b>" if len(calls) == 1 else "fabricated"
             response.update(
                 reviews=2,
