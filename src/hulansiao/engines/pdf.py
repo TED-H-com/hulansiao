@@ -59,6 +59,8 @@ class PdfPages:
     author: str | None = None
     encrypted: bool = False
     notices: tuple[str, ...] = ()
+    #: Physical pages where extraction failed or stopped before the end.
+    partial_pages: tuple[int, ...] = ()
 
 
 def read_pages(data: bytes, name: str, ctx: EngineContext, *, stage: str = "pdf.read") -> PdfPages:
@@ -92,6 +94,7 @@ def read_pages(data: bytes, name: str, ctx: EngineContext, *, stage: str = "pdf.
 
     notices: list[str] = []
     limit = min(page_count, MAX_PAGES)
+    partial: set[int] = set()
     if page_count > limit:
         notices.append(
             f"{name} has {page_count} pages; only the first {limit} were read (page limit)."
@@ -118,6 +121,7 @@ def read_pages(data: bytes, name: str, ctx: EngineContext, *, stage: str = "pdf.
             unreadable.append(index + 1)
             raw = ""
         if len(raw) > MAX_PAGE_CHARS:
+            partial.add(index + 1)
             notices.append(f"Page {index + 1} holds more than {MAX_PAGE_CHARS} characters; cut.")
             raw = raw[:MAX_PAGE_CHARS]
         lines = _clean_lines(raw[:budget])
@@ -126,6 +130,7 @@ def read_pages(data: bytes, name: str, ctx: EngineContext, *, stage: str = "pdf.
         raw_pages.append(tuple(normalized[:budget].splitlines()))
         budget -= max(len(raw), len(normalized))
         if budget < 0 or (budget == 0 and index + 1 < limit):
+            partial.add(index + 1)
             notices.append(
                 f"The text limit of {ctx.limits.text_max_chars} characters was reached on page "
                 f"{index + 1}; later pages were not read."
@@ -144,6 +149,7 @@ def read_pages(data: bytes, name: str, ctx: EngineContext, *, stage: str = "pdf.
         title,
         author,
         notices=tuple(notices),
+        partial_pages=tuple(sorted(partial.union(unreadable))),
     )
 
 

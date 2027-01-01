@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import pytest
 
 from hulansiao.core.errors import AuditCancelledError, InputError
+from hulansiao.core.limits import Limits
 from hulansiao.core.models import (
     AuditReport,
     EngineId,
@@ -272,6 +273,105 @@ def test_pdf_url_is_fetched_untrusted(clock: FixedClock) -> None:
     assert {span.document for span in spans} == {"sparsegate.pdf"}
 
 
+def test_partial_paper_abstains_on_missing_material_but_checks_local_math(
+    ctx: EngineContext, fetcher: MockUpstreamFetcher
+) -> None:
+    pages = PdfPages(
+        "sample.pdf",
+        "a" * 64,
+        1000,
+        lines=(
+            (
+                "Abstract",
+                "We achieve state-of-the-art results [8]. We counted 12 of 50 users (60%).",
+            ),
+            (),
+            ("References", "[1] H. Skyvale, A fictional grain study. Fictional Letters, 2024."),
+        ),
+        page_count=3,
+        partial_pages=(2, 3),
+    )
+    result = PaperEngine().analyze_pdf(pages, ctx)
+    assert result.notices[0].startswith("Read 2 of 3")
+    assert [f.detector for f in result.findings] == ["paper.proportion"]
+    assert any("incomplete" in n for n in result.notices)
+    assert result.material is None
+    stages = {s.name: s.status for s in result.stages}
+    assert stages["paper.overclaim"] is StageStatus.SKIPPED
+    assert stages["paper.citations"] is StageStatus.SKIPPED
+    assert not fetcher.calls
+
+
+def test_cut_within_final_page_is_incomplete(offline_ctx: EngineContext) -> None:
+    data = text_pdf(
+        [
+            [
+                "We achieve state-of-the-art results [8].",
+                Heading("References"),
+                "[1] L. Daylight, Methods of growing fictional plants. Fictional Letters, 2024.",
+                "[2] H. Skyvale, Growing fictional plants in spring. Fictional Letters, 2024.",
+            ]
+        ]
+    )
+    ctx = replace(offline_ctx, limits=replace(offline_ctx.limits, text_max_chars=142))
+    result = PaperEngine().analyze_bytes(data, "cut.pdf", ctx)
+    assert any("text limit" in n for n in result.notices)
+    assert not result.findings
+    assert {s.name: s.status for s in result.stages}["paper.overclaim"] is StageStatus.SKIPPED
+
+
+def test_ambiguous_label_notice(offline_ctx: EngineContext) -> None:
+    entries = [
+        f"[{n}] M. Hillcrest, A fictional study of grain {i}. Fictional Letters, 2024."
+        for i, n in enumerate((1, 2, 3, 3, 4, 5, 6))
+    ]
+    data = text_pdf(
+        [["Our fictional study extends the result [3]."], [Heading("References"), *entries]]
+    )
+    result = PaperEngine().analyze_bytes(data, "labels.pdf", offline_ctx)
+    assert any("[3] on page 2" in n and "unlinked" in n for n in result.notices)
+
+
+def test_partial_reference_list_preserves_complete_entries(offline_ctx: EngineContext) -> None:
+    pages = PdfPages(
+        "study.pdf",
+        "a" * 64,
+        900,
+        lines=(
+            ("Abstract", "Our new study extends two results [1, 2]."),
+            (
+                "References",
+                "[1] M. Hillcrest, The fictional field. arXiv:2711.00001, 2027.",
+                "[2] J. Skyvale, The fictional forest. arXiv:2712.00002",
+            ),
+        ),
+        page_count=3,
+    )
+    result = PaperEngine().analyze_pdf(pages, offline_ctx)
+    assert [f.trace["arxiv_id"] for f in result.findings] == ["2711.00001"]
+    assert any("skipped: [2]" in n for n in result.notices)
+    assert len(result.stages) == len({s.name for s in result.stages})
+
+
+def test_sparse_figure_page_does_not_disable_complete_bibliography(
+    offline_ctx: EngineContext,
+) -> None:
+    pages = PdfPages(
+        "study.pdf",
+        "a" * 64,
+        900,
+        lines=(
+            ("Abstract", "Our new study extends two results [1, 2]."),
+            ("Figure 1",),
+            ("References", "[1] M. Hillcrest, The fictional field. Fictional Letters, 2024."),
+        ),
+        page_count=3,
+    )
+    result = PaperEngine().analyze_pdf(pages, offline_ctx)
+    assert [f.detector for f in result.findings] == ["paper.dangling_citation"]
+    assert result.material is not None
+
+
 def test_peer_review_quote_uses_physical_page_after_trimmed_abstract(
     offline_ctx: EngineContext,
 ) -> None:
@@ -300,3 +400,74 @@ def test_peer_review_quote_uses_physical_page_after_trimmed_abstract(
         assert isinstance(anchor, TextSpanAnchor)
         assert anchor.page == page
         assert located.document.text[anchor.start : anchor.end] == anchor.quote == quote
+
+
+def test_cut_identifier_is_never_looked_up_or_scored(ctx: EngineContext) -> None:
+    pages = PdfPages(
+        "study.pdf",
+        "a" * 64,
+        500,
+        page_count=2,
+        partial_pages=(2,),
+        lines=(
+            ("Abstract", "Our fictional orchard study follows previous work [1, 2]."),
+            (
+                "References",
+                "[1] H. Skyvale, A fictional grain study. Fictional Letters, 2024.",
+                "[2] M. Hillcrest, The fictional field. arXiv:2712.00001",
+            ),
+        ),
+    )
+    result = PaperEngine().analyze_pdf(pages, ctx)
+    assert any("skipped: [2]" in n for n in result.notices)
+    assert all("2712.00001" not in str(f) for f in result.findings)
+    assert not result.labels
+    states = {s.name: s.status for s in result.stages}
+    assert states["paper.lookups"] is StageStatus.RAN
+    assert states["paper.dangling"] is states["paper.overclaim"] is StageStatus.SKIPPED
+
+
+def test_cut_before_bibliography_explains_every_skipped_check(
+    tmp_path: Path, clock: FixedClock
+) -> None:
+    path = tmp_path / "short.pdf"
+    path.write_bytes(
+        text_pdf(
+            [
+                [Heading("Abstract"), "An orchard study with a missing reference [5]. " * 4],
+                [
+                    Heading("References"),
+                    "[1] H. Skyvale, A fictional study. Fictional Letters, 2024.",
+                ],
+            ]
+        )
+    )
+    service = AuditService(clock=clock, limits=Limits(text_max_chars=100))
+    report = service.audit(str(path))
+    assert not report.findings
+    assert "no reference list found in the extracted text" in report.notices[0]
+    assert [s.name for s in report.stages if s.status is StageStatus.SKIPPED] == [
+        "paper.references",
+        "paper.dangling",
+        "paper.lookups",
+        "paper.citations",
+        "paper.overclaim",
+        "adversarial_llm",
+    ]
+
+
+def test_does_not_join_counts_across_an_unreadable_page(offline_ctx: EngineContext) -> None:
+    pages = PdfPages(
+        "study.pdf",
+        "a" * 64,
+        500,
+        page_count=3,
+        partial_pages=(2,),
+        lines=(
+            ("Abstract", "The survey found that exactly 12 of"),
+            (),
+            ("50 respondents (60%) provided a different answer.",),
+        ),
+    )
+    result = PaperEngine().analyze_pdf(pages, offline_ctx)
+    assert not result.findings

@@ -21,6 +21,12 @@ MIN_CLAIM_WORDS: Final = 4
 MAX_RANGE: Final = 50
 
 _NUMERIC = re.compile(r"\[(\d{1,4}(?:\s*[-–,;]\s*\d{1,4})*)\]")
+_PAIR = re.compile(r"\d{1,4}\s*[,;]\s*\d{1,4}")
+_INTERVAL = re.compile(
+    r"(?:\b(?:CI|CrI|confidence interval|credible interval|prediction interval|range)"
+    r"|信賴區間|置信区间|可信區間|範圍|范围)\s*(?:[:=：]|of|is|為|为)?\s*$",
+    re.IGNORECASE,
+)
 _PARTICLES = r"(?:van|von|de|der|den|da|di|del|della|le|la|du)"
 #: A surname, with lower-case particles in front ("van der Berg") or inside ("Smith van Dijk").
 _NAME = rf"(?:{_PARTICLES}\s+)*[A-Z][\w'’\-]+(?:\s+{_PARTICLES}\s+[A-Z][\w'’\-]+)?"
@@ -90,9 +96,14 @@ class CitationIndex:
 
     def __init__(self, references: ReferenceList) -> None:
         self._list = references
-        self._by_label = {
-            int(ref.label): ref.index for ref in references.references if ref.label is not None
-        }
+        self._by_label: dict[int, int] = {}
+        self.ambiguous: set[int] = set()
+        for ref in references.references:
+            if ref.label is not None:
+                label = int(ref.label)
+                if label in self._by_label:
+                    self.ambiguous.add(label)
+                self._by_label[label] = ref.index
         self._numeric = references.style in (Style.BRACKET, Style.NUMBERED)
         self._by_author: dict[tuple[str, int], list[int]] = {}
         for ref in references.references:
@@ -106,10 +117,19 @@ class CitationIndex:
         dangling: list[tuple[int, str]] = []
         if self._numeric:
             for match in _NUMERIC.finditer(text):
+                if _PAIR.fullmatch(match[1]) and (
+                    _INTERVAL.search(text[max(0, match.start() - 64) : match.start()])
+                    or text[match.end() : match.end() + 4].lstrip().startswith(("%", "％"))
+                ):
+                    continue
                 labels = numeric_labels(match.group(1))
                 if labels is None or 0 in labels:
                     continue
-                known = [self._by_label[n] for n in labels if n in self._by_label]
+                known = [
+                    self._by_label[n]
+                    for n in labels
+                    if n in self._by_label and n not in self.ambiguous
+                ]
                 dangling.extend((n, match.group(0)) for n in labels if n not in self._by_label)
                 if known:
                     found.append(

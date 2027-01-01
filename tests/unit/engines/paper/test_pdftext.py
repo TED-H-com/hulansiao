@@ -175,7 +175,7 @@ def test_blank_pages_are_listed(offline_ctx: EngineContext) -> None:
     pages = [["The first page has a sentence of real text."], ["x"]]
     paper = read_pdf(text_pdf(pages, wrap=200), "p.pdf", offline_ctx)
     assert paper.status is TextStatus.OK
-    assert any("Pages 2 have no text layer" in notice for notice in paper.notices)
+    assert any("Pages 2 have little or no extractable text" in notice for notice in paper.notices)
 
 
 def test_cancellation_stops_reading(offline_ctx: EngineContext) -> None:

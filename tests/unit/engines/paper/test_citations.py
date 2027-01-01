@@ -172,3 +172,36 @@ def test_strip_markers_and_short_clause_falls_back_to_sentence() -> None:
     assert claim_text(sentence, [second], markers) == (
         "then the rest of a longer claim follows here"
     )
+
+
+@pytest.mark.parametrize(
+    "interval",
+    [
+        "95% CI [18, 27]",
+        "confidence interval: [1, 2]",
+        "range of [18,27]",
+        "95% 信賴區間為 [18, 27]",
+        "置信区间 [18,27]",
+        "[18, 27]%",
+    ],
+)
+def test_interval_bounds_are_neither_citations_nor_dangling_labels(
+    fixture_paper: PaperText, interval: str
+) -> None:
+    index = CitationIndex(_reference_list(fixture_paper))
+    markers, dangling = index.markers(f"Results {interval}. Related work [1, 2] and [8, 12].")
+    assert [m.references for m in markers] == [(1, 2)]
+    assert dangling == [(8, "[8, 12]"), (12, "[8, 12]")]
+
+
+def test_repeated_label_does_not_silently_resolve_to_last_entry(make_paper: PaperFactory) -> None:
+    paper = make_paper(
+        ["Previous work [3] differs from the other study [4]."],
+        [
+            f"[{n}] M. Hillcrest, A fictional study of grain {i}. Fictional Letters, 2024."
+            for i, n in enumerate((1, 2, 3, 3, 4, 5, 6))
+        ],
+    )
+    citations, dangling = _cite(paper)
+    assert not dangling
+    assert [(c.marker, c.reference) for c in citations] == [("[4]", 5)]

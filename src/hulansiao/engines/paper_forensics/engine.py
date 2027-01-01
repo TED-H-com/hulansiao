@@ -10,6 +10,7 @@ arXiv ids from the future, citations without an entry, and overclaims.
 
 from __future__ import annotations
 
+import bisect
 import dataclasses
 import time
 from collections.abc import Mapping, Sequence
@@ -205,9 +206,22 @@ def layout(paper: PaperText) -> Layout:
     body = sentences(paper, start, end)
     if references is not None and references.end < len(paper.flat):
         body.extend(sentences(paper, references.end))
+    if paper.gaps:
+        # Never splice a claim from opposite sides of an unreadable page.
+        body = [
+            s
+            for s in body
+            if bisect.bisect_right(paper.gaps, s.start) == bisect.bisect_left(paper.gaps, s.end)
+        ]
     core = [abstract] if abstract is not None else []
     core.extend((s.start, s.end) for s in found if s.name in CORE_SECTIONS)
     return Layout(tuple(found), abstract, references, tuple(body), start, end, tuple(core))
+
+
+def _reference_gaps(paper: PaperText, refs: ReferenceList) -> list[int]:
+    """A sparse figure page outside the bibliography need not disable reference checks."""
+    boundaries = {*paper.gaps, *(paper.pages[n - 1].end for n in paper.sparse_pages)}
+    return sorted(offset for offset in boundaries if refs.start <= offset <= refs.end)
 
 
 def audit_paper(paper: PaperText, ctx: EngineContext, stages: Stages) -> EngineResult:
@@ -222,15 +236,46 @@ def audit_paper(paper: PaperText, ctx: EngineContext, stages: Stages) -> EngineR
     citations: list[Citation] = []
     dangling: list[Dangling] = []
     if parts.references is not None:
-        citations, dangling = CitationIndex(parts.references).cite(parts.body)
-        findings.extend(dangling_findings(dangling, parts.references, paper))
+        index = CitationIndex(parts.references)
+        citations, dangling = index.cite(parts.body)
+        if index.ambiguous:
+            repeated = [
+                ref for ref in references if ref.label and int(ref.label) in index.ambiguous
+            ]
+            locations = ", ".join(
+                f"{ref.display} on page {paper.page_at(ref.start)}" for ref in repeated[:MAX_LISTED]
+            )
+            notices.append(
+                f"Repeated reference labels ({locations}). Citations to these labels were left "
+                "unlinked because the intended entry is ambiguous."
+            )
         stages.done("paper.references", f"{len(references)} reference(s), {len(citations)} cited")
+        breaks = _reference_gaps(paper, parts.references)
+        if paper.incomplete or breaks:
+            notices.append("Dangling citation check skipped because the PDF text is incomplete.")
+            stages.done("paper.dangling", "incomplete PDF text", StageStatus.SKIPPED)
+        else:
+            missing = dangling_findings(dangling, parts.references, paper)
+            findings.extend(missing)
+            stages.done("paper.dangling", counted(len(missing), "finding"))
+        if breaks:
+            # A partial identifier must never become veto evidence. Only the last entry
+            # before each break can run into it. Earlier entries retain their closing boundary.
+            starts = [r.start for r in references]
+            cut = {bisect.bisect_left(starts, gap) - 1 for gap in breaks}
+            skipped = [ref for i, ref in enumerate(references) if i in cut]
+            if skipped:
+                notices.append(
+                    f"References next to a gap in the PDF text were skipped: {_listed(skipped)}."
+                )
+            references = tuple(ref for i, ref in enumerate(references) if i not in cut)
     else:
         notices.append(
-            "No reference list (References, Bibliography, 參考文獻) was found, so references "
-            "and citations were not checked."
+            "No reference list (References, Bibliography, 參考文獻) was found in the extracted "
+            "text. References and citations were not checked."
         )
         stages.done("paper.references", "no reference list found", StageStatus.SKIPPED)
+        stages.done("paper.dangling", "no reference list found", StageStatus.SKIPPED)
     citing = by_reference(citations)
     findings.extend(anachronism_findings(references, citing, paper, today))
 
@@ -262,12 +307,20 @@ def audit_paper(paper: PaperText, ctx: EngineContext, stages: Stages) -> EngineR
         )
         stages.done("paper.lookups", reason, StageStatus.SKIPPED)
         stages.done("paper.citations", reason, StageStatus.SKIPPED)
+    else:
+        reason = "no complete entries" if parts.references else "no reference list found"
+        stages.done("paper.lookups", reason, StageStatus.SKIPPED)
+        stages.done("paper.citations", reason, StageStatus.SKIPPED)
 
-    ctx.step("paper.overclaim", "comparing strong wording with the reported results", 0.9)
-    found = inventory(parts.body, [section.name for section in parts.sections])
-    claims = find_claims(paper, parts.body, found, parts.core_spans)
-    findings.extend(overclaim_findings(paper, claims, found))
-    stages.done("paper.overclaim", f"{len(claims)} claim(s) flagged")
+    if paper.incomplete:
+        notices.append("Overclaim checks skipped because the PDF text is incomplete.")
+        stages.done("paper.overclaim", "incomplete PDF text", StageStatus.SKIPPED)
+    else:
+        ctx.step("paper.overclaim", "comparing strong wording with the reported results", 0.9)
+        found = inventory(parts.body, [section.name for section in parts.sections])
+        claims = find_claims(paper, parts.body, found, parts.core_spans)
+        findings.extend(overclaim_findings(paper, claims, found))
+        stages.done("paper.overclaim", f"{len(claims)} claim(s) flagged")
 
     gaps = gap_notice(client)
     title = paper.title or paper.name
@@ -284,7 +337,8 @@ def audit_paper(paper: PaperText, ctx: EngineContext, stages: Stages) -> EngineR
         stages=stages.records,
         target_sha256=paper.sha256,
         target_size=paper.size,
-        material=material(paper, parts, pairs, displays, title),
+        material=None if paper.incomplete else material(paper, parts, pairs, displays, title),
+        review_skip_reason="incomplete PDF text" if paper.incomplete else "",
     )
 
 
@@ -384,7 +438,8 @@ def summary(
 ) -> str:
     pages = f"Read {paper.pages_read} of {paper.page_count} page(s)"
     if parts.references is None:
-        return f"{pages}; no reference list found."
+        location = " in the extracted text" if paper.incomplete else ""
+        return f"{pages}; no reference list found{location}."
     cited = len({c.reference for c in citations})
     sentences_citing = len({c.sentence.start for c in citations})
     requests = f"; {client.requests} index request(s)" if client.requests else ""

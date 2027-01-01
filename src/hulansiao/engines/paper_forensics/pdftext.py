@@ -143,10 +143,17 @@ class PaperText:
     sha256: str
     size: int
     notices: tuple[str, ...]
+    #: Flat text offsets where a known extraction gap begins.
+    gaps: tuple[int, ...] = ()
+    sparse_pages: tuple[int, ...] = ()
 
     @property
     def pages_read(self) -> int:
-        return len(self.pages)
+        return len(self.pages) - len(self.sparse_pages)
+
+    @property
+    def incomplete(self) -> bool:
+        return bool(self.gaps)
 
     def page_at(self, offset: int) -> int:
         """1-based page holding the character at `offset`."""
@@ -202,9 +209,13 @@ def paper_text(source: PdfPages) -> PaperText:
         )
     if blank:
         notices.append(
-            f"Pages {page_list(blank)} have no text layer (scanned images?); they were not audited."
+            f"Pages {page_list(blank)} have little or no extractable text. "
+            "Review the original pages for figures or scans."
         )
     text, pages, headings = _assemble(pages_lines)
+    gaps = {pages[n - 1].end for n in source.partial_pages}
+    if len(pages) < page_count:
+        gaps.add(len(text))
     return PaperText(
         name=name,
         status=TextStatus.OK,
@@ -218,6 +229,8 @@ def paper_text(source: PdfPages) -> PaperText:
         sha256=digest,
         size=size,
         notices=tuple(notices),
+        gaps=tuple(sorted(gaps)),
+        sparse_pages=tuple(blank),
     )
 
 
