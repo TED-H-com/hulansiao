@@ -1,9 +1,10 @@
 # Architecture
 
 hulansiao is one Python package with five forensic engines behind one audit pipeline. The
-command line, the local web app and the MCP server run that same pipeline; the in-browser deck
-check (`hulansiao.browser`) runs the same deck engine and the same scoring (`core.assemble`),
-without the LLM stage, the time limit or the history. This page describes how the pieces fit
+command line, local web app and MCP server use that pipeline. The browser facade
+(`hulansiao.browser`) shares the deck and social engines, document readers and scoring
+(`core.assemble`). Its worker has a three-minute deadline and keeps no audit history.
+AI excerpt review runs separately. This page describes how the pieces fit
 and which rules hold them together.
 
 ## Layers
@@ -140,7 +141,7 @@ Bands: below 20 `SOLID`, below 40 `MOSTLY_SOLID`, below 60 `MIXED`, below 80 `HY
 | Engine | Input | What it checks |
 |---|---|---|
 | `pptx_forensics` | `.pptx` or PDF pitch deck | printed page numbers against slide order, measurement windows that differ per metric, short samples, total growth against same-store growth, targets against benchmarks, figures and store statuses across slides, metric labels that switch. PowerPoint also supports comparisons with speaker notes and embedded workbooks, checks for cropped pictures, hidden slides, traces of removed slides, reviewer comments and file metadata |
-| `social_guru` | post bundles, images, GIFs and videos, social URLs | AI tools named as working after they were retired, or credited with capabilities they do not have (dated AI tool registry); demo badges on dashboards; names that disagree between the text and the image; org charts filled with product names; stuck animations and cosmetic progress loops; engagement bait; workforce claims with nothing to check them against |
+| `social_guru` | plain text, Markdown, CSV, TSV, DOCX, XLSX, post bundles, images, GIFs and videos, social URLs | AI tools named as working after they were retired, or credited with capabilities they do not have (dated AI tool registry); demo badges on dashboards; names that disagree between the text and the image; org charts filled with product names; stuck animations and cosmetic progress loops; engagement bait; workforce claims with nothing to check them against |
 | `repo_forensics` | public git repositories, local directories | README claims against implemented, reachable code (FABRICATED when a README names a function that is only a stub; the VAPORWARE label), stubs, hard-coded data, simulated work and no-op UI handlers found with tree-sitter (Python, JavaScript, TypeScript), modules no entry point reaches, tests that call mocks of the code they test, CI that cannot fail, static status badges, repository hygiene; git runs read-only |
 | `paper_forensics` | PDF, DOI, arXiv id | references that cannot be found in Crossref, OpenAlex, Semantic Scholar or arXiv; retracted references; arXiv identifiers dated after the audit date; numbered in-text citations beyond the end of the reference list; sentences that cite a work for something its abstract does not say (citation laundering); claims of state-of-the-art results, significance or priority without the baselines, variance or tests to back them |
 | `news_forensics` | article URLs and HTML | headlines against the body (absolute wording, dropped hedges, numbers and quotes the body does not carry), figures that contradict each other, fact-check lookups (registered Cofacts clients, TFC and MyGoPen site searches, plus optional Google and vTaiwan leads), outlet ratings from a CSV you supply |

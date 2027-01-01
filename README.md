@@ -222,6 +222,12 @@ JSON keeps the numeric fields for compatibility. Check `score.band` before using
 | Pasted text, TXT, MD, Markdown, CSV, TSV | Post checks on the original text. Delimiters and Markdown are read literally. Supports UTF-8, UTF-16 with BOM and round-trippable Big5 Chinese. | 1 MiB |
 | JPG, JPEG, PNG, WebP, pasted screenshot | Local Traditional Chinese and English OCR. Compare against the image and correct the text before confirming. The report covers the confirmed text. | 15 MiB, 16 megapixels, 8,192 pixels per side |
 
+The CLI and local web app use the same document extractor and post checks.
+Try `hulansiao check report.docx` or `hulansiao check figures.xlsx`. Review applies to
+the extracted text. Office drawings and embedded visuals need manual inspection.
+For example, a spreadsheet can contain an image of a table whose values never appear
+in cells. The service withholds a full review when it detects visual material it cannot check.
+
 Save legacy PPT, DOC and XLS files as PPTX, DOCX or XLSX first. The first image loads
 about 7.4 MiB of OCR assets from the same site. Cancelling a check keeps the text draft.
 The browser test catches all three seeded issues in one fictional post, including
