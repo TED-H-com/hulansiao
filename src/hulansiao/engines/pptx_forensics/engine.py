@@ -157,6 +157,7 @@ class PptxEngine:
             notices = [inventory(deck), fact_summary(facts)]
             notices.extend(metadata_notices(deck, ctx.clock.today()))
             notices.extend(_coverage(deck))
+            notices.extend(_axis_notices(deck))
         else:
             findings = [pdf.locate(f) for f in findings]
             notices = [
@@ -258,6 +259,34 @@ def material(deck: Deck, facts: FactTable, *, pdf: bool = False) -> AuditMateria
             "numbers that change between slides, short sampling windows and inflated benchmarks."
         ),
     )
+
+
+_MAX_AXIS_NOTICES: Final = 8
+
+
+def _axis_notices(deck: Deck) -> list[str]:
+    """Show each chart part once, even if the presentation reuses it on other slides."""
+    notices: list[str] = []
+    seen: set[str] = set()
+    for slide in deck.slides:
+        if slide.hidden:
+            continue
+        for ref in slide.charts:
+            if ref.data is None or ref.chart_part in seen:
+                continue
+            seen.add(ref.chart_part)
+            for item in ref.data.axis_outliers:
+                if len(notices) >= _MAX_AXIS_NOTICES:
+                    notices.append(f"Only the first {_MAX_AXIS_NOTICES} axis notices are shown.")
+                    return notices
+                relation, side = ("below", "minimum") if item.minimum else ("above", "maximum")
+                notices.append(
+                    f"Slide {slide.index} ({ref.chart_part}) has a cached value of "
+                    f"{item.point.raw} ({item.point.xpath}) {relation} the explicit value-axis "
+                    f"{side} {item.bound} ({item.xpath}). "
+                    "Review the rendered chart and source data."
+                )
+    return notices
 
 
 def _coverage(deck: Deck) -> list[str]:

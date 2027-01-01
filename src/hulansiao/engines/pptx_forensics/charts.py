@@ -195,10 +195,21 @@ class ChartSeries:
 
 
 @dataclass(frozen=True)
+class AxisOutlier:
+    """One cached point outside a stated value-axis bound. Both paths are in this chart."""
+
+    point: ChartPoint
+    minimum: bool
+    bound: str
+    xpath: str
+
+
+@dataclass(frozen=True)
 class ChartData:
     part: str
     title: str
     series: tuple[ChartSeries, ...]
+    axis_outliers: tuple[AxisOutlier, ...] = ()
 
 
 def readable_number(value: Decimal) -> bool:
@@ -330,6 +341,99 @@ def _vertical(axis: etree._Element) -> bool:
     return position is not None and position.get("val") in ("l", "r")
 
 
+def _setting(node: etree._Element, name: str, default: str = "") -> str:
+    """Read a single setting. Duplicates or a missing val attribute are ambiguous."""
+    children = node.iterchildren(f"{{{C_NS}}}{name}")
+    child = next(children, None)
+    if child is None:
+        return default
+    return child.get("val", "").strip() if next(children, None) is None else ""
+
+
+def _bar_scale(area: etree._Element) -> etree._Element | None:
+    """Require a single 2D bar plot with one distinct, linked pair of axes."""
+    expected = {f"{{{C_NS}}}{name}" for name in ("barChart", "catAx", "valAx")}
+    for node in area:
+        if isinstance(node.tag, str) and node.tag.endswith(("Chart", "Ax", "AlternateContent")):
+            if node.tag not in expected:
+                return None
+            expected.remove(node.tag)
+    plot = area.find("c:barChart", _NS)
+    cat = area.find("c:catAx", _NS)
+    axis = area.find("c:valAx", _NS)
+    if plot is None or cat is None or axis is None:
+        return None
+    if _setting(plot, "grouping") not in ("clustered", "standard"):
+        return None
+    direction = _setting(plot, "barDir")
+    if direction not in ("col", "bar"):
+        return None
+    horizontal, vertical = ("b", "t"), ("l", "r")
+    cat_pos, val_pos = (horizontal, vertical) if direction == "col" else (vertical, horizontal)
+    if _setting(cat, "axPos") not in cat_pos or _setting(axis, "axPos") not in val_pos:
+        return None
+    cat_id, axis_id = _setting(cat, "axId"), _setting(axis, "axId")
+    ids = [n.get("val", "").strip() for n in plot.iterchildren(f"{{{C_NS}}}axId")]
+    if cat_id == axis_id or len(ids) != 2 or set(ids) != {cat_id, axis_id}:
+        return None
+    if not all(re.fullmatch(r"-?[0-9]{1,10}", i) for i in ids) or int(cat_id) == int(axis_id):
+        return None
+    for node, other in ((cat, axis_id), (axis, cat_id)):
+        if _setting(node, "crossAx") != other or _setting(node, "delete", "0") not in (
+            "0",
+            "false",
+        ):
+            return None
+    scales = axis.findall("c:scaling", _NS)
+    if len(scales) != 1 or scales[0].find("c:logBase", _NS) is not None:
+        return None
+    return (
+        scales[0] if _setting(scales[0], "orientation", "minMax") in ("minMax", "maxMin") else None
+    )
+
+
+_XML_NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+def _axis_outliers(
+    area: etree._Element, series: list[ChartSeries], tree: etree._ElementTree
+) -> tuple[AxisOutlier, ...]:
+    """One example per explicit bound, independent of the axis baseline and workbook."""
+    scale = _bar_scale(area)
+    if scale is None:
+        return ()
+    bounds: dict[str, tuple[Decimal, str, str]] = {}
+    for side in ("min", "max"):
+        node = scale.find(f"c:{side}", _NS)
+        if node is None:
+            continue
+        raw = _setting(scale, side)
+        if len(raw) > 64 or not _XML_NUMBER.fullmatch(raw) or (value := _number(raw)) is None:
+            return ()
+        bounds[side] = value, raw, tree.getpath(node) + "/@val"
+    if not bounds or (len(bounds) == 2 and bounds["min"][0] >= bounds["max"][0]):
+        return ()
+    out: dict[str, AxisOutlier] = {}
+    for ser, data in zip(area.iterfind("c:barChart/c:ser", _NS), series, strict=True):
+        if len(ser.findall("c:val/c:numRef/c:numCache", _NS)) != 1:
+            continue
+        if len(ser.findall("c:val", _NS)) != 1 or len(ser.findall("c:val/*", _NS)) != 1:
+            continue
+        if len({p.idx for p in data.values}) != len(data.values):
+            continue
+        for point in data.values:
+            if point.value is None or len(point.raw) > 64 or not _XML_NUMBER.fullmatch(point.raw):
+                continue
+            for side, (limit, raw, xpath) in bounds.items():
+                outside = point.value < limit if side == "min" else point.value > limit
+                if outside and side not in out:
+                    out[side] = AxisOutlier(point, side == "min", raw, xpath)
+                    if len(out) == len(bounds):
+                        return tuple(out.values())
+                    break
+    return tuple(out.values())
+
+
 def parse_chart(root: etree._Element, part: str) -> ChartData:
     """Read every series of every plot in a chart part, with XPaths to the cached points."""
     tree = root.getroottree()
@@ -375,4 +479,5 @@ def parse_chart(root: etree._Element, part: str) -> ChartData:
                         axis_format=axis_format,
                     )
                 )
-    return ChartData(part=part, title=_title(root), series=tuple(series))
+    outside = _axis_outliers(plot_area, series, tree) if plot_area is not None else ()
+    return ChartData(part=part, title=_title(root), series=tuple(series), axis_outliers=outside)
