@@ -34,7 +34,7 @@
     timer = setTimeout(lock, 300000);
   }
   async function submit(command) {
-    if (pending) return;
+    if (pending || !token) return;
     pending = new AbortController();
     const buttons = document.querySelectorAll("button:not(#lock)");
     buttons.forEach(button => { button.disabled = true; });
@@ -62,6 +62,7 @@
     } catch {
       if (token) message("連線中斷。請重新整理以確認目前設定。");
     } finally {
+      if (!snapshot) token = "";
       clearTimeout(timeout);
       pending = null;
       buttons.forEach(button => { button.disabled = false; });
@@ -69,6 +70,7 @@
   }
   byId("login").onsubmit = event => {
     event.preventDefault();
+    if (pending) return;
     token = byId("password").value;
     byId("password").value = "";
     submit({action: "inspect"});

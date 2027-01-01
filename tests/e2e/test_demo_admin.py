@@ -47,6 +47,22 @@ def test_operator_browser_controls_shared_budget(tmp_path: Path) -> None:
             browser = pw.chromium.launch()
             page = browser.new_page(viewport={"width": 390, "height": 844})
             page.goto(origin)
+            page.route("**/quota", lambda route: route.fulfill(status=503), times=1)
+            page.fill("#password", token)
+            page.get_by_role("button", name="檢視額度").click()
+            expect(page.locator("#message")).to_contain_text("操作失敗")
+            expect(page.locator("#password")).to_have_value("")
+            expect(page.locator("#dashboard")).to_be_hidden()
+            # A stale dashboard event must never replay a failed sign-in credential.
+            service_calls = page.evaluate("""async () => {
+                const original = window.fetch;
+                let calls = 0;
+                window.fetch = (...args) => { calls++; return original(...args); };
+                try { await document.getElementById("refresh").onclick(); }
+                finally { window.fetch = original; }
+                return calls;
+            }""")
+            assert service_calls == 0
             page.fill("#password", token)
             page.get_by_role("button", name="檢視額度").click()
             expect(page.locator("#used")).to_have_text("1")
