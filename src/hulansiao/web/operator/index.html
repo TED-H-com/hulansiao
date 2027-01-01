@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Demo 額度管理 · hulansiao</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/operator.css">
+<script defer src="/operator.js"></script>
+</head>
+<body>
+<main>
+  <header><strong>hulansiao</strong><span>本機管理</span></header>
+  <h1>Demo 額度管理</h1>
+  <p id="message" role="status" aria-live="polite">請輸入此管理程序的權杖。請勿輸入模型 API 金鑰。</p>
+  <form id="login" autocomplete="off">
+    <label for="password">管理權杖</label>
+    <input id="password" type="password" autocomplete="off" required minlength="32" maxlength="256">
+    <button type="submit">檢視額度</button>
+  </form>
+  <section id="dashboard" hidden>
+    <div class="row">
+      <strong id="date"></strong><span id="mode"></span>
+      <button type="button" id="refresh">重新整理</button>
+      <button type="button" id="lock">鎖定</button>
+    </div>
+    <dl>
+      <div><dt>實際受理</dt><dd id="spent"></dd></div>
+      <div><dt>目前計數</dt><dd id="used"></dd></div>
+      <div><dt>全站可用</dt><dd id="remaining"></dd></div>
+      <div><dt>處理中</dt><dd id="in_flight"></dd></div>
+    </dl>
+    <p>每日 UTC 00:00 自動重算。每次受理最多呼叫模型兩次，失敗與取消也計入額度。數字以最後一次更新為準。</p>
+    <form id="config">
+      <h2>即時限制</h2>
+      <p>括號內為程序設定的上限。儲存後套用於所有共用資料庫的新請求，既有工作會繼續。</p>
+      <div class="limits">
+        <label>全站每日 <small id="max_daily"></small><input id="daily" type="number" required min="1"></label>
+        <label>單一來源每日 <small id="max_per_client"></small><input id="per_client" type="number" required min="1"></label>
+        <label>同時處理 <small id="max_concurrent"></small><input id="concurrent" type="number" required min="1"></label>
+      </div>
+      <div class="row">
+        <label><input type="checkbox" id="paused"> 暫停新請求</label>
+        <button type="submit">儲存限制</button>
+      </div>
+    </form>
+    <form id="reset">
+      <h2>重設今日計數</h2>
+      <p>清除全站與個別來源目前的計數。實際受理次數仍保留，程序上限仍有效。處理中或資料有變動時無法重設。</p>
+      <label for="confirm">輸入 RESET 確認</label>
+      <input id="confirm" required pattern="RESET" autocomplete="off">
+      <button type="submit">重設計數</button>
+    </form>
+  </section>
+</main>
+</body>
+</html>

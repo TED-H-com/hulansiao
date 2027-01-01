@@ -39,7 +39,8 @@ def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return body
 
 
-async def _text(request: Request) -> str:
+async def json_object(request: Request) -> dict[str, object]:
+    """Read one bounded JSON object with no duplicate fields or content encodings."""
     mime = request.headers.get("content-type", "").partition(";")[0].strip().lower()
     if mime != "application/json" or "content-encoding" in request.headers:
         raise DemoError(415, "json_required")
@@ -55,9 +56,9 @@ async def _text(request: Request) -> str:
         raise DemoError(504, "timeout") from None
     except (ValueError, RecursionError, ClientDisconnect):
         raise DemoError(400, "invalid_request") from None
-    if not isinstance(body, dict) or body.keys() != {"text"} or not isinstance(body["text"], str):
+    if not isinstance(body, dict):
         raise DemoError(400, "invalid_request")
-    return body["text"]
+    return body
 
 
 async def _disconnect(request: Request, token: CancelToken) -> None:
@@ -92,7 +93,10 @@ def create_demo(service: DemoService | None = None) -> FastAPI:
     @app.post("/v1/demo/review")
     async def review(request: Request) -> JSONResponse:
         peer = _peer(request, demo.origin)
-        text = await _text(request)
+        body = await json_object(request)
+        if body.keys() != {"text"} or not isinstance(body["text"], str):
+            raise DemoError(400, "invalid_request")
+        text = body["text"]
         token = CancelToken()
         watcher = asyncio.create_task(_disconnect(request, token))
         try:

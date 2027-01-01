@@ -1,0 +1,27 @@
+:root {font: 16px/1.6 system-ui, sans-serif; color: #182a32; background: #f3f6f7}
+* {box-sizing: border-box}
+main {width: min(94%, 48rem); margin: 2rem auto}
+header, .row {display: flex; align-items: center; flex-wrap: wrap; gap: .65rem}
+header {color: #06594e; border-bottom: 1px solid #c4d7d8; padding: .65rem 0}
+header span, #mode {background: #d5efea; padding: .1rem .55rem; border-radius: 1rem; font-size: .9rem}
+h1 {font-size: clamp(1.6rem, 6vw, 2.2rem); margin-bottom: 0}
+h2 {font-size: 1.18rem; margin: 0}
+p {color: #425963; margin: .65rem 0 1rem}
+form, dl > div {padding: 1.15rem; background: white; border: 1px solid #d5e0e2; border-radius: .75rem}
+form {margin: 1rem 0}
+dl, .limits {display: grid; gap: .65rem; grid-template-columns: repeat(4, 1fr)}
+.limits {grid-template-columns: repeat(3, 1fr)}
+dd {font-size: 1.85rem; font-variant-numeric: tabular-nums; margin: 0; font-weight: 700}
+input, button {font: inherit; padding: .5rem .72rem; border-radius: .42rem; border: 1px solid #80969d}
+input:not([type=checkbox]) {display:block; width:100%; min-width:0; margin: .35rem 0 1rem}
+input[type=checkbox] {accent-color: #07574e}
+button {cursor: pointer; color: white; background: #07574e; border-color: transparent}
+.row button:first-of-type {margin-left: auto}
+#lock, #refresh {color: #16444b; background: white; border-color: #80969d}
+#reset button {background: #8a3029}
+button:disabled {opacity: .55; cursor: wait}
+:focus-visible {outline: 3px solid #ffac32; outline-offset: 2px}
+@media (max-width: 36rem) {
+  dl {grid-template-columns: repeat(2, 1fr)}
+  .limits {grid-template-columns: 1fr}
+}
