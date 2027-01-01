@@ -210,3 +210,37 @@ def test_saved_panel_says_why_no_report_is_kept(
     assert not problems, problems
     assert any(url.endswith("/api/health") for url in fetched)
     assert not any("/api/history" in url for url in fetched)
+
+
+@pytest.mark.ocr
+def test_scan_excerpt_requires_manual_resubmission(
+    browser: Browser, server: RunningServer, tmp_path: Path
+) -> None:
+    from PIL import Image, ImageDraw, ImageFont
+
+    pytest.importorskip("rapidocr")
+    path = tmp_path / "orchard.pdf"
+    scan = Image.new("RGB", (900, 180), "white")
+    ImageDraw.Draw(scan).text(
+        (40, 40), "Orchard sales 2026", font=ImageFont.load_default(size=62), fill="black"
+    )
+    scan.save(path, format="PDF", resolution=144)
+    page, problems = open_page(browser, f"{server.base_url}/", 390, 844)
+    submitted: list[str] = []
+    page.on(
+        "request",
+        lambda request: submitted.append(request.url) if request.method == "POST" else None,
+    )
+    page.set_input_files("#file", str(path))
+    page.click("#submit")
+    button = page.locator("button.ocr-review")
+    expect(button).to_be_visible(timeout=60_000)
+    button.click()
+    field = page.locator("#target")
+    assert "orchard" in field.input_value().lower()
+    assert field.input_value().startswith("[OCR excerpt page 1]")
+    expect(page.locator("#file-chip")).to_be_hidden()
+    assert len(submitted) == 1
+    assert_no_horizontal_overflow(page, 390)
+    assert not problems
+    page.close()

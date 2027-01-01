@@ -652,6 +652,25 @@ function renderReport(view, links) {
   $("dl-png-portrait").href = `${links.png}?layout=portrait`;
   $("notices").replaceChildren(...view.notices.map((n) => el("p", { class: "notice", text: n })));
   const cards = view.findings.map((finding) => card(finding, links));
+  for (const stage of view.stages || []) {
+    const page = /^pdf\.ocr\.page\.([1-9]\d*)$/.exec(stage.name)?.[1];
+    if (!page || stage.status !== "RAN" || !stage.detail) continue;
+    const button = el("button", { type: "button", class: "ocr-review",
+      text: lang ? `校對第 ${page} 頁 OCR 摘錄` : `Edit OCR excerpt from page ${page}` });
+    button.addEventListener("click", () => {
+      const field = $("target");
+      const label = lang ? `[OCR 摘錄 第 ${page} 頁]` : `[OCR excerpt page ${page}]`;
+      setFile(null);
+      $("file").value = "";
+      const start = field.value.length;
+      field.value += (start ? "\n" : "") + label + "\n" + stage.detail;
+      field.focus();
+      field.setSelectionRange(field.value.length - stage.detail.length, field.value.length);
+    });
+    const hint = lang ? "請對照原頁修正。按下查核才會另行審查這段文字。" :
+      "Compare with the original page. Submit manually to audit the edited text separately.";
+    cards.push(el("div", { class: "notice" }, button, el("p", { text: hint })));
+  }
   if (view.inventory?.length) {
     const details = document.createElement("details");
     const toggle = el("input", { type: "checkbox" });
