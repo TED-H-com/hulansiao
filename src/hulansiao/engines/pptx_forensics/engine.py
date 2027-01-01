@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from functools import partial
 from typing import Final
 
@@ -33,6 +33,7 @@ from hulansiao.engines.base import (
 )
 from hulansiao.engines.pdf import PdfPages, read_pages
 from hulansiao.engines.pptx_forensics.benchmark import benchmark_findings
+from hulansiao.engines.pptx_forensics.change import change_findings
 from hulansiao.engines.pptx_forensics.crops import crop_findings
 from hulansiao.engines.pptx_forensics.cross_slide import cross_slide_findings
 from hulansiao.engines.pptx_forensics.deck import Deck, Paragraph, Slide, read_deck
@@ -74,17 +75,20 @@ def _anchor(slide: Slide, paragraph: Paragraph, start: int, end: int) -> SlideAn
     )
 
 
+def _paragraphs(deck: Deck) -> Iterator[ProportionSource]:
+    for slide in deck.slides:
+        if not slide.hidden:
+            for block in slide.content_blocks:
+                for p in block.paragraphs:
+                    yield ProportionSource(p.text, partial(_anchor, slide, p))
+
+
 def _proportions(deck: Deck) -> list[Finding]:
-    return proportion_findings(
-        EngineId.PPTX,
-        (
-            ProportionSource(p.text, partial(_anchor, slide, p))
-            for slide in deck.slides
-            if not slide.hidden
-            for block in slide.content_blocks
-            for p in block.paragraphs
-        ),
-    )
+    return proportion_findings(EngineId.PPTX, _paragraphs(deck))
+
+
+def _changes(deck: Deck) -> list[Finding]:
+    return change_findings(_paragraphs(deck))
 
 
 #: (stage id, progress message, detector) in the order they run.
@@ -99,6 +103,7 @@ DETECTORS: Final[tuple[tuple[str, str, Detector], ...]] = (
     ("pptx.benchmark", "comparing targets with cited benchmarks", benchmark_findings),
     ("pptx.cross_slide", "reconciling figures across slides", cross_slide_findings),
     ("pptx.proportion", "checking percentages against counts", _deck_only(_proportions)),
+    ("pptx.change", "comparing start and end values with stated changes", _deck_only(_changes)),
     ("pptx.status", "checking store statuses", status_findings),
     ("pptx.metric_switch", "checking revenue and GMV labels", metric_switch_findings),
     ("pptx.embedded", "comparing charts with their embedded workbooks", embedded_findings),
@@ -116,6 +121,7 @@ _TEXT_CHECKS: Final = frozenset(
         "pptx.benchmark",
         "pptx.cross_slide",
         "pptx.proportion",
+        "pptx.change",
         "pptx.status",
         "pptx.metric_switch",
     }
@@ -294,7 +300,12 @@ def material(deck: Deck, facts: FactTable, *, pdf: PdfDeck | None = None) -> Aud
         hidden = " (hidden)" if slide.hidden else ""
         if slide.text.strip():
             documents.append(
-                AuditDocument(f"slide-{slide.index}", f"Slide {slide.index}{hidden}", slide.text)
+                AuditDocument(
+                    f"slide-{slide.index}",
+                    f"Slide {slide.index}{hidden}",
+                    slide.text,
+                    hidden=slide.hidden,
+                )
             )
         if slide.notes_text.strip():
             documents.append(

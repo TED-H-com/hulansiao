@@ -65,10 +65,13 @@ class Period:
 
 _WIDTH = {code: code - 0xFEE0 for code in range(0xFF01, 0xFF5F)}
 _WIDTH.update({0x3000: 0x20, 0x2212: 0x2D})
+# Chromium PDF exports can map 長/长 in growth labels to CJK radicals.
+# NFKC leaves these unchanged. Fold only the comparison copy, preserving quote offsets.
+_WIDTH.update({0x2ED1: ord("長"), 0x2ED3: ord("长")})
 
 
 def normalize_width(text: str) -> str:
-    """Map fullwidth ASCII, ideographic spaces and minus signs one-to-one."""
+    """Normalise number and growth label glyphs one-to-one for matching."""
     return text.translate(_WIDTH)
 
 

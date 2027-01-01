@@ -61,7 +61,7 @@ class EngineContext:
     frames: FrameExtractor | None = None
     cloner: RepoCloner | None = None
     capturer: PageCapturer | None = None
-    options: Mapping[str, str] = field(default_factory=dict)
+    options: Mapping[str, str] = field(default_factory=dict, repr=False)
 
     def step(self, stage: str, message: str, fraction: float | None = None) -> None:
         """Report progress and honour cancellation between steps."""
@@ -79,6 +79,8 @@ class AuditDocument:
     quotable: bool = True
     #: Physical PDF page starts relative to this excerpt. Earlier pages have negative offsets.
     page_starts: tuple[int, ...] = ()
+    #: Hidden slides remain available to the local audit but never to fact-check searches.
+    hidden: bool = False
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,182 @@
+"""Reconcile an explicit rise or fall with the two levels in the same clause.
+
+The annual cross-slide check needs dated facts. Here the wording itself links the
+values, so no metric classification, date inference or unit conversion is needed.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from decimal import Decimal
+from typing import Final
+
+from hulansiao.core.models import Basis, EngineId, Finding, ImpactTier, Verdict
+from hulansiao.core.numbers import normalize_width
+from hulansiao.engines.base import make_finding
+from hulansiao.engines.pptx_forensics.facts import decimal_text, plain_number
+from hulansiao.engines.proportions import ProportionSource
+
+_LIMIT: Final = 5
+_NUMBER = r"(?:[1-9][0-9]{0,2}(?:,[0-9]{3}){1,3}|0|[1-9][0-9]{0,11})(?:\.[0-9]{1,6})?"
+# Bound spaces and avoid repartitioning a gap across optional unit and currency tokens.
+_GAP = r"[ ]{0,4}+"
+_SPACE = r"[ ]{1,4}+"
+_RATE = r"[0-9]{1,5}(?:\.[0-9]{1,6})?"
+# Require identical explicit prefixes and suffixes. A scale on just one side
+# (e.g. "from 500 to 1 million") could apply to one or both levels.
+_END = r"(?=[ ]{0,4}(?:$|[!;。:()」]|[.,](?![0-9])))"
+_MOVE = re.compile(
+    rf"""
+    (?:
+        \b(?:(?P<up>rose|grew|increased|climbed)|fell|dropped|declined|decreased)
+        {_SPACE}(?:(?:by{_SPACE})?(?P<rate>{_RATE}){_GAP}%{_SPACE})?from{_SPACE}
+      | (?P<zh>[從从由自]){_GAP}
+    )
+    (?P<prefix>NT\$|US\$|HK\$|USD|NTD|TWD|HKD|CNY|RMB|[$€£¥]|新台幣|台幣|人民幣|){_GAP}
+    (?P<first>{_NUMBER})(?:{_SPACE})?
+    (?P<unit>
+        (?:(?:千萬|百萬|十萬|十億|[千萬万億亿兆]|thousand|million|billion|mn|bn|[kMB])[ ]?)?
+        (?:美元|元|港元|日圓|[家名人件次筆個位間店份票例台輛項張戶]|公斤|公噸|公里|小時|分鐘|秒
+          |users|people|stores|employees|cases|visitors|subscribers|orders|downloads|customers
+          |participants|respondents|patients|students|households|votes|units|tonnes|%)?
+    )
+    (?(zh)
+        {_GAP}(?:(?P<zh_up>增加|增長|增长|成長|提高|上升|上漲|增|升|漲)
+        |減少|减少|下降|降低|下跌|減|降|跌)(?:至|到|為|为){_GAP}
+      | {_SPACE}to{_SPACE}
+    )
+    (?P=prefix){_GAP}(?P<last>{_NUMBER})(?:{_SPACE})?(?P=unit)
+    (?:{_END}|(?={_SPACE}(?:in|during|over)[ ]))
+    """,
+    re.IGNORECASE | re.ASCII | re.VERBOSE,
+)
+# Exclude a second subject by taking only an immediately attached rate.
+_AFTER = re.compile(
+    rf"""
+    {_GAP}(?:,|\(){_GAP}
+    (?:
+      (?:(?P<up>(?:成長|增長|增长)(?:率|幅度)?|增加|增幅|上升|漲幅
+        |up{_SPACE}|an{_SPACE}increase{_SPACE}of{_SPACE})
+      |減少|减少|下降|降幅|跌幅|down{_SPACE}|a{_SPACE}decrease{_SPACE}of{_SPACE})
+      {_GAP}(?:了|為|为|達|:)?{_GAP}(?P<rate>{_RATE}){_GAP}%
+      | (?:a{_SPACE})?(?P<amount>{_RATE}){_GAP}%{_SPACE}
+        (?:(?P<rise>increase|growth)|decrease|decline)
+    )\)?{_END}
+    """,
+    re.IGNORECASE | re.ASCII | re.VERBOSE,
+)
+# Ranks can improve when their numbers fall. Adjusted, annualized and YoY
+# percentages need not be the simple change between the two printed levels.
+_QUALIFIER = re.compile(
+    r"\b(?:rank(?:ing)?s?|position|not|never|no|neither|if|adjusted|organic|real|"
+    r"annualized|annualised|compound|cagr|yoy|qoq|mom|per (?:year|month)|"
+    r"(?:year|quarter|month)[ -]over[ -](?:year|quarter|month)|constant currency)\b|"
+    r"n['’]t\b|排名|名次|排行|未|不|沒有|並非|是否|若|假設|調整|调整|複合|复合|年化|"
+    r"同比|環比|环比|[年月季][增減]|每年|實質|固定匯率",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def _half_unit(value: Decimal) -> Decimal:
+    """Half of one unit in the last displayed decimal place, including trailing zeros."""
+    return Decimal("0.5").scaleb(int(value.as_tuple().exponent))
+
+
+def _contradiction(first: Decimal, last: Decimal, up: bool, rate: Decimal | None) -> str | None:
+    left, right = _half_unit(first), _half_unit(last)
+    if (first - last if up else last - first) > left + right:
+        return "direction"
+    if rate is None or first <= left:
+        return None
+    # Bound the change over both rounding intervals. Allow a further point
+    # of slack in addition to the rounding of the printed percentage.
+    low = (last - right) / (first + left) * 100 - 100
+    high = (last + right) / (first - left) * 100 - 100
+    slack = 1 + _half_unit(rate)
+    if not low - slack <= rate <= high + slack:
+        return "rate"
+    return None
+
+
+def change_findings(sources: Iterable[ProportionSource]) -> list[Finding]:
+    findings: list[Finding] = []
+    seen: set[tuple[Decimal, Decimal, bool, Decimal | None]] = set()
+    for source in sources:
+        text = normalize_width(source.text)
+        for match in _MOVE.finditer(text):
+            start, end = match.span()
+            first = Decimal(match["first"].replace(",", ""))
+            last = Decimal(match["last"].replace(",", ""))
+            if (
+                not match["unit"]
+                and not match["prefix"]
+                and any(
+                    re.fullmatch(r"(?:19|20)[0-9]{2}|2100", n)
+                    for n in (match["first"], match["last"])
+                )
+            ):
+                continue
+            up = bool(match["up"] or match["zh_up"])
+            stated = match["rate"]
+            if (
+                not stated
+                and (after := _AFTER.match(text, end))
+                and bool(after["up"] or after["rise"]) == up
+            ):
+                stated = after["rate"] or after["amount"]
+                end = after.end()
+            # "10% to 20%" is +10 points or +100%. Only check its direction.
+            rate = (
+                Decimal(stated) * (1 if up else -1) if stated and "%" not in match["unit"] else None
+            )
+            key = (first, last, up, rate)
+            if key in seen or not (reason := _contradiction(*key)):
+                continue
+            if _QUALIFIER.search(text, max(0, start - 80), end + 80):
+                continue
+            seen.add(key)
+            end = start + len(text[start:end].rstrip())
+            anchor = source.anchor(source.offset + start, source.offset + end)
+            direction = "increase" if up else "decrease"
+            computed = None
+            if reason == "direction":
+                claim = "an increase" if up else "a decrease"
+                title = f"The report describes the change from {first} to {last} as {claim}"
+                detail = f"The second figure is {'lower' if up else 'higher'} than the first."
+            else:
+                computed = (last / first - 1) * 100
+                percent = plain_number(computed, 3)
+                title = f"The computed change of {percent}% differs from the stated {rate}%"
+                detail = f"({last} ÷ {first} − 1) × 100 ≈ {percent}% after rounding."
+            at_limit = len(seen) == _LIMIT
+            note = f" This check stopped at {_LIMIT} distinct discrepancies." if at_limit else ""
+            findings.append(
+                make_finding(
+                    engine=EngineId.PPTX,
+                    detector="pptx.change",
+                    title=title,
+                    claim_text=source.text[start:end],
+                    impact=ImpactTier.QUANTITATIVE_METRIC,
+                    verdict=Verdict.INTERNAL_CONTRADICTION,
+                    basis=Basis.DETERMINISTIC,
+                    confidence=0.9,
+                    explanation=f"{detail} Check the units, period and baseline.{note}",
+                    evidence=[anchor],
+                    claim_anchors=[anchor],
+                    trace={
+                        "reason": reason,
+                        "before": str(first),
+                        "after": str(last),
+                        "direction": direction,
+                        "stated_change_percent": str(rate) if rate is not None else None,
+                        "computed_change_percent": decimal_text(computed)
+                        if computed is not None
+                        else None,
+                        "limit_reached": at_limit,
+                    },
+                )
+            )
+            if at_limit:
+                return findings
+    return findings
