@@ -16,6 +16,7 @@ pypdf, as pinned by uv.lock) are then downloaded and checked against their pinne
 from __future__ import annotations
 
 import contextlib
+import csv
 import functools
 import http.server
 import json
@@ -25,7 +26,7 @@ import threading
 from base64 import b64decode
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
@@ -726,11 +727,13 @@ def test_in_browser_documents_and_pasted_text(
         expect(page.locator("#try-result")).to_be_hidden()
         expect(page.locator("#try-result-title")).to_be_empty()
         assert not page.locator("#try-download-json").get_attribute("download")
+        export = StringIO(newline="")
+        csv.writer(export).writerows([line] for line in text.splitlines())
         cases = {
             "post.TXT": text.encode("big5"),
             "post.md": text.encode("utf-8"),
             "post.markdown": text.encode("utf-8-sig"),
-            "post.csv": text.encode("utf-16"),
+            "post.csv": export.getvalue().encode("utf-16"),
             "post.tsv": text.encode(),
             **_office_samples(text),
         }
