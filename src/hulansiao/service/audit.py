@@ -382,14 +382,17 @@ class AuditService:
                 result = check_report(ctx, result)
             if self.options.get(OFFICIAL_DATA) == "1":
                 from hulansiao.engines.disclosures import lookup_disclosures
+                from hulansiao.engines.government_stats import lookup_statistics
 
-                sources, stage, notes = lookup_disclosures(ctx, result.material)
-                result = replace(
-                    result,
-                    sources=(*result.sources, *sources),
-                    stages=(*result.stages, stage),
-                    notices=(*result.notices, *notes),
-                )
+                for lookup in (lookup_disclosures, lookup_statistics):
+                    ctx.cancel.raise_if_cancelled()
+                    sources, stage, notes = lookup(ctx, result.material)
+                    result = replace(
+                        result,
+                        sources=(*result.sources, *sources),
+                        stages=(*result.stages, stage),
+                        notices=(*result.notices, *notes),
+                    )
         engine_id = ENGINE_FOR_KIND[target.kind]
         records = [
             *records,
