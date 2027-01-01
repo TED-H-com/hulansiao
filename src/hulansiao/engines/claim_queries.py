@@ -233,6 +233,13 @@ def _status(items: list[Finding]) -> ClaimStatus:
     return "arithmetic_match" if items else "unresolved"
 
 
+def local_statements(material: AuditMaterial | None) -> list[Suggestion]:
+    """Bounded unhidden text eligible for a local join with public datasets."""
+    if material is None:
+        return []
+    return [item for _, _, item in _ranked(material, for_search=False)[:256]]
+
+
 def inventory(result: EngineResult, findings: tuple[Finding, ...]) -> ClaimInventory:
     """Local leads with exact source offsets. No extra lookups, no contribution to scoring."""
     material = result.material

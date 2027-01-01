@@ -42,7 +42,7 @@ from hulansiao.core.models import (
     StageStatus,
     TargetKind,
 )
-from hulansiao.core.options import FACTCHECK_REPORTS
+from hulansiao.core.options import FACTCHECK_REPORTS, OFFICIAL_DATA
 from hulansiao.core.ports import (
     CancellableFetcher,
     CancelToken,
@@ -380,6 +380,16 @@ class AuditService:
                 from hulansiao.engines.news_forensics.lookups import check_report
 
                 result = check_report(ctx, result)
+            if self.options.get(OFFICIAL_DATA) == "1":
+                from hulansiao.engines.disclosures import lookup_disclosures
+
+                sources, stage, notes = lookup_disclosures(ctx, result.material)
+                result = replace(
+                    result,
+                    sources=(*result.sources, *sources),
+                    stages=(*result.stages, stage),
+                    notices=(*result.notices, *notes),
+                )
         engine_id = ENGINE_FOR_KIND[target.kind]
         records = [
             *records,

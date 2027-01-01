@@ -14,6 +14,7 @@ SERVICE_PREFIX: Final = "service."
 COFACTS_APP_ID: Final = "cofacts.app_id"
 COFACTS_APP_SECRET: Final = "cofacts.app_secret"  # noqa: S105 - option name
 GOOGLE_FACTCHECK_API_KEY: Final = "google_factcheck.api_key"
+OFFICIAL_DATA: Final = "official.data"
 FACTCHECK_REPORTS: Final = "factcheck.reports"
 #: Opt-in searches of fact-check sites that have no API, comma separated ("tfc", "mygopen").
 FACTCHECK_SITES: Final = "factcheck.sites"

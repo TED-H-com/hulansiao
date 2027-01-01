@@ -229,6 +229,12 @@ def check(
         bool,
         typer.Option("--offline", help="Make no network lookups (same as HULANSIAO_OFFLINE=1)."),
     ] = False,
+    official_data: Annotated[
+        bool,
+        typer.Option(
+            "--official-data", help="Compare dated claims with public Taiwanese datasets locally."
+        ),
+    ] = False,
     require_review: Annotated[
         bool, typer.Option("--require-review", help="Require two successful keyed AI passes.")
     ] = False,
@@ -253,6 +259,8 @@ def check(
     progress = None if quiet else ConsoleProgress(err_console)
     try:
         settings = settings_from(env_file, llm=llm, model=model)
+        if official_data:
+            settings = replace(settings, official_data=True)
         if require_review:
             settings = replace(settings, require_review=True)
         if timeout is not None:
