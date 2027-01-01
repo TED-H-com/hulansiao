@@ -49,6 +49,7 @@ SERVICE_URLS: Final[dict[str, str]] = {
     "semantic_scholar": "https://api.semanticscholar.org",
     "arxiv": "https://export.arxiv.org",
     "cofacts": "https://api.cofacts.tw",
+    "google_factcheck": "https://factchecktools.googleapis.com",
     "tfc": "https://tfc-taiwan.org.tw",
     "mygopen": "https://www.mygopen.com",
 }
@@ -83,7 +84,10 @@ class Settings:
     providers: Mapping[str, ProviderSettings] = field(default_factory=dict)
     services: Mapping[str, str] = field(default_factory=lambda: dict(SERVICE_URLS))
     mock_upstream: str | None = None
-    cofacts_app_id: str | None = None
+    cofacts_app_id: str | None = field(default=None, repr=False)
+    cofacts_app_secret: str | None = field(default=None, repr=False)
+    google_factcheck_api_key: str | None = field(default=None, repr=False)
+    factcheck_reports: bool = False
     #: Opt-in fact-check site searches (HULANSIAO_FACTCHECK_SITES), e.g. ("tfc", "mygopen").
     factcheck_sites: tuple[str, ...] = ()
     mbfc_csv: Path | None = None
@@ -191,8 +195,17 @@ def engine_options(settings: Settings) -> dict[str, str]:
     options: dict[str, str] = {opt.USER_AGENT: settings.user_agent}
     if not settings.offline:
         options.update({opt.service_key(name): url for name, url in settings.services.items()})
-    if settings.cofacts_app_id:
-        options[opt.COFACTS_APP_ID] = settings.cofacts_app_id
+    if settings.factcheck_reports:
+        options[opt.FACTCHECK_REPORTS] = "1"
+    # A local mock never needs the operator's credentials.
+    if not settings.offline:
+        for key, credential in (
+            (opt.COFACTS_APP_ID, settings.cofacts_app_id),
+            (opt.COFACTS_APP_SECRET, settings.cofacts_app_secret),
+            (opt.GOOGLE_FACTCHECK_API_KEY, settings.google_factcheck_api_key),
+        ):
+            if credential:
+                options[key] = "mock-credential" if settings.mock_upstream else credential
     if settings.factcheck_sites:
         options[opt.FACTCHECK_SITES] = ",".join(settings.factcheck_sites)
     if settings.mbfc_csv is not None:
@@ -305,6 +318,9 @@ def load_settings(env: Mapping[str, str] | None = None, *, dotenv: Path | None =
         )
         for name, url in SERVICE_URLS.items()
     }
+    vtaiwan = _optional(merged, "HULANSIAO_VTAIWAN_URL")
+    if vtaiwan:
+        services["vtaiwan"] = f"{mock}/vtaiwan" if mock else vtaiwan.rstrip("/")
     mbfc = _optional(merged, "HULANSIAO_MBFC_CSV")
     browser = _optional(merged, "HULANSIAO_BROWSER_PROFILE")
     return Settings(
@@ -315,6 +331,9 @@ def load_settings(env: Mapping[str, str] | None = None, *, dotenv: Path | None =
         services=services,
         mock_upstream=mock,
         cofacts_app_id=_optional(merged, "COFACTS_APP_ID"),
+        cofacts_app_secret=_optional(merged, "COFACTS_APP_SECRET"),
+        google_factcheck_api_key=_optional(merged, "GOOGLE_FACTCHECK_API_KEY"),
+        factcheck_reports=_flag(merged, "HULANSIAO_FACTCHECK_REPORTS"),
         factcheck_sites=tuple(
             dict.fromkeys(
                 name.lower()

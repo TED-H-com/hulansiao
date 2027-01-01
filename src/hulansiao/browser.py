@@ -10,10 +10,11 @@ and the report says so.
 
 from __future__ import annotations
 
+import json
 import tempfile
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Final
 
@@ -25,6 +26,7 @@ from hulansiao.core.ports import Clock, NullProgress, ProgressEvent, ProgressSin
 from hulansiao.core.router import LocatorKind, Target
 from hulansiao.core.text import counted
 from hulansiao.engines.base import EngineContext
+from hulansiao.engines.claim_queries import Suggestion, suggestions
 from hulansiao.engines.pptx_forensics import PptxEngine
 from hulansiao.report.html import render_html
 from hulansiao.report.markdown import render_markdown
@@ -67,12 +69,13 @@ def audit_pptx(
 ) -> dict[str, str]:
     """Audit a PPTX or PDF presentation in memory. The historical function name is public.
 
-    Returns {"status": "ok", "json", "html", "markdown"} with the three report formats, or
+    Returns {"status": "ok", "json", "html", "markdown"} plus "suggestions"
+    (a JSON array of local review candidates), or
     {"status": "error", "code", "message", "hint"} when the engine refuses the input (not a
     deck, damaged, over a limit). Any other exception is a bug and propagates.
     """
     try:
-        report = _audit(bytes(data), name, clock or SystemClock(), progress)
+        report, candidates = _audit(bytes(data), name, clock or SystemClock(), progress)
     except HulansiaoError as error:
         return {
             "status": "error",
@@ -84,13 +87,16 @@ def audit_pptx(
         progress(RENDER_STAGE, None)
     return {
         "status": "ok",
+        "suggestions": json.dumps([asdict(item) for item in candidates], ensure_ascii=False),
         "json": report.model_dump_json(indent=2),
         "html": render_html(report),
         "markdown": render_markdown(report),
     }
 
 
-def _audit(data: bytes, name: str, clock: Clock, progress: ProgressCallback | None) -> AuditReport:
+def _audit(
+    data: bytes, name: str, clock: Clock, progress: ProgressCallback | None
+) -> tuple[AuditReport, list[Suggestion]]:
     started = clock.now()
     target = Target(
         raw=name, kind=TargetKind.PPTX, locator=LocatorKind.LOCAL_FILE, display_name=name
@@ -113,7 +119,7 @@ def _audit(data: bytes, name: str, clock: Clock, progress: ProgressCallback | No
             name=_LLM_STAGE, status=StageStatus.SKIPPED, detail="not available in the browser"
         ),
     ]
-    return assemble_report(
+    report = assemble_report(
         target=target,
         engine=EngineId.PPTX,
         title=result.title,
@@ -127,3 +133,4 @@ def _audit(data: bytes, name: str, clock: Clock, progress: ProgressCallback | No
         sha256=result.target_sha256,
         size=result.target_size,
     )
+    return report, suggestions(result.material)

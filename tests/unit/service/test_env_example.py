@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 NAME = re.compile(
-    r"""["']((?:HULANSIAO_[A-Z0-9_]*[A-Z0-9])|[A-Z]+_API_KEY|COFACTS_APP_ID|OLLAMA_HOST)["']"""
+    r"""["']((?:HULANSIAO_[A-Z0-9_]*[A-Z0-9])|[A-Z_]+_API_KEY|COFACTS_APP_(?:ID|SECRET)|OLLAMA_HOST)["']"""
 )
 
 

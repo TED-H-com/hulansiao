@@ -146,7 +146,18 @@ def _lookups(settings: Settings) -> Check:
     if settings.offline:
         return Check("lookups", "ok", "offline: scholarly, fact-check and page lookups are skipped")
     sources = ["scholarly APIs", "page fetches"]
-    sources.append("Cofacts" if settings.cofacts_app_id else "Cofacts off (no COFACTS_APP_ID)")
+    sources.append(
+        "Google Fact Check Tools (TFC)"
+        if settings.google_factcheck_api_key
+        else "Google off (no GOOGLE_FACTCHECK_API_KEY)"
+    )
+    sources.append("vTaiwan" if settings.services.get("vtaiwan") else "vTaiwan off")
+    sources.append("report lookups enabled" if settings.factcheck_reports else "news lookups only")
+    sources.append(
+        "Cofacts"
+        if settings.cofacts_app_secret or settings.cofacts_app_id
+        else "Cofacts off (no COFACTS_APP_SECRET or COFACTS_APP_ID)"
+    )
     sites = ", ".join(settings.factcheck_sites)
     sources.append(
         f"site searches: {sites}" if sites else "site searches off (HULANSIAO_FACTCHECK_SITES)"

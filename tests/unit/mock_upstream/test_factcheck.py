@@ -24,7 +24,7 @@ from hulansiao.mock_upstream.news import article_bytes, article_slugs
 MOCK_BASE = "http://mock-upstream.test"
 SUBSIDY = "霧港市政府明年起將補助每戶購買家用儲能設備5萬元"
 APP: dict[str, str] = {"x-app-id": "mock-upstream-tests"}
-#: The query shape a Cofacts API client sends (the news engine sends this one).
+#: An older Cofacts API client that still uses the singular status argument.
 QUERY = """query ($text: String!, $first: Int!) {
   ListArticles(
     filter: {moreLikeThis: {like: $text, minimumShouldMatch: "10%"}}

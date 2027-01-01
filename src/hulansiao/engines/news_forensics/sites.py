@@ -32,6 +32,7 @@ from hulansiao.core.ports import Fetcher, FetchResult
 from hulansiao.core.text import truncate
 from hulansiao.core.xmlsafe import parse_xml
 from hulansiao.engines.base import EngineContext
+from hulansiao.engines.claim_queries import keywords
 from hulansiao.engines.news_forensics.evidence import quoted
 from hulansiao.engines.news_forensics.factcheck import (
     CACHE_TTL_S,
@@ -41,7 +42,6 @@ from hulansiao.engines.news_forensics.factcheck import (
     LookupOutcome,
     Rating,
     claim_overlap,
-    keywords,
 )
 
 SITES: Final = ("tfc", "mygopen")
@@ -100,7 +100,15 @@ def _text(raw: str) -> str:
 
 
 def _http_url(value: str) -> str:
-    return value if urlsplit(value).scheme in {"http", "https"} else ""
+    if re.search(r"[\\\s\x00-\x1f]", value):
+        return ""
+    try:
+        parts = urlsplit(value)
+    except (ValueError, RecursionError):
+        return ""
+    if not parts.hostname or parts.username is not None or parts.password is not None:
+        return ""
+    return value if parts.scheme in {"http", "https"} else ""
 
 
 def _as_dict(value: object) -> dict[str, object]:
@@ -188,7 +196,7 @@ def _json(data: bytes) -> object:
     """The parsed body, or None when it is not JSON."""
     try:
         return json.loads(data)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
 
 
@@ -263,7 +271,7 @@ def _mygopen_search(fetcher: Fetcher, base: str, query: str) -> tuple[FetchResul
         raise NetworkError(f"MyGoPen search answered HTTP {result.status}")
     try:
         return result, parse_blogger_json(json.loads(result.body))
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise NetworkError("MyGoPen search did not answer JSON") from exc
 
 
@@ -332,6 +340,11 @@ def lookup_sites(ctx: EngineContext, claims: list[CheckClaim]) -> LookupOutcome:
             query = keywords(claim.text)
             if query:
                 queries.setdefault(query, []).append(claim)
+        if not queries:
+            outcome.stages.append(
+                StageRecord(name=stage, status=StageStatus.SKIPPED, detail="no search terms")
+            )
+            continue
         for query, asked in queries.items():
             ctx.step(stage, f"{SERVICE_NAMES[site]}: {query}")
             try:
@@ -349,6 +362,10 @@ def lookup_sites(ctx: EngineContext, claims: list[CheckClaim]) -> LookupOutcome:
             outcome.notices.append(
                 f"{SERVICE_NAMES[site]} search: {len(failures)} of {len(queries)} queries failed "
                 f"({'; '.join(dict.fromkeys(failures))})."
+            )
+        elif not found:
+            outcome.notices.append(
+                f"{SERVICE_NAMES[site]} returned no close matches. This does not verify the claims."
             )
         elapsed = max(0.0, (ctx.clock.now() - started).total_seconds() * 1000)
         outcome.stages.append(

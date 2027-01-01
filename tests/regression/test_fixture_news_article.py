@@ -156,7 +156,7 @@ def test_lookups_degrade_to_notices(tmp_path: Path, missing: str) -> None:
     stages = {s.name: s.status for s in report.stages}
     if missing == "app_id":
         assert stages["news.cofacts"] is StageStatus.SKIPPED
-        assert "Cofacts lookup skipped: no Cofacts app id (set COFACTS_APP_ID)." in report.notices
+        assert "Cofacts lookup skipped: set COFACTS_APP_SECRET or COFACTS_APP_ID." in report.notices
         # TFC and MyGoPen still rate the subsidy claim false.
         assert _one(report, "news.fact_check").verdict is Verdict.CONTRADICTED_BY_SOURCE
     else:

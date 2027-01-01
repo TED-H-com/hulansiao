@@ -1,12 +1,14 @@
 """Local Mock Upstream: the fact-check services the news engine reads.
 
-Wire-compatible subsets of three services, answered from fictional records in
+Wire-compatible subsets of four services, answered from fictional records in
 data/factcheck/ (no real fact-check data is bundled):
 
 * Cofacts, mounted at /cofacts: POST /graphql runs ListArticles with a moreLikeThis filter
-  and requires the x-app-id header that API clients send with their registered app id;
+  and requires an x-app-secret or x-app-id header;
   other root fields are rejected the way a GraphQL server rejects an unknown field.
   GET /article/{id} is the public page of a message.
+* Google Fact Check Tools, at /google_factcheck: GET /v1alpha1/claims:search
+  searches the same fictional TFC reports and links to their mock pages.
 * Taiwan FactCheck Center (WordPress), at /tfc: GET /wp-json/wp/v2/fact-check-reports
   (search, per_page, page, _fields), GET /?s=...&feed=rss2 (search feed, no rating: a
   custom taxonomy is not part of a WordPress feed) and GET /fact-check-reports/{slug}/.
@@ -90,6 +92,7 @@ class CofactsReply:
                 "__typename": "Reply",
                 "id": self.reply_id,
                 "type": self.reply_type,
+                "status": self.status,
                 "text": self.text,
                 "reference": self.reference,
                 "createdAt": self.created_at,
@@ -475,8 +478,7 @@ class QueryParser:
 
 
 def project(value: object, fields: Sequence[Selection]) -> object:
-    """Keep the selected fields (under their aliases). A `status` argument filters a list
-    field by the items' status, as articleReplies(status: NORMAL) does."""
+    """Keep selected fields and apply the current statuses and legacy status filters."""
     if value is None:
         return None
     if isinstance(value, list):
@@ -494,8 +496,9 @@ def project(value: object, fields: Sequence[Selection]) -> object:
             raise GraphQLError(f'Cannot query field "{field.name}" on type "{type_name}".')
         child = value[field.name]
         status = field.arguments.get("status")
-        if isinstance(status, str) and isinstance(child, list):
-            child = [i for i in child if isinstance(i, dict) and i.get("status") == status]
+        statuses = [status] if isinstance(status, str) else field.arguments.get("statuses")
+        if isinstance(statuses, list) and isinstance(child, list):
+            child = [i for i in child if isinstance(i, dict) and i.get("status") in statuses]
         out[field.alias] = project(child, field.fields)
     return out
 
@@ -604,10 +607,8 @@ def _graphql_error(message: str, status: int) -> JSONResponse:
 
 
 async def cofacts_graphql(request: Request) -> Response:
-    if not request.headers.get("x-app-id", "").strip():
-        return _graphql_error(
-            "Missing x-app-id header: API clients must send their registered app id.", 400
-        )
+    if not any(request.headers.get(name, "").strip() for name in ("x-app-id", "x-app-secret")):
+        return _graphql_error("Missing x-app-id or x-app-secret header.", 400)
     try:
         payload = json.loads(await request.body())
     except ValueError:
@@ -659,6 +660,39 @@ def wp_rendered(text: str) -> str:
 
 def report_link(report: TfcReport, base: str) -> str:
     return f"{base}/fact-check-reports/{report.slug}/"
+
+
+async def google_claims(request: Request) -> Response:
+    """The first page of claims:search for the fictional TFC publisher."""
+    if not request.headers.get("x-goog-api-key", "").strip():
+        return JSONResponse({"error": {"code": 403, "message": "API key required"}}, 403)
+    params = request.query_params
+    query = params.get("query", "").strip()
+    publisher = params.get("reviewPublisherSiteFilter", "")
+    size = _int_param(params.get("pageSize"), default=10, low=1, high=100)
+    if size is None or not (query or publisher):
+        return JSONResponse({"error": {"code": 400, "message": "Invalid search"}}, 400)
+    language = params.get("languageCode", "zh").lower().split("-", 1)[0]
+    if publisher not in {"", "tfc-taiwan.org.tw"} or language != "zh":
+        return JSONResponse({})
+    base = mount_base(request).removesuffix("/google_factcheck") + "/tfc"
+    claims = [
+        {
+            "text": report.title.removeprefix("網傳").removesuffix("？"),
+            "claimReview": [
+                {
+                    "publisher": {"name": "台灣事實查核中心（模擬）", "site": "tfc-taiwan.org.tw"},
+                    "url": report_link(report, base),
+                    "title": report.title,
+                    "reviewDate": f"{report.date_gmt}Z",
+                    "textualRating": TFC_CLASSIFICATIONS[report.classification][0],
+                    "languageCode": "zh-TW",
+                }
+            ],
+        }
+        for report in search_reports(query)[:size]
+    ]
+    return JSONResponse({"claims": claims} if claims else {})
 
 
 def report_item(report: TfcReport, base: str) -> dict[str, object]:
@@ -858,7 +892,7 @@ async def blogger_post(request: Request) -> Response:
 
 
 def routes() -> list[BaseRoute]:
-    """Mounts for /cofacts, /tfc and /mygopen."""
+    """Mounts for /cofacts, /google_factcheck, /tfc and /mygopen."""
     return [
         Mount(
             "/cofacts",
@@ -866,6 +900,10 @@ def routes() -> list[BaseRoute]:
                 Route("/graphql", cofacts_graphql, methods=["POST"]),
                 Route("/article/{article_id}", cofacts_article),
             ],
+        ),
+        Mount(
+            "/google_factcheck",
+            routes=[Route("/v1alpha1/claims:search", google_claims)],
         ),
         Mount(
             "/tfc",

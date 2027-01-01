@@ -39,6 +39,7 @@ from hulansiao.core.models import (
     StageStatus,
     TargetKind,
 )
+from hulansiao.core.options import FACTCHECK_REPORTS
 from hulansiao.core.ports import (
     CancellableFetcher,
     CancelToken,
@@ -204,7 +205,7 @@ class AuditOutcome:
 class AuditService:
     clock: Clock = field(default_factory=SystemClock)
     limits: Limits = DEFAULT_LIMITS
-    options: Mapping[str, str] = field(default_factory=dict)
+    options: Mapping[str, str] = field(default_factory=dict, repr=False)
     adapters: Adapters = field(default_factory=Adapters)
     #: Wall-clock limit for one audit in seconds; None means no limit.
     timeout_s: float | None = None
@@ -346,6 +347,14 @@ class AuditService:
             )
             tick = time.perf_counter()
             target, result = analyze(ctx)
+            if self.options.get(FACTCHECK_REPORTS) == "1" and target.kind in (
+                TargetKind.PPTX,
+                TargetKind.PAPER,
+                TargetKind.SOCIAL,
+            ):
+                from hulansiao.engines.news_forensics.lookups import check_report
+
+                result = check_report(ctx, result)
         engine_id = ENGINE_FOR_KIND[target.kind]
         records = [
             *records,

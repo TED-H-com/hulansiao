@@ -12,6 +12,7 @@ from hulansiao.core.models import (
     TextSpanAnchor,
     Verdict,
 )
+from hulansiao.engines.claim_queries import keywords
 from hulansiao.engines.news_forensics.article import (
     Article,
     decode_html,
@@ -23,7 +24,6 @@ from hulansiao.engines.news_forensics.factcheck import (
     Rating,
     claim_overlap,
     factcheck_findings,
-    keywords,
     select_claims,
 )
 from hulansiao_testkit.news import AUDIT_CLOCK, FIXTURE, alignment, news_page
@@ -121,16 +121,17 @@ def test_rumor_match_becomes_a_contradiction_with_attribution() -> None:
     assert relations == ["CONTRADICTS", "PARTIAL"]
 
 
-def test_conflicting_ratings_lower_confidence() -> None:
+def test_conflicting_ratings_require_manual_review() -> None:
     article = _fixture()
     claim = _subsidy_claim(article)
     hits = [
         _hit(claim, "tfc", "false", "https://tfc.example/1/"),
         _hit(claim, "cofacts", "true", "https://cofacts.example/article/2"),
     ]
-    (finding,) = factcheck_findings(article, hits)[0]
-    assert finding.verdict is Verdict.CONTRADICTED_BY_SOURCE
-    assert finding.confidence <= 0.65
+    findings, notices = factcheck_findings(article, hits)
+    assert not findings
+    assert "Conflicting fact-check ratings" in notices[0]
+    assert all(hit.anchor.url in notices[0] for hit in hits)
 
 
 def test_accurate_and_unrated_matches() -> None:

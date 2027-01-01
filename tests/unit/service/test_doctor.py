@@ -81,7 +81,7 @@ def test_the_mock_upstream_needs_no_key(tmp_path: Path) -> None:
 
 def test_lookups_name_cofacts_and_the_opt_in_site_searches(tmp_path: Path) -> None:
     plain = checks_for(tmp_path)["lookups"].detail
-    assert "Cofacts off (no COFACTS_APP_ID)" in plain
+    assert "Cofacts off (no COFACTS_APP_SECRET or COFACTS_APP_ID)" in plain
     assert "site searches off (HULANSIAO_FACTCHECK_SITES)" in plain
     opted = checks_for(tmp_path, COFACTS_APP_ID="app-1", HULANSIAO_FACTCHECK_SITES="tfc,mygopen")
     assert opted["lookups"].detail.endswith("Cofacts, site searches: tfc, mygopen")

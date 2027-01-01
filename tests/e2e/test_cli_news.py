@@ -19,7 +19,8 @@ def _run(
     inherited = {
         k: v
         for k, v in os.environ.items()
-        if not k.startswith("HULANSIAO_") and k != "COFACTS_APP_ID"
+        if not k.startswith("HULANSIAO_")
+        and k not in {"COFACTS_APP_ID", "COFACTS_APP_SECRET", "GOOGLE_FACTCHECK_API_KEY"}
     }
     env = {
         **inherited,

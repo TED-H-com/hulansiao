@@ -6,6 +6,7 @@ MyGoPen). A record counts as a match only when it contains most of the claim's t
 matches for one claim become one finding, so three services agreeing do not triple its
 weight in the score:
 
+* both accurate and conflicting ratings          -> notices only
 * any record rated false (RUMOR, 錯誤)              -> CONTRADICTED_BY_SOURCE
 * else any rated partly false or misleading       -> CHERRY_PICKED
 * else any rated accurate (NOT_RUMOR, 正確)        -> VERIFIED
@@ -18,7 +19,6 @@ rumour instead of spreading it, and a notice is written instead of a finding.
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Final, Literal
@@ -39,6 +39,7 @@ from hulansiao.core.models import (
 )
 from hulansiao.core.text import truncate
 from hulansiao.engines.base import make_finding
+from hulansiao.engines.claim_queries import CHECK_CUES
 from hulansiao.engines.news_forensics.article import Article, BodySentence
 from hulansiao.engines.news_forensics.evidence import BODY, HEADLINE, pair, quoted, side
 from hulansiao.engines.news_forensics.figures import extract_figures, measured
@@ -55,35 +56,17 @@ MIN_CLAIM_CHARS: Final = 12
 MAX_CLAIM_CHARS: Final = 400
 SERVICE_NAMES: Final = {
     "cofacts": "Cofacts",
+    "google_factcheck": "Google Fact Check Tools (TFC)",
     "tfc": "Taiwan FactCheck Center",
     "mygopen": "MyGoPen",
 }
 
-_CHECK_CUES: Final = re.compile(
-    r"政府|市府|縣府|政院|部會|衛福部|補助|補貼|津貼|發放|免費|政策|新制|規定|法案|禁止|罰款|"
-    r"研究|證實|宣布|網傳|傳言|據傳|謠言|疫苗|"
-    r"(?<![A-Za-z])(?:government|ministry|subsid\w*|grants?|free|policy|law|ban(?:s|ned)?|"
-    r"study|research|announc\w*|viral|vaccines?)(?![A-Za-z])",
-    re.IGNORECASE,
-)
 #: Lead-ins that are not part of the claim: a dateline (【記者X／台北報導】,
 #: （中央社記者X台北28日電）, LUMEN HARBOR —), an attribution (宋柏翰表示，) or a connective.
 _LEAD: Final = re.compile(
     r"^(?:\s*[【〔［\[（(][^】〕］\]）)]{2,40}[】〕］\]）)]\s*|[A-Z][A-Z .'’,]{1,40}\s[—–-]{1,2}\s+"
     rf"|[^，,。]{{0,24}}?{SPEECH_ZH}[，,：:]\s*|(?:另外|此外|而且|同時|不過|但)[，,]?\s*)+"
 )
-_CJK: Final = "㐀-䶿一-鿿豈-﫿"
-#: Function words and time words removed before choosing search keywords.
-_FUNCTION_WORDS: Final = """表示 指出 提到 強調 宣布 宣稱 透露 認為 今年 明年 去年 後年 今天
-    今日 昨天 昨日 目前 未來 近日 日前 已經 可能 可望 有望 將會 沒有 以及 並且 而且 如果 因為
-    所以 但是 不過 這個 那個 他們 我們 你們 的 了 在 是 將 於 為 對 從 把 被 也 都 就 還 再 又
-    並 而 且 與 和 及 或 這 那 其 之 起 每 已 可 會 要 有 沒 不 很 更 最 只 讓 使 給 到 說 稱 向
-    跟 同 以 所 因 若 如 但 卻 則 即 便 仍 才 約 近 逾 個 位 名"""
-_FUNCTION: Final = re.compile("|".join(sorted(_FUNCTION_WORDS.split(), key=len, reverse=True)))
-_LATIN_STOP_WORDS: Final = """the and for with from that this will would have has had are was
-    were been being into over about after before said says more most than then also just they
-    their its"""
-_LATIN_STOP: Final = frozenset(_LATIN_STOP_WORDS.split())
 
 
 @dataclass(frozen=True)
@@ -144,7 +127,7 @@ def select_claims(article: Article, limit: int = MAX_BODY_CLAIMS) -> list[CheckC
         if not MIN_CLAIM_CHARS <= len(text) <= MAX_CLAIM_CHARS:
             continue
         has_figure = any(measured(f) for f in extract_figures(text))
-        score = 2 * has_figure + 2 * bool(_CHECK_CUES.search(text))
+        score = 2 * has_figure + 2 * bool(CHECK_CUES.search(text))
         score += 1 if sentence.paragraph < 3 else 0
         if score < 2:
             continue
@@ -176,26 +159,6 @@ def claim_overlap(claim: str, record: str) -> float:
             best = max(best, containment(part, have))
         pos = cut + 1
     return max(whole, 0.9 * best)
-
-
-def keywords(text: str, limit: int = 2) -> str:
-    """Search terms for keyword search engines (WordPress, Blogger). Chinese has no spaces,
-    so the claim is cut at function words: the first chunk (usually the subject) and the
-    tail of the longest other chunk (usually the head noun) are kept."""
-    norm = unicodedata.normalize("NFKC", text)
-    chunks = [c for c in re.split(rf"[^{_CJK}]+", _FUNCTION.sub(" ", norm)) if len(c) >= 2]
-    latin = [
-        w for w in re.findall(r"[A-Za-z][A-Za-z0-9'-]{2,}", norm) if w.lower() not in _LATIN_STOP
-    ]
-    if len("".join(chunks)) >= len("".join(latin)) and chunks:
-        terms = [chunks[0][:5]]
-        rest = sorted(chunks[1:], key=len, reverse=True)
-        if rest:
-            terms.append(rest[0][-4:])
-        return " ".join(dict.fromkeys(terms[:limit]))
-    capitalised = [w for w in latin if w[0].isupper()]
-    ordered = [*capitalised, *sorted(latin, key=len, reverse=True)]
-    return " ".join(list(dict.fromkeys(ordered))[:limit])
 
 
 # --------------------------------------------------------------------------- findings
@@ -230,9 +193,14 @@ _RATING_WORDS: Final[dict[Rating, str]] = {
 }
 
 
-def _attribution(hits: Sequence[Hit]) -> str:
+def attribution(hits: Sequence[Hit]) -> str:
     if any(h.service == "cofacts" for h in hits):
-        return " Source data: Cofacts, CC BY-SA 4.0."
+        return (
+            " Source data: Cofacts, CC BY-SA 4.0."
+            " 本編輯資料取自「Cofacts 真的假的」訊息回報機器人與查證協作社群，"
+            "採 CC BY-SA 4.0 授權提供。"
+            "若欲補充資訊請訪問 Cofacts LINE bot https://line.me/ti/p/@cofacts"
+        )
     return ""
 
 
@@ -253,13 +221,26 @@ def _claim_side(article: Article, claim: CheckClaim) -> dict[str, JsonValue]:
 
 def factcheck_findings(article: Article, hits: Sequence[Hit]) -> tuple[list[Finding], list[str]]:
     groups: dict[tuple[str, int, int], list[Hit]] = {}
+    notices: list[str] = []
     for hit in hits:
+        if hit.service == "google_factcheck":
+            notices.append(
+                f"{hit.summary}. Compare the indexed statement {quoted(hit.record_text, 120)} "
+                f"with {quoted(hit.claim.text, 80)} manually (unscored): {hit.anchor.url}"
+            )
+            continue
         groups.setdefault((hit.claim.document, hit.claim.start, hit.claim.end), []).append(hit)
     findings: list[Finding] = []
-    notices: list[str] = []
     for group in groups.values():
         claim = group[0].claim
         ratings = {h.rating for h in group}
+        if "true" in ratings and ratings.intersection({"false", "misleading"}):
+            links = ", ".join(f"{SERVICE_NAMES[h.service]} ({h.anchor.url})" for h in group)
+            notices.append(
+                f"Conflicting fact-check ratings for {quoted(claim.text, 80)}. "
+                f"Review these records manually (unscored): {links}.{attribution(group)}"
+            )
+            continue
         chosen: Rating | None = next(
             (r for r in ("false", "misleading", "true") if r in ratings), None
         )
@@ -287,8 +268,6 @@ def _finding(article: Article, claim: CheckClaim, group: list[Hit], chosen: Rati
     winners = [h for h in group if h.rating == chosen]
     others = [h for h in group if h.rating != chosen]
     confidence = max(h.confidence for h in winners)
-    if any(h.rating in {"false", "true"} and h.rating != chosen for h in others):
-        confidence -= 0.2
     where = "headline" if claim.document == HEADLINE else "body sentence"
     summaries = "; ".join(h.summary for h in winners)
     other = ""
@@ -299,7 +278,7 @@ def _finding(article: Article, claim: CheckClaim, group: list[Hit], chosen: Rati
         other += "."
     explanation = (
         f"The {where} {quoted(claim.text)} matches {len(winners)} fact-check record(s) "
-        f"{_RATING_WORDS[chosen]}: {summaries}.{other}{_attribution(group)} Flag for human "
+        f"{_RATING_WORDS[chosen]}: {summaries}.{other}{attribution(group)} Flag for human "
         "review: confirm that the record and the claim concern the same statement."
     )
     evidence: list[EvidenceAnchor] = [h.anchor for h in winners]

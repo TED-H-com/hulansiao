@@ -41,15 +41,14 @@ from hulansiao.engines.news_forensics.article import (
     extract_article,
     looks_like_html,
 )
-from hulansiao.engines.news_forensics.cofacts import lookup_cofacts
 from hulansiao.engines.news_forensics.consistency import contradiction_findings
 from hulansiao.engines.news_forensics.credibility import credibility_check, normalize_host
 from hulansiao.engines.news_forensics.evidence import body_anchor, headline_anchor, quoted
 from hulansiao.engines.news_forensics.factcheck import factcheck_findings, select_claims
 from hulansiao.engines.news_forensics.facts import body_figures, headline_figures
 from hulansiao.engines.news_forensics.headline import headline_findings
+from hulansiao.engines.news_forensics.lookups import lookups
 from hulansiao.engines.news_forensics.similarity import match_score
-from hulansiao.engines.news_forensics.sites import lookup_sites
 from hulansiao.engines.proportions import ProportionSource, proportion_findings
 
 ACCEPT_HTML: Final = "text/html,application/xhtml+xml;q=0.9,text/plain;q=0.5"
@@ -170,12 +169,11 @@ class NewsEngine:
         stages.append(stage)
 
         claims = select_claims(article)
-        cofacts = lookup_cofacts(ctx, claims)
-        sites = lookup_sites(ctx, claims)
-        checked, said = factcheck_findings(article, [*cofacts.hits, *sites.hits])
+        external = lookups(ctx, claims)
+        checked, said = factcheck_findings(article, external.hits)
         findings.extend(checked)
-        notices.extend([*cofacts.notices, *sites.notices, *said])
-        stages.extend([*cofacts.stages, *sites.stages])
+        notices.extend([*external.notices, *said])
+        stages.extend(external.stages)
         ctx.step("news.done", counted(len(findings), "finding"), 1.0)
         return EngineResult(
             title=article.headline or target.display_name,
