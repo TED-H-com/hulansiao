@@ -57,17 +57,28 @@ _METRICS = (
 
 
 _ACADEMIC = re.compile(
-    r"^(?:(?:[0-9]+[. ]+)?(?:references|bibliography|works cited|methods|methodology|"
-    r"materials and methods|related work|literature review|研究方法|參考文獻|参考文献|文獻回顧)\b"
+    r"^(?:(?:[0-9]+[. ]+)?(?:methods|methodology|materials and methods|related work|"
+    r"literature review|研究方法|文獻回顧)\b"
     r"|(?:doi\s*:|https?://doi\.org/|keywords?\s*:|關鍵詞[：:]))",
+    re.IGNORECASE,
+)
+_REFERENCES = re.compile(
+    r"^(?:[0-9]+[. ]+)?(?:references|bibliography|works cited|參考文獻|参考文献)\b",
     re.IGNORECASE,
 )
 _REPORT_HEADING = re.compile(
     r"年報|月報|季報|週報|營運|結算|收支|報表|帳單|請款|發票|採購|盤點|績效|"
-    r"\b(?:annual|quarterly|monthly|weekly|operations?|financial|sales) (?:reports?|"
-    r"results?|summar(?:y|ies)|statements?|review|figures|update)|"
-    r"\b(?:invoice|receipt|balance sheet|order book|expense report|reconciliation)\b",
+    r"(?:年度|季度|業務|銷售|財務|營業|進度)報告|"
+    r"\b(?:annual|quarterly|monthly|weekly|operations?|operating|business|performance|"
+    r"financial|sales) (?:reports?|results?|summar(?:y|ies)|statements?|review|figures|update)\b|"
+    r"\b(?:invoices?|receipts?|balance sheet|order book|expense report|reconciliation)\b",
     re.IGNORECASE,
+)
+# Short portrait summaries can lack a report heading. Look for a rate
+# or billing relationship in the measured passage, not just in the title.
+_OPERATING_RATE = re.compile(r"(?:率|年度|本[季月期週]|年[增減]|\brates?\b)", re.IGNORECASE)
+_BILLING = re.compile(
+    r"單價|合計|總額|計費|\b(?:paid|charged?|costs?|fees?|total(?:ed)?|per|each)\b", re.IGNORECASE
 )
 # Enter each run of digits only once, even when a unit is absent. A PDF
 # extractor may flatten an entire column of identifiers into one long line.
@@ -79,17 +90,17 @@ _MEASURED = re.compile(
 )
 
 
-def _operating_report(pages: PdfPages, lines: list[str], head: str, text: str) -> bool:
+def _operating_report(lines: list[str], head: str, *, brief: bool, landscape: bool) -> bool:
     """Keep dated or quantified operational reports out of scholarly lookups."""
-    if any(_ACADEMIC.match(line.strip()) for line in lines):
-        return False
     has_heading = _REPORT_HEADING.search(head) is not None
-    slide_like = pages.landscape_pages * 2 > len(pages.lines) and len(text) <= 1000 * len(
-        pages.lines
-    )
-    if not (slide_like or has_heading):
+    if not (brief or has_heading):
         return False
     for line in lines:
+        if not (has_heading or landscape):
+            rate = "%" in line and _OPERATING_RATE.search(line)
+            billed = any(c in line for c in "$£€元") and _BILLING.search(line)
+            if not (rate or billed):
+                continue
         if not _MEASURED.search(line):
             continue
         # A date or page number alone is a weak signal. Look for two
@@ -118,25 +129,23 @@ def is_pdf_deck(pages: PdfPages) -> bool:
         return False
     if _PITCH.search(head) or _PLAN.search(head):
         return True
+    if any(_ACADEMIC.match(line.strip()) for line in lines):
+        return False
     text = "\n".join(lines)
-    finance = [bool(pattern.search(text)) for pattern in _METRICS]
-    if not any(finance[:3]):
-        return _operating_report(pages, lines, head, text)
     if not re.search(r"\d", text):
         return False
-    if sum(finance) == 1 and any(
-        line.casefold() in {"references", "bibliography", "works cited", "參考文獻", "参考文献"}
-        for line in lines
-    ):
-        return False
-    landscape = pages.landscape_pages * 2 > len(pages.lines)
+    finance = [bool(pattern.search(text)) for pattern in _METRICS]
     brief = len(text) <= 1000 * len(pages.lines)
-    return (
-        (landscape and brief)
-        or (brief and sum(finance) >= 2)
-        or sum(finance) >= 3
-        or _operating_report(pages, lines, head, text)
-    )
+    landscape = pages.landscape_pages * 2 > len(pages.lines)
+    # Real decks can have a references slide. Require several financial signals
+    # before overriding that clue, even on a short landscape document.
+    financial = any(finance[:3])
+    count = sum(finance)
+    if (not financial or count < 2) and any(_REFERENCES.match(s) for s in lines):
+        return False
+    if financial and ((brief and (landscape or count >= 2)) or count >= 3):
+        return True
+    return _operating_report(lines, head, brief=brief, landscape=landscape)
 
 
 @dataclass(frozen=True)
