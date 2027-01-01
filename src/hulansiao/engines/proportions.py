@@ -15,6 +15,7 @@ from typing import Final
 from hulansiao.core.models import Basis, EngineId, EvidenceAnchor, Finding, ImpactTier, Verdict
 from hulansiao.core.numbers import normalize_width
 from hulansiao.engines.base import make_finding
+from hulansiao.engines.equations import DECK_EQUATION_LIMIT, Equation
 
 MAX_FINDINGS: Final = 5
 TOLERANCE_POINTS: Final = 1
@@ -74,8 +75,11 @@ class ProportionSource:
     offset: int = 0
 
 
-def proportion_findings(engine: EngineId, sources: Iterable[ProportionSource]) -> list[Finding]:
-    """Report each distinct arithmetic discrepancy once, including across repeated captions."""
+def proportion_findings(
+    engine: EngineId, sources: Iterable[ProportionSource], *, include_verified: bool = False
+) -> list[Finding]:
+    """Report each distinct equation once, including across repeated captions."""
+    limit = DECK_EQUATION_LIMIT if include_verified else MAX_FINDINGS
     findings: list[Finding] = []
     seen: set[tuple[int, int, Decimal]] = set()
     for source in sources:
@@ -103,15 +107,29 @@ def proportion_findings(engine: EngineId, sources: Iterable[ProportionSource]) -
             if whole == 0 or part > whole or stated > 100 or key in seen:
                 continue
             computed = Decimal(100 * part) / whole
+            equation = Equation("proportion", f"{part} ÷ {whole} × 100", computed, stated, "%")
             if abs(computed - stated) <= TOLERANCE_POINTS:
+                if not include_verified or not equation.agrees:
+                    continue
+                seen.add(key)
+                findings.append(
+                    equation.finding(
+                        engine,
+                        f"{engine.name.lower()}.proportion",
+                        source.text[start:end],
+                        source.anchor(source.offset + start, source.offset + end),
+                    )
+                )
+                if len(seen) == limit:
+                    return findings
                 continue
             seen.add(key)
             anchor = source.anchor(source.offset + start, source.offset + end)
             percent = f"{computed:.4f}".rstrip("0").rstrip(".")
-            at_limit = len(seen) == MAX_FINDINGS
+            at_limit = len(seen) == limit
             limit_note = (
-                f" The proportion check stopped at {MAX_FINDINGS} distinct discrepancies."
-                if at_limit
+                f" The proportion check stopped at {limit} distinct discrepancies."
+                if at_limit and not include_verified
                 else ""
             )
             findings.append(
@@ -133,6 +151,7 @@ def proportion_findings(engine: EngineId, sources: Iterable[ProportionSource]) -
                     evidence=[anchor],
                     claim_anchors=[anchor],
                     trace={
+                        **equation.trace(),
                         "numerator": part,
                         "denominator": whole,
                         "stated_percent": str(stated),

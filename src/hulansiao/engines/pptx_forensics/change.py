@@ -14,6 +14,7 @@ from typing import Final
 from hulansiao.core.models import Basis, EngineId, Finding, ImpactTier, Verdict
 from hulansiao.core.numbers import normalize_width
 from hulansiao.engines.base import make_finding
+from hulansiao.engines.equations import DECK_EQUATION_LIMIT, Equation
 from hulansiao.engines.pptx_forensics.facts import decimal_text, plain_number
 from hulansiao.engines.proportions import ProportionSource
 
@@ -99,7 +100,10 @@ def _contradiction(first: Decimal, last: Decimal, up: bool, rate: Decimal | None
     return None
 
 
-def change_findings(sources: Iterable[ProportionSource]) -> list[Finding]:
+def change_findings(
+    sources: Iterable[ProportionSource], *, include_verified: bool = False
+) -> list[Finding]:
+    limit = DECK_EQUATION_LIMIT if include_verified else _LIMIT
     findings: list[Finding] = []
     seen: set[tuple[Decimal, Decimal, bool, Decimal | None]] = set()
     for source in sources:
@@ -131,12 +135,35 @@ def change_findings(sources: Iterable[ProportionSource]) -> list[Finding]:
                 Decimal(stated) * (1 if up else -1) if stated and "%" not in match["unit"] else None
             )
             key = (first, last, up, rate)
-            if key in seen or not (reason := _contradiction(*key)):
+            if key in seen:
                 continue
             if _QUALIFIER.search(text, max(0, start - 80), end + 80):
                 continue
-            seen.add(key)
             end = start + len(text[start:end].rstrip())
+            reason = _contradiction(*key)
+            equation = (
+                Equation(
+                    "change", f"({last} ÷ {first} − 1) × 100", (last / first - 1) * 100, rate, "%"
+                )
+                if rate is not None and first > 0
+                else None
+            )
+            if reason is None:
+                if not include_verified or equation is None or not equation.agrees:
+                    continue
+                seen.add(key)
+                findings.append(
+                    equation.finding(
+                        EngineId.PPTX,
+                        "pptx.change",
+                        source.text[start:end],
+                        source.anchor(source.offset + start, source.offset + end),
+                    )
+                )
+                if len(seen) == limit:
+                    return findings
+                continue
+            seen.add(key)
             anchor = source.anchor(source.offset + start, source.offset + end)
             direction = "increase" if up else "decrease"
             computed = None
@@ -149,8 +176,12 @@ def change_findings(sources: Iterable[ProportionSource]) -> list[Finding]:
                 percent = plain_number(computed, 3)
                 title = f"The computed change of {percent}% differs from the stated {rate}%"
                 detail = f"({last} ÷ {first} − 1) × 100 ≈ {percent}% after rounding."
-            at_limit = len(seen) == _LIMIT
-            note = f" This check stopped at {_LIMIT} distinct discrepancies." if at_limit else ""
+            at_limit = len(seen) == limit
+            note = (
+                f" This check stopped at {_LIMIT} distinct discrepancies."
+                if at_limit and not include_verified
+                else ""
+            )
             findings.append(
                 make_finding(
                     engine=EngineId.PPTX,
@@ -165,6 +196,7 @@ def change_findings(sources: Iterable[ProportionSource]) -> list[Finding]:
                     evidence=[anchor],
                     claim_anchors=[anchor],
                     trace={
+                        **(equation.trace() if equation and reason == "rate" else {}),
                         "reason": reason,
                         "before": str(first),
                         "after": str(last),

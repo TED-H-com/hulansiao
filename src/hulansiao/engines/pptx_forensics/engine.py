@@ -20,6 +20,7 @@ from hulansiao.core.models import (
     SlideAnchor,
     StageRecord,
     StageStatus,
+    Verdict,
 )
 from hulansiao.core.router import Target
 from hulansiao.core.text import counted, fold
@@ -31,6 +32,7 @@ from hulansiao.engines.base import (
     dedupe,
     read_target_bytes,
 )
+from hulansiao.engines.equations import DECK_EQUATION_LIMIT
 from hulansiao.engines.pdf import PdfPages, read_pages
 from hulansiao.engines.pptx_forensics.benchmark import benchmark_findings
 from hulansiao.engines.pptx_forensics.change import change_findings
@@ -84,11 +86,11 @@ def _paragraphs(deck: Deck) -> Iterator[ProportionSource]:
 
 
 def _proportions(deck: Deck) -> list[Finding]:
-    return proportion_findings(EngineId.PPTX, _paragraphs(deck))
+    return proportion_findings(EngineId.PPTX, _paragraphs(deck), include_verified=True)
 
 
 def _changes(deck: Deck) -> list[Finding]:
-    return change_findings(_paragraphs(deck))
+    return change_findings(_paragraphs(deck), include_verified=True)
 
 
 #: (stage id, progress message, detector) in the order they run.
@@ -187,6 +189,8 @@ class PptxEngine:
         ctx.step("pptx.facts", "extracting figures from the presentation", 0.2)
         facts = extract_facts(deck, today=ctx.clock.today())
         findings: list[Finding] = []
+        verifications: list[Finding] = []
+        cutoffs: list[str] = []
         records: list[StageRecord] = []
         total = len(DETECTORS) if pdf is None else len(_TEXT_CHECKS)
         position = 0
@@ -204,12 +208,19 @@ class PptxEngine:
             ctx.step(stage, message, 0.2 + 0.75 * position / total)
             tick = time.perf_counter()
             found = dedupe(detector(deck, facts))
-            findings.extend(found)
+            checks = [f for f in found if f.verdict is Verdict.VERIFIED]
+            verifications.extend(checks)
+            findings.extend(f for f in found if f.verdict is not Verdict.VERIFIED)
+            detail = counted(len(found) - len(checks), "finding")
+            if checks:
+                detail += f", {len(checks)} arithmetic checks matched"
+            if len(found) == DECK_EQUATION_LIMIT and stage in {"pptx.proportion", "pptx.change"}:
+                cutoffs.append(f"{stage} reached the limit of {len(found)} distinct checks.")
             records.append(
                 StageRecord(
                     name=stage,
                     status=StageStatus.RAN,
-                    detail=counted(len(found), "finding"),
+                    detail=detail,
                     duration_ms=round((time.perf_counter() - tick) * 1000, 2),
                 )
             )
@@ -221,6 +232,7 @@ class PptxEngine:
             notices.extend(_axis_notices(deck))
         else:
             findings = [pdf.locate(f) for f in findings]
+            verifications = [pdf.locate(f) for f in verifications]
             notices = [
                 (
                     f"Read text on {pdf.readable_pages} of {pdf.source.page_count} PDF pages "
@@ -231,10 +243,12 @@ class PptxEngine:
                 f"Read {len(facts.facts)} figures from PDF text."
                 + (" The figure limit was reached." if facts.truncated else ""),
             ]
+        notices.extend(cutoffs)
         notices.extend(deck.problems)
         return EngineResult(
             title=deck.title or name,
             findings=dedupe(findings),
+            verifications=dedupe(verifications),
             labels=labels,
             notices=tuple(notices),
             stages=tuple(records),
