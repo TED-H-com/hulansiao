@@ -148,6 +148,7 @@ class Post:
     notices: tuple[str, ...] = ()
     review_skip_reason: str = ""
     office: OfficeLocations | None = None
+    delimiter: str | None = None
 
 
 class _Digest:
@@ -197,6 +198,7 @@ def load_document(
         size=len(data),
         notices=notices,
         office=office,
+        delimiter={".csv": ",", ".tsv": "\t"}.get(Path(name).suffix.lower()),
     )
 
 

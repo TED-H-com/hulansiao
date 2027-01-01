@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import csv
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
+from io import StringIO
 
 from hulansiao.core.models import Basis, EngineId, Finding, ImpactTier, Verdict
-from hulansiao.core.text import Sentence
+from hulansiao.core.text import Sentence, split_sentences
 from hulansiao.engines.base import make_finding
 from hulansiao.engines.news_forensics.article import BodySentence
 from hulansiao.engines.news_forensics.consistency import figure_conflicts
@@ -33,7 +35,35 @@ _LINE_END = re.compile(
 )
 
 
-def _metric_units(sentences: list[Sentence]) -> Iterator[Sentence]:
+def _record_sentences(text: str, delimiter: str) -> Iterator[Sentence]:
+    """Keep CSV framing out of comparisons while anchoring to the original decoded file.
+
+    Use the reader for record boundaries only. Re-serializing rows would move offsets,
+    collapse escaped quotes, and change newlines inside fields. Keep multi-field context
+    together so a company name or period in an earlier column is not lost.
+    """
+    stream = StringIO(text, newline="")
+    start = 0
+    for row in csv.reader(stream, delimiter=delimiter, strict=True):
+        end = stream.tell()
+        raw = text[start:end].rstrip("\r\n")
+        offset = start
+        if len(row) == 1 and raw.startswith('"') and raw.endswith('"'):
+            raw = raw[1:-1]
+            offset += 1
+        for sentence in split_sentences(raw):
+            yield Sentence(sentence.text, offset + sentence.start, offset + sentence.end)
+        start = end
+
+
+def _delimited_sentences(view: PostView, text: str, delimiter: str) -> Iterator[Sentence]:
+    try:
+        yield from _record_sentences(text, delimiter)
+    except csv.Error:
+        view.notices += ("Metric comparison stopped at a malformed or oversized delimited record.",)
+
+
+def _metric_units(sentences: Iterable[Sentence]) -> Iterator[Sentence]:
     for sentence in sentences:
         start = 0
         for match in _LINE_END.finditer(sentence.text):
@@ -66,7 +96,10 @@ def post_conflicts(view: PostView) -> list[Finding]:
     findings: list[Finding] = []
     for doc in view.docs:
         items: list[Located] = []
-        for index, sentence in enumerate(_metric_units(view.sentences(doc))):
+        sentences: Iterable[Sentence] = view.sentences(doc)
+        if doc.name == "post" and view.post.delimiter:
+            sentences = _delimited_sentences(view, doc.text, view.post.delimiter)
+        for index, sentence in enumerate(_metric_units(sentences)):
             if _CORRECTION.search(sentence.text):
                 continue
             # A post has no structured paragraphs. Use a sentence as the unit of comparison.
