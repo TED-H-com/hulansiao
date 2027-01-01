@@ -25,7 +25,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import JsonValue
 from starlette.types import Receive, Scope, Send
 
-from hulansiao.core.errors import BusyError, HulansiaoError
+from hulansiao.core.errors import BusyError, HulansiaoError, LimitExceededError
 from hulansiao.core.ports import CancelToken
 from hulansiao.service.byok import OwnKeyLLM
 from hulansiao.service.evidence_tools import EvidenceResult
@@ -37,6 +37,8 @@ logger = logging.getLogger(__name__)
 #: Answers relayed at the same time; each one holds a provider connection and a thread.
 MAX_ANSWERS: Final = 4
 MAX_PENDING_EVENTS: Final = 32
+#: An upstream may ignore max_tokens. Bound both the client transcript and the relay.
+MAX_ANSWER_CHARS: Final = 128_000
 POLL_S: Final = 0.2
 KEEPALIVE_S: Final = 15.0
 SHUTTING_DOWN: Final[dict[str, JsonValue]] = {
@@ -50,6 +52,13 @@ Event = tuple[str, dict[str, JsonValue]]
 
 def sse(kind: str, data: dict[str, JsonValue]) -> str:
     return f"event: {kind}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _answer_length(existing: int, piece: str) -> int:
+    total = existing + len(piece)
+    if total > MAX_ANSWER_CHARS:
+        raise LimitExceededError("The answer exceeded the response limit.")
+    return total
 
 
 class AnswerSlots:
@@ -95,7 +104,6 @@ class Answer:
         self._stop = CancelToken()
         self._lock = threading.Lock()
         self._released = False
-        self._slot_freed = False
         self._pump_started = False
 
     async def events(self, closing: Callable[[], bool]) -> AsyncGenerator[str, None]:
@@ -150,9 +158,7 @@ class Answer:
             self._stop.cancel("the reader stopped the answer")
             started = self._pump_started
         if not started:
-            self._close_pieces()
-            self._close_client()
-            self._free_slot()
+            self._release_resources()
 
     # ------------------------------------------------------------------ pump thread
 
@@ -180,9 +186,9 @@ class Answer:
                     if isinstance(piece, EvidenceResult):
                         put(("evidence", piece.payload()))
                     else:
+                        chars = _answer_length(chars, piece)
                         if self._remember and len(retained) <= MAX_ANSWER_CONTEXT:
                             retained += piece[: MAX_ANSWER_CONTEXT + 1 - len(retained)]
-                        chars += len(piece)
                         put(("token", {"text": piece}))
                     self._stop.raise_if_cancelled()
             done: dict[str, JsonValue] = {
@@ -210,9 +216,7 @@ class Answer:
                 },
             )
         finally:
-            self._close_pieces()
-            self._close_client()
-            self._free_slot()
+            self._release_resources()
         if not self._stop.cancelled:
             put(last)
 
@@ -228,25 +232,22 @@ class Answer:
     def _scrub(self, text: str) -> str:
         return text if self._own is None else self._own.scrub(text)
 
-    def _close_pieces(self) -> None:
-        close = getattr(self._pieces, "close", None)
-        if callable(close):
-            close()
-
-    def _close_client(self) -> None:
+    def _release_resources(self) -> None:
+        """A failing stream close must not orphan the client, slot or final event."""
         with self._lock:
             if self._released:
                 return
             self._released = True
-        if self._own is not None:
-            self._own.close()
-
-    def _free_slot(self) -> None:
-        with self._lock:
-            if self._slot_freed:
-                return
-            self._slot_freed = True
-        self._release()
+        try:
+            for resource in (self._pieces, self._own):
+                try:
+                    close = getattr(resource, "close", None)
+                    if callable(close):
+                        close()
+                except Exception as exc:  # noqa: BLE001 - third-party cleanup is best effort
+                    self._log_crash(exc)
+        finally:
+            self._release()
 
 
 class AnswerResponse(StreamingResponse):

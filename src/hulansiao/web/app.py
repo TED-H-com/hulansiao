@@ -21,6 +21,7 @@ import logging
 import re
 import shutil
 import tempfile
+import threading
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
@@ -266,6 +267,31 @@ def own_llm(settings: Settings, headers: Headers) -> OwnKeyLLM | None:
     return own_key_llm(settings, provider, key=key, model=model)
 
 
+async def request_llm(settings: Settings, headers: Headers) -> OwnKeyLLM | None:
+    """A cancelled await does not stop a worker building a one-off HTTP client.
+
+    Publish the client before checking cancellation and set cancellation before
+    checking for a client. OwnKeyLLM.close is thread-safe if both sides see it.
+    """
+    abandoned = threading.Event()
+    client: OwnKeyLLM | None = None
+
+    def build() -> OwnKeyLLM | None:
+        nonlocal client
+        client = own_llm(settings, headers)
+        if abandoned.is_set() and client is not None:
+            client.close()
+        return client
+
+    try:
+        return await asyncio.to_thread(build)
+    except asyncio.CancelledError:
+        abandoned.set()
+        if client is not None:
+            client.close()
+        raise
+
+
 async def question_of(request: Request) -> tuple[str, str, str | None, bool]:
     """Read an optional opaque continuation token. Never accept a client transcript."""
     too_large = LimitExceededError(f"a question is limited to {MAX_QUESTION_BODY // 1024} KB")
@@ -496,7 +522,7 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
     ) -> JSONResponse:
         if len((await request.form()).getlist("require_review")) > 1:
             raise InputError("Send only one require_review value.")
-        own = await asyncio.to_thread(own_llm, config.settings, request.headers)
+        own = await request_llm(config.settings, request.headers)
         try:
             job = await submit_audit(
                 target, file, own, require_review=config.settings.require_review or require_review
@@ -637,7 +663,7 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
         """Stream an LLM's answer to a question about one finding (job id or report id)."""
         finding_id, question, token, tools = await question_of(request)
         outcome, conversations = answerable(audit_id)
-        own = await asyncio.to_thread(own_llm, config.settings, request.headers)
+        own = await request_llm(config.settings, request.headers)
         try:
             llm = answering_llm(own)
             scope = (finding_id, llm.provider, llm.model, own is not None)

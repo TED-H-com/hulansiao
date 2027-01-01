@@ -19,6 +19,7 @@ import pytest
 import respx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.datastructures import Headers
 
 from hulansiao.core.errors import BusyError, LLMError, NotReadyError
 from hulansiao.core.ports import FixedClock, LLMRequest, LLMResponse
@@ -28,10 +29,10 @@ from hulansiao.mock_upstream.server import create_app as create_mock_upstream
 from hulansiao.service import interrogation
 from hulansiao.service.audit import AuditOutcome, AuditService
 from hulansiao.service.byok import OwnKeyLLM, own_key_llm
-from hulansiao.service.config import DEFAULT_MODELS, load_settings
+from hulansiao.service.config import DEFAULT_MODELS, Settings, load_settings
 from hulansiao.service.interrogation import MAX_QUESTION_CHARS, RUN_AGAIN
-from hulansiao.web.answers import MAX_PENDING_EVENTS, Answer, AnswerSlots
-from hulansiao.web.app import MAX_QUESTION_BODY, WebConfig, create_app
+from hulansiao.web.answers import MAX_ANSWER_CHARS, MAX_PENDING_EVENTS, Answer, AnswerSlots
+from hulansiao.web.app import MAX_QUESTION_BODY, WebConfig, create_app, request_llm
 from hulansiao.web.conversations import (
     CONTEXT_TTL_S,
     MAX_ANSWER_CONTEXT,
@@ -618,4 +619,83 @@ def test_slow_reader_backs_up_the_pump_and_stop_discards_partial_answers() -> No
     asyncio.run(consume_one())
     assert closed.wait(2)
     assert len(buffered) <= MAX_PENDING_EVENTS + 2
+    assert not remembered
+
+
+def test_cancelled_client_creation_closes_the_late_client(
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = threading.Event()
+    finish = threading.Event()
+    underlying = FakeClient()
+
+    def delayed(settings: Settings, headers: Headers) -> OwnKeyLLM:
+        del settings, headers
+        started.set()
+        assert finish.wait(5)
+        return OwnKeyLLM(underlying, Secret(KEY))
+
+    monkeypatch.setattr("hulansiao.web.app.own_llm", delayed)
+    settings = load_settings(env={"HULANSIAO_HOME": str(home)})
+
+    async def cancel_request() -> None:
+        task = asyncio.create_task(request_llm(settings, Headers(OWN)))
+        try:
+            assert await asyncio.to_thread(started.wait, 2)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        finally:
+            finish.set()
+
+    # asyncio.run waits for worker completion, including a worker whose await was cancelled.
+    asyncio.run(cancel_request())
+    assert underlying.closed == 1
+
+
+def test_failed_close_preserves_terminal_event_and_releases_slot(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class BadStream(Iterator[str]):
+        def __next__(self) -> str:
+            raise StopIteration
+
+        def close(self) -> None:
+            raise RuntimeError(f"stream cleanup failed {KEY}")
+
+    class BadClient(FakeClient):
+        def close(self) -> None:
+            super().close()
+            raise RuntimeError(f"provider cleanup failed {KEY}")
+
+    client, releases = BadClient(), Releases()
+    answer = relay(BadStream(), client, releases)
+    events = sse_events("".join(collect(answer)))
+    answer.stop()
+    assert events[-1][0] == "done"
+    assert (client.closed, releases.count) == (1, 1)
+    assert KEY not in caplog.text
+
+
+def test_unbounded_upstream_is_stopped_without_retaining_a_partial_answer() -> None:
+    remembered: list[str] = []
+    releases = Releases()
+
+    def remember(text: str) -> str:
+        remembered.append(text)
+        return "unexpected"
+
+    answer = Answer(
+        iter(["short", "x" * MAX_ANSWER_CHARS]),
+        provider="fake",
+        model="test",
+        own=None,
+        release=releases,
+        remember=remember,
+    )
+    events = sse_events("".join(collect(answer)))
+    assert [name for name, _ in events] == ["token", "error"]
+    assert events[-1][1]["code"] == "limit_exceeded"
+    assert releases.count == 1
     assert not remembered
