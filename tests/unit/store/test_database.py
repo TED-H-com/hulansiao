@@ -275,3 +275,34 @@ def test_store_errors_are_config_errors_with_their_own_code() -> None:
     error = translate(_sqlite_error(11, "SQLITE_CORRUPT"), "x.db")
     assert isinstance(error, ConfigError)
     assert (error.code, error.exit_code, error.http_status) == ("store_error", 3, 500)
+
+
+@pytest.mark.parametrize("timeout", [0.0, 1.0])
+def test_wal_upgrade_waits_for_first_reader_only_within_budget(
+    store_path: Path, monkeypatch: pytest.MonkeyPatch, timeout: float
+) -> None:
+    # A rollback-journal reader prevents a new connection from enabling WAL.
+    store_path.parent.mkdir(parents=True, exist_ok=True)
+    pauses: list[float] = []
+    with raw(store_path) as reader:
+        reader.execute("PRAGMA journal_mode = DELETE").fetchone()
+        reader.execute("CREATE TABLE held (id INTEGER)")
+        reader.execute("BEGIN")
+        reader.execute("SELECT * FROM held").fetchall()
+
+        def release(seconds: float) -> None:
+            pauses.append(seconds)
+            reader.execute("ROLLBACK")
+
+        monkeypatch.setattr("hulansiao.store.database.time.sleep", release)
+        if not timeout:
+            with pytest.raises(BusyError):
+                AuditStore(store_path, busy_timeout_s=timeout)
+            assert not pauses
+        else:
+            database = Database.open(store_path, migrations=MIGRATIONS, busy_timeout_s=timeout)
+            with closing(database), database.transaction(write=False) as db:
+                assert db.execute("PRAGMA busy_timeout").fetchone() == (1000,)
+                assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+            assert len(pauses) == 1
+            assert 0 < pauses[0] <= timeout

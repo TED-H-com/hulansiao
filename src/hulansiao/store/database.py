@@ -12,6 +12,7 @@ import contextlib
 import os
 import sqlite3
 import threading
+import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -72,7 +73,7 @@ class Database:
             raise translate(exc, path.name) from exc
         database = cls(connection, path.name)
         try:
-            database._configure()
+            database._configure(busy_timeout_s)
             database._migrate(migrations)
         except BaseException:
             connection.close()
@@ -127,14 +128,35 @@ class Database:
             except sqlite3.Error as exc:
                 raise translate(exc, self.name) from exc
 
-    def _configure(self) -> None:
+    def _configure(self, busy_timeout_s: float) -> None:
         with self._guarded() as connection:
             connection.execute("PRAGMA trusted_schema = OFF")
             connection.execute("PRAGMA foreign_keys = ON")
             if connection.execute("PRAGMA page_count").fetchone()[0] == 0:
                 # Only a brand-new file can switch; it lets purges shrink the file later.
                 connection.execute("PRAGMA auto_vacuum = INCREMENTAL")
-            connection.execute("PRAGMA journal_mode = WAL").fetchone()
+            # Use only one waiting budget for this transition. All later
+            # operations use the original timeout. An open failure closes it.
+            timeout_ms = int(connection.execute("PRAGMA busy_timeout").fetchone()[0])
+            connection.execute("PRAGMA busy_timeout = 0")
+        # Switching the initial journal mode can bypass SQLite's busy handler
+        # when multiple new connections hold read locks. Release the statement
+        # before retrying. Never replay a migration or a report write.
+        deadline = time.monotonic() + busy_timeout_s
+        delay = 0.005
+        while True:
+            try:
+                with self._guarded() as connection:
+                    connection.execute("PRAGMA journal_mode = WAL").fetchone()
+                break
+            except BusyError:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise
+                time.sleep(min(delay, remaining))
+                delay = min(delay * 2, 0.1)
+        with self._guarded() as connection:
+            connection.execute(f"PRAGMA busy_timeout = {timeout_ms}")
             connection.execute("PRAGMA synchronous = NORMAL")
 
     def _migrate(self, migrations: Sequence[Migration]) -> None:
