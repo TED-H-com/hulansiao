@@ -11,7 +11,7 @@ import re
 import time
 from collections.abc import Callable, Iterator
 from functools import partial
-from typing import Final
+from typing import Final, Literal
 
 from hulansiao.core.models import (
     EngineId,
@@ -22,6 +22,7 @@ from hulansiao.core.models import (
     StageStatus,
     Verdict,
 )
+from hulansiao.core.numbers import normalize_width
 from hulansiao.core.router import Target
 from hulansiao.core.text import counted, fold
 from hulansiao.engines.base import (
@@ -79,12 +80,14 @@ def _anchor(slide: Slide, paragraph: Paragraph, start: int, end: int) -> SlideAn
     )
 
 
-def _paragraphs(deck: Deck, *, join_results: bool = False) -> Iterator[ProportionSource]:
+def _paragraphs(
+    deck: Deck, *, join: Literal["arithmetic", "change"] | None = None
+) -> Iterator[ProportionSource]:
     for slide in deck.slides:
         if slide.hidden:
             continue
-        if join_results and slide.part.startswith("page:"):
-            yield from _pdf_equations(slide)
+        if join and slide.part.startswith("page:"):
+            yield from _pdf_equations(slide, join)
             continue
         for block in slide.content_blocks:
             for p in block.paragraphs:
@@ -121,29 +124,80 @@ def _wrapped_result(left: str, right: str) -> bool:
     )
 
 
-def _pdf_equations(slide: Slide) -> Iterator[ProportionSource]:
+_CHANGE_START = re.compile(
+    r"\b(?:from|representing|revenue|sales|income|profit)\b|[從从由較]|營收", re.IGNORECASE
+)
+_CHANGE_AFTER_COMMA = re.compile(
+    r"(?:representing |a |an |up |down |growing |shrinking |"
+    r"成長|增長|增长|增加|增幅|上升|漲幅|減少|减少|下降|降幅|減幅|跌幅|年[增減成降]|[0-9])",
+    re.IGNORECASE,
+)
+_CHANGE_UNIT = re.compile(
+    r"(?:thousand|million|billion|mn|bn|to|in)\b|[萬億兆元]|(?:增加|減少|增|減)(?:至|到)",
+    re.IGNORECASE,
+)
+_CHANGE_VALUE = re.compile(r"(?:NT\$|US\$|USD|NTD|TWD|[$€£¥]|新台幣|台幣)? *[0-9]", re.IGNORECASE)
+
+
+def _wrapped_change(left: str, right: str) -> bool:
+    """Allow only a continuation of the same comparison on the same PDF page."""
+    if len(left) + len(right) >= 300 or not right:
+        return False
+    left = normalize_width(left)
+    right = normalize_width(right)
+    if not _CHANGE_START.search(left) or re.search(r"[。;!?|｜]|[.](?![0-9])", left):
+        return False
+    if left.endswith((",", "(")):
+        return bool(_CHANGE_AFTER_COMMA.match(right))
+    if re.search(r"(?:\b(?:from|to)|[至到從从])$", left, re.IGNORECASE):
+        return bool(_CHANGE_VALUE.match(right))
+    if re.search(r"[0-9]$", left):
+        return bool(_CHANGE_UNIT.match(right) or re.match(r"and (?:a |an )?[0-9]", right))
+    return False
+
+
+def _pdf_equations(
+    slide: Slide, join: Literal["arithmetic", "change"]
+) -> Iterator[ProportionSource]:
     """Check each physical line once, keeping a wrapped unit with its value."""
     footer = slide.printed_number.block if slide.printed_number else None
+    continuation = _wrapped_change if join == "change" else _wrapped_result
+    extra = 2 if join == "change" else 1
+    next_line = 0
     for i, block in enumerate(slide.blocks):
-        if block is footer:
+        if i < next_line or block is footer:
             continue
         raw = block.text
-        if i + 1 < len(slide.blocks):
-            following = slide.blocks[i + 1]
-            if following is not footer and _wrapped_result(raw, following.text):
-                raw += "\n" + following.text
-        # Never also check a truncated result without its printed unit. Only
-        # the parsing copy uses a space so evidence preserves the line break.
+        for j, following in enumerate(slide.blocks[i + 1 : i + 1 + extra], start=i + 1):
+            if following is footer or not continuation(raw, following.text):
+                break
+            raw += "\n" + following.text
+            next_line = j + 1
         p = Paragraph(raw, block.xpath)
-        yield ProportionSource(raw.replace("\n", " "), partial(_anchor, slide, p))
+        if join == "change":
+            # A comparison may start after the subject. Keep the entire printed
+            # sentence together for the page locator and the local inventory.
+            yield ProportionSource(raw, partial(_change_anchor, slide, p))
+        else:
+            yield ProportionSource(raw.replace("\n", " "), partial(_anchor, slide, p))
+
+
+def _change_anchor(slide: Slide, paragraph: Paragraph, start: int, end: int) -> SlideAnchor:
+    if "\n" in paragraph.text:
+        start, end = 0, len(paragraph.text)
+    return _anchor(slide, paragraph, start, end)
 
 
 def _arithmetic(deck: Deck) -> list[Finding]:
-    return arithmetic_findings(_paragraphs(deck, join_results=True))
+    return arithmetic_findings(_paragraphs(deck, join="arithmetic"))
 
 
 def _changes(deck: Deck) -> list[Finding]:
-    return change_findings(_paragraphs(deck), include_verified=True)
+    return change_findings(
+        _paragraphs(deck, join="change"),
+        include_verified=True,
+        join_wrapped_lines=bool(deck.slides and deck.slides[0].part.startswith("page:")),
+    )
 
 
 #: (stage id, progress message, detector) in the order they run.
