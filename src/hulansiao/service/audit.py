@@ -371,6 +371,9 @@ class AuditService:
                 "add one).",
             )
         material = result.material
+        if result.review_skip_reason:
+            reason = result.review_skip_reason
+            return _SecondStage.skipped(tick, reason, f"No adversarial LLM review: {reason}.")
         if material is None:
             return _SecondStage.skipped(
                 tick,
@@ -378,7 +381,7 @@ class AuditService:
                 f"No adversarial LLM review: the {engine_id.value} engine does not prepare text "
                 "for one.",
             )
-        if not any(document.text.strip() for document in material.documents):
+        if not any(document.quotable and document.text.strip() for document in material.documents):
             return _SecondStage.skipped(
                 tick,
                 "the audited material has no text",

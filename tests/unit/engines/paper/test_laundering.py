@@ -95,6 +95,7 @@ def test_documents_put_contradictions_first(fixture_paper: PaperText, ctx: Engin
     pairs, _ = _pairs(fixture_paper, ctx)
     docs = documents(pairs, {2: "[2]", 3: "[3]"}, fixture_paper)
     assert [doc.doc_id.split("-")[1] for doc in docs] == ["2", "3"]
+    assert all(not doc.quotable for doc in docs)
     assert docs[0].title == "Claim citing [2] and the cited abstract"
     assert docs[0].text.startswith(f"CITING SENTENCE (page 1): {LAUNDERING_SENTENCE}")
     assert "CITED ABSTRACT (https://arxiv.org/abs/1706.03762" in docs[0].text

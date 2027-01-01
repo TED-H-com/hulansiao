@@ -317,6 +317,7 @@ def documents(
                 f"citation-{citation.reference}-{citation.sentence.start}",
                 f"Claim citing {display} and the cited abstract",
                 text,
+                quotable=False,
             )
         )
     return out

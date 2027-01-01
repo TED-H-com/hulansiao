@@ -403,16 +403,21 @@ def material(
     title: str,
 ) -> AuditMaterial:
     documents: list[AuditDocument] = []
+
+    def excerpt(doc_id: str, label: str, start: int, end: int) -> None:
+        text = _excerpt(paper.flat, start, end, MAX_BODY_CHARS)
+        if text:
+            # _excerpt trims leading whitespace, but page offsets refer to the full PDF.
+            offset = paper.flat.index(text, start, end)
+            starts = tuple(page.start - offset for page in paper.pages)
+            documents.append(AuditDocument(doc_id, label, text, page_starts=starts))
+
     body_from = parts.body_start
     if parts.abstract is not None:
-        abstract = _excerpt(paper.flat, parts.abstract[0], parts.abstract[1], MAX_BODY_CHARS)
-        if abstract:
-            documents.append(AuditDocument("abstract", f"Abstract of {title}", abstract))
+        excerpt("abstract", f"Abstract of {title}", *parts.abstract)
         body_from = max(body_from, parts.abstract[1])
     documents.extend(pair_documents(pairs, displays, paper))
-    body = _excerpt(paper.flat, body_from, parts.body_end, MAX_BODY_CHARS)
-    if body:
-        documents.append(AuditDocument("body", f"Text of {title} up to its references", body))
+    excerpt("body", f"Text of {title} up to its references", body_from, parts.body_end)
     return AuditMaterial(persona=PERSONA, documents=tuple(documents), focus=FOCUS)
 
 

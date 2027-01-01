@@ -146,12 +146,15 @@ class Answer:
 
 
 def documents(prompt: str) -> list[Document]:
-    """Documents tagged in a prompt, or the whole prompt as one untitled document."""
+    """Read quotable blocks only. Fall back to plain text only for an untagged prompt."""
     found: list[Document] = []
+    tagged = False
     for match in _DOCUMENT.finditer(prompt):
+        tagged = True
         attrs = {key: html.unescape(value) for key, value in _ATTRIBUTE.findall(match["attrs"])}
-        found.append(Document(attrs.get("id", ""), attrs.get("title", ""), match["body"]))
-    return found or [Document("", "", prompt)]
+        if attrs.get("quotable") != "false":
+            found.append(Document(attrs.get("id", ""), attrs.get("title", ""), match["body"]))
+    return found if tagged else [Document("", "", prompt)]
 
 
 def picks(prompt: str, limit: int = MAX_PICKS) -> list[Pick]:

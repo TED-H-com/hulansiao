@@ -178,7 +178,7 @@ class PptxEngine:
             notices=tuple(notices),
             target_sha256=deck.sha256,
             target_size=deck.size,
-            material=material(deck, facts, pdf=pdf is not None),
+            material=material(deck, facts, pdf=pdf),
         )
 
 
@@ -226,9 +226,15 @@ def fact_summary(facts: FactTable) -> str:
     return text
 
 
-def material(deck: Deck, facts: FactTable, *, pdf: bool = False) -> AuditMaterial:
+def material(deck: Deck, facts: FactTable, *, pdf: PdfDeck | None = None) -> AuditMaterial:
     documents: list[AuditDocument] = []
     for slide in deck.slides:
+        if pdf is not None:
+            # Keep the same page-local offsets as PdfDeck.anchor, including printed numbers.
+            text = "\n".join(pdf.source.lines[slide.index - 1])
+            if text.strip():
+                documents.append(AuditDocument(f"page-{slide.index}", f"Page {slide.index}", text))
+            continue
         hidden = " (hidden)" if slide.hidden else ""
         if slide.text.strip():
             documents.append(
@@ -248,7 +254,9 @@ def material(deck: Deck, facts: FactTable, *, pdf: bool = False) -> AuditMateria
     if comments:
         documents.append(AuditDocument("comments", "Reviewer comments", "\n".join(comments)))
     if facts.facts:
-        documents.append(AuditDocument("facts", "Extracted facts", facts.document()))
+        documents.append(
+            AuditDocument("facts", "Extracted facts", facts.document(), quotable=False)
+        )
     return AuditMaterial(
         persona="vc_due_diligence",
         documents=tuple(documents),

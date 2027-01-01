@@ -828,3 +828,29 @@ def test_interrogate_falls_back_to_all_documents_when_nothing_is_cited() -> None
     list(interrogate(finding, "What does the body say?", MATERIAL, llm))
     text = llm.requests[0].messages[0].text
     assert all(f'id="{doc.doc_id}"' in text for doc in MATERIAL.documents)
+
+
+def test_interrogation_selects_the_pdf_page_of_a_deterministic_anchor() -> None:
+    docs = (
+        AuditDocument("page-1", "Page 1", "The first page describes the team."),
+        AuditDocument("page-2", "Page 2", LEADING),
+    )
+    finding = deterministic(LEADING).model_copy(
+        update={
+            "evidence": (
+                TextSpanAnchor(
+                    document="deck.pdf", page=2, start=0, end=len(LEADING), quote=LEADING
+                ),
+            ),
+            "claim": deterministic(LEADING).claim.model_copy(update={"anchors": ()}),
+        }
+    )
+    llm = FakeLLM()
+    list(
+        interrogate(
+            finding, "Is the claim supported?", AuditMaterial("vc_due_diligence", docs), llm
+        )
+    )
+    text = llm.requests[0].messages[0].text
+    assert 'id="page-2"' in text
+    assert 'id="page-1"' not in text

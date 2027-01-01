@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from hulansiao.core.models import TextSpanAnchor
+from hulansiao.engines.adversarial import Corpus, anchor_for
 from hulansiao.engines.base import EngineContext
 from hulansiao.engines.pdf import PdfPages
 from hulansiao.engines.pptx_forensics import PptxEngine
@@ -118,3 +119,21 @@ def test_annualization_across_consecutive_lines(
     pdf = read_pdf_deck(pages)
     findings = short_sample_findings(pdf.deck, extract_facts(pdf.deck, today=TODAY))
     assert bool(findings) is flagged
+
+
+def test_llm_quotes_pdf_pages_and_cannot_quote_derived_facts(tmp_path: Path) -> None:
+    quote = "Revenue rose to $500 million"
+    pages = _pages(("Page 1", "Investor presentation"), ("Page 2", quote))
+    result = PptxEngine().analyze_pdf(pages, EngineContext(workdir=tmp_path))
+    assert result.material is not None
+    docs = result.material.documents
+    corpus = Corpus(docs)
+    facts = next(doc for doc in docs if doc.doc_id == "facts")
+    assert not facts.quotable
+    assert corpus.locate(facts.text[:60], "facts") is None
+    located = corpus.locate(quote, "page-2")
+    assert located is not None
+    anchor = anchor_for(located, {})
+    assert isinstance(anchor, TextSpanAnchor)
+    assert anchor.page == 2
+    assert "\n".join(pages.lines[1])[anchor.start : anchor.end] == anchor.quote == quote

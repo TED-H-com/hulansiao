@@ -19,9 +19,11 @@ from hulansiao.core.models import (
 )
 from hulansiao.core.ports import CancelToken, FixedClock, ProgressEvent
 from hulansiao.core.router import route
+from hulansiao.engines.adversarial import Corpus, anchor_for
 from hulansiao.engines.base import EngineContext
 from hulansiao.engines.paper_forensics import PaperEngine, engine
 from hulansiao.engines.paper_forensics.engine import direct_pdf_link
+from hulansiao.engines.pdf import PdfPages
 from hulansiao.service.audit import Adapters, AuditService, engine_for
 from hulansiao_testkit.pdfs import (
     FIXTURE_TITLE,
@@ -268,3 +270,33 @@ def test_pdf_url_is_fetched_untrusted(clock: FixedClock) -> None:
     ]
     assert spans
     assert {span.document for span in spans} == {"sparsegate.pdf"}
+
+
+def test_peer_review_quote_uses_physical_page_after_trimmed_abstract(
+    offline_ctx: EngineContext,
+) -> None:
+    pages = PdfPages(
+        "study.pdf",
+        "a" * 64,
+        500,
+        page_count=3,
+        lines=(
+            ("Abstract", "We report our findings on fictional orchards."),
+            ("Introduction", "Our first group studied the western orchard."),
+            ("Results", "The eastern orchard outperformed all others."),
+        ),
+    )
+    result = PaperEngine().analyze_pdf(pages, offline_ctx)
+    assert result.material is not None
+    corpus = Corpus(result.material.documents)
+    for doc, quote, page in (
+        ("abstract", "findings on fictional orchards", 1),
+        ("body", "the western orchard", 2),
+        ("body", "eastern orchard outperformed", 3),
+    ):
+        located = corpus.locate(quote, doc)
+        assert located is not None
+        anchor = anchor_for(located, {})
+        assert isinstance(anchor, TextSpanAnchor)
+        assert anchor.page == page
+        assert located.document.text[anchor.start : anchor.end] == anchor.quote == quote

@@ -71,11 +71,14 @@ class EngineContext:
 
 @dataclass(frozen=True)
 class AuditDocument:
-    """A text the LLM stage may quote. Quotes are validated against `text` verbatim."""
+    """Source text or derived context. Only source text can substantiate a quote."""
 
     doc_id: str
     title: str
     text: str
+    quotable: bool = True
+    #: Physical PDF page starts relative to this excerpt. Earlier pages have negative offsets.
+    page_starts: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -97,6 +100,7 @@ class EngineResult:
     target_sha256: str | None = None
     target_size: int | None = None
     material: AuditMaterial | None = None
+    review_skip_reason: str = ""
 
 
 class Engine(Protocol):

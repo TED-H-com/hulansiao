@@ -517,3 +517,12 @@ def test_scripted_replies_come_from_the_data_directory(tmp_path: Path) -> None:
         assert answer_text("openrouter", response.json()) == '{"issues": []}'
         response = call(scripted, "openrouter", model="team/unscripted")
         assert json.loads(answer_text("openrouter", response.json()))["issues"]
+
+
+def test_only_quotable_documents_can_supply_mock_evidence() -> None:
+    derived = (
+        '<audited_document_0a1b2c id="facts" quotable="false">\n'
+        "Derived value 123.\n</audited_document_0a1b2c>"
+    )
+    assert picks(derived) == []
+    assert picks(derived + PROMPT) == picks(PROMPT)
