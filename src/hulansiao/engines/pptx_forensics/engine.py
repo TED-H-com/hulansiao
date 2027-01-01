@@ -37,6 +37,7 @@ from hulansiao.engines.pdf import PdfPages, read_pages
 from hulansiao.engines.pptx_forensics.arithmetic import arithmetic_findings
 from hulansiao.engines.pptx_forensics.benchmark import benchmark_findings
 from hulansiao.engines.pptx_forensics.change import change_findings
+from hulansiao.engines.pptx_forensics.citations import CITATION_LIMIT, citation_findings
 from hulansiao.engines.pptx_forensics.crops import crop_findings
 from hulansiao.engines.pptx_forensics.cross_slide import cross_slide_findings
 from hulansiao.engines.pptx_forensics.deck import Deck, Paragraph, Slide, read_deck
@@ -108,6 +109,7 @@ DETECTORS: Final[tuple[tuple[str, str, Detector], ...]] = (
     ("pptx.short_sample", "checking short samples stretched to a year", short_sample_findings),
     ("pptx.same_store", "separating new-store growth from same-store sales", same_store_findings),
     ("pptx.benchmark", "comparing targets with cited benchmarks", benchmark_findings),
+    ("pptx.citations", "checking numbered reference labels", _deck_only(citation_findings)),
     ("pptx.cross_slide", "reconciling figures across slides", cross_slide_findings),
     ("pptx.proportion", "checking percentages against counts", _deck_only(_proportions)),
     ("pptx.arithmetic", "checking equations in report text", _deck_only(_arithmetic)),
@@ -127,6 +129,7 @@ _TEXT_CHECKS: Final = frozenset(
         "pptx.short_sample",
         "pptx.same_store",
         "pptx.benchmark",
+        "pptx.citations",
         "pptx.cross_slide",
         "pptx.proportion",
         "pptx.arithmetic",
@@ -211,6 +214,19 @@ class PptxEngine:
                     )
                 )
                 continue
+            if (
+                stage == "pptx.citations"
+                and pdf is not None
+                and (pdf.source.partial_pages or pdf.readable_pages < pdf.source.page_count)
+            ):
+                records.append(
+                    StageRecord(
+                        name=stage,
+                        status=StageStatus.SKIPPED,
+                        detail="PDF extraction was incomplete. Citation labels were not compared.",
+                    )
+                )
+                continue
             position += 1
             ctx.step(stage, message, 0.2 + 0.75 * position / total)
             tick = time.perf_counter()
@@ -226,6 +242,8 @@ class PptxEngine:
             detail = counted(len(found) - len(checks), "finding")
             if checks:
                 detail += f", {len(checks)} checks matched"
+            if stage == "pptx.citations" and len(found) == CITATION_LIMIT:
+                cutoffs.append(f"{stage} reached the limit of {len(found)} distinct labels.")
             if len(found) == DECK_EQUATION_LIMIT and stage in {
                 "pptx.proportion",
                 "pptx.change",

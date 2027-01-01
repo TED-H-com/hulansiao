@@ -15,18 +15,21 @@ from dataclasses import dataclass
 from typing import Final
 
 from hulansiao.core.text import Sentence
+from hulansiao.engines.citation_labels import numbered_markers, numeric_labels
 from hulansiao.engines.paper_forensics.references import ReferenceList, Style
 
-MIN_CLAIM_WORDS: Final = 4
-MAX_RANGE: Final = 50
+__all__ = [
+    "MIN_CLAIM_WORDS",
+    "Citation",
+    "CitationIndex",
+    "Dangling",
+    "Marker",
+    "claim_text",
+    "numeric_labels",
+    "strip_markers",
+]
 
-_NUMERIC = re.compile(r"\[(\d{1,4}(?:\s*[-–,;]\s*\d{1,4})*)\]")
-_PAIR = re.compile(r"\d{1,4}\s*[,;]\s*\d{1,4}")
-_INTERVAL = re.compile(
-    r"(?:\b(?:CI|CrI|confidence interval|credible interval|prediction interval|range)"
-    r"|信賴區間|置信区间|可信區間|範圍|范围)\s*(?:[:=：]|of|is|為|为)?\s*$",
-    re.IGNORECASE,
-)
+MIN_CLAIM_WORDS: Final = 4
 _PARTICLES = r"(?:van|von|de|der|den|da|di|del|della|le|la|du)"
 #: A surname, with lower-case particles in front ("van der Berg") or inside ("Smith van Dijk").
 _NAME = rf"(?:{_PARTICLES}\s+)*[A-Z][\w'’\-]+(?:\s+{_PARTICLES}\s+[A-Z][\w'’\-]+)?"
@@ -71,21 +74,6 @@ class Dangling:
     sentence: Sentence
 
 
-def numeric_labels(inner: str) -> list[int] | None:
-    """'1, 3-5' -> [1, 3, 4, 5]; None for ranges that run backwards or are implausibly wide."""
-    labels: list[int] = []
-    for part in re.split(r"\s*[,;]\s*", inner.strip()):
-        bounds = re.split(r"\s*[-–]\s*", part)
-        if len(bounds) == 1:
-            labels.append(int(bounds[0]))
-            continue
-        low, high = int(bounds[0]), int(bounds[-1])
-        if high < low or high - low > MAX_RANGE:
-            return None
-        labels.extend(range(low, high + 1))
-    return labels
-
-
 def _fold(name: str) -> str:
     decomposed = unicodedata.normalize("NFKD", name)
     return "".join(ch for ch in decomposed if ch.isalpha()).casefold()
@@ -116,15 +104,7 @@ class CitationIndex:
         found: list[Marker] = []
         dangling: list[tuple[int, str]] = []
         if self._numeric:
-            for match in _NUMERIC.finditer(text):
-                if _PAIR.fullmatch(match[1]) and (
-                    _INTERVAL.search(text[max(0, match.start() - 64) : match.start()])
-                    or text[match.end() : match.end() + 4].lstrip().startswith(("%", "％"))
-                ):
-                    continue
-                labels = numeric_labels(match.group(1))
-                if labels is None or 0 in labels:
-                    continue
+            for match, labels in numbered_markers(text):
                 known = [
                     self._by_label[n]
                     for n in labels
