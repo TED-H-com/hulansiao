@@ -194,6 +194,29 @@ class OcrEngine(Protocol):
 
 
 @dataclass(frozen=True)
+class PageReading:
+    """Unverified OCR output. The physical page number is one-based."""
+
+    page: int
+    text: str = ""
+    minimum_confidence: float = 0.0
+    note: str = ""
+
+
+class PdfOcr(Protocol):
+    def read_pages(
+        self,
+        data: bytes,
+        pages: tuple[int, ...],
+        cancel: CancelToken,
+        *,
+        page_count: int,
+        max_pixels: int,
+        max_chars: int,
+    ) -> tuple[PageReading, ...]: ...
+
+
+@dataclass(frozen=True)
 class VideoFrame:
     time_s: float
     png: bytes

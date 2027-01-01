@@ -49,7 +49,9 @@ class RapidOcrEngine:
         """Convert detected quadrilaterals into integer boxes enclosing each text line."""
         engine = self._recogniser()
         try:
-            result = engine(image_png)
+            # RapidOCR reuses mutable preprocessing and inference state.
+            with self._lock:
+                result = engine(image_png)
         except Exception as exc:
             # RapidOCR and its native backends have no common recognition error type.
             raise InputError(
