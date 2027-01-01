@@ -16,15 +16,17 @@ _QUANTITY = re.compile(
     r"(?!\d|[.,]\d)"
 )
 _MEASURE = re.compile(
-    r"\s*(?:full\s+)?(棧板|公斤|公噸|公里|元|人次|[件盒台張冊箱瓶席包筆人名戶輛組位份個支本排]|"
+    r"\s*(?:(?:full|identical|matching)\s+)?(棧板|公斤|公噸|公里|小時|分鐘|元|人次|[件盒台張冊箱瓶席包筆人名戶輛組位份個支本排]|"
     r"(?:kg|kilograms?|litres?|meters?|kilometers?|[a-z]{2,24}s)\b)"
 )
 _HEDGE = re.compile(
     r"平均值?每(?:年|月)|估計|累計|約|含稅|費用|原價|運費|折[扣讓]|其中|加權|另外|成本|降低|"
+    r"另[計收付]|附加|加收|服務費|手續費|優惠|稅金|至少|預估|額外|"
     r"上限|折抵|小計|年增|轉換|其餘|其他|比例|不含|分別為|之外|利潤|退款|漲幅|加上其他|各自|各有|"
     r"\b(?:nearly|around|at least|about|almost|estimated?|approximately|up to|"
     r"roughly|over|under|between|additional|other|including|above|below|"
-    r"weighted|median|tax|fees?|discount|shipping|expected|projected|forecast|"
+    r"weighted|median|tax(?:es)?|fees?|discount|shipping|expected|projected|forecast|"
+    r"extra|surcharges?|delivery charges?|potential|"
     r"may|might|could|more than|less than|not|each of|respectively|excluding|"
     r"million|billion|thousand|hundred|dozen|net|profit|compared|elsewhere)\b"
 )
@@ -69,11 +71,37 @@ def _parallel(left: str, right: str) -> bool:
     return bool((words_a & words_b) - {"the", "and", "with", "for", "per"})
 
 
+def _price_first(prefix: str, mid: str, tail: str, currency: str, unit: str) -> bool:
+    """Require an explicit rate and a matching billed quantity before the cost."""
+    if currency == "元":
+        return bool(
+            re.search(r"每" + re.escape(unit) + r"\s*$", prefix)
+            and re.fullmatch(
+                r"元(?:計費|收費|計價)?,(?:本期|本月|本次)?共?(?:使用|租用|購買|採購|租借)",
+                "".join(mid.split()),
+            )
+            and re.fullmatch(
+                re.escape(unit) + r",(?:場租|租金|價款|金額)?(?:合計|總計|總價|總額)(?:為)?",
+                "".join(tail.split()),
+            )
+        )
+    rate = re.fullmatch(r"\s*per ([a-z]{2,24}), (?:the )?(?:charge|price|cost|total) for ", mid)
+    return bool(
+        rate
+        and unit == rate[1] + "s"
+        and re.fullmatch(
+            r" " + re.escape(unit) + r" (?:came to|was|amounted to|totaled|totalled) ", tail
+        )
+    )
+
+
 def _product(prefix: str, mid: str, tail: str, suffix: str, units: tuple[str, str, str]) -> bool:
     a, b, c = units
     if not c or not a or not b or a == b:
         return False
     if c in ("$", "元"):
+        if c == a:
+            return _price_first(prefix, mid, tail, c, b)
         if c != b or not _PRICE.search(tail + suffix):
             return False
         if not re.search(r"單價|每" + re.escape(a) + r"|\bat\s*$", mid):

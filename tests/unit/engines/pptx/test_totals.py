@@ -51,3 +51,36 @@ def test_only_explicit_totals(line: str, expected: str, matches: bool) -> None:
 )
 def test_withhold_ambiguous_totals(line: str) -> None:
     assert not list(arithmetic_equations(line))
+
+
+@pytest.mark.parametrize(
+    ("line", "computed", "matches"),
+    [
+        ("A depot supplied 15 identical fans at $24 each for a line total of $365.", "360", False),
+        ("At $0.75 per basket, the charge for 160 baskets came to $120.", "120", True),
+        ("At $3.25 per crate, the price for 22 crates was $72.00.", "71.5", False),
+        ("At $3.25 per crate, the price for 22 crates was $72.", "71.5", True),
+        ("會議廳每小時 450 元計費，本月共租借 15 小時，場租合計 6,760 元。", "6750", False),
+        ("機車按每分鐘3元收費，本次使用15分鐘，租金合計45元。", "45", True),
+    ],
+)
+def test_unit_prices_in_both_orders(line: str, computed: str, matches: bool) -> None:
+    (row,) = list(arithmetic_equations(line))
+    assert row[-1].trace()["computed"] == computed
+    assert row[-1].agrees is matches
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "At $8 per box, the cost for 150 crates came to $500.",
+        "At $8 per box, the extra charge for 120 boxes came to $500.",
+        "At $8 per box, the charge for about 120 boxes came to $500.",
+        "We bought 12 identical chairs at $5 each for a total with fees of $75.",
+        "展場按每小時300元計費，本次使用50分鐘，場租合計400元。",
+        "展場按每小時300元計費，本次使用3小時，含服務費合計980元。",
+        "展場按每小時300元計費，本次使用約3小時，場租合計980元。",
+    ],
+)
+def test_ambiguous_rates_are_unscored(line: str) -> None:
+    assert not list(arithmetic_equations(line))
