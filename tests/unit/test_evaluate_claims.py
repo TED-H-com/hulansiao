@@ -58,3 +58,20 @@ def test_scores_require_an_exact_anchored_decision(tmp_path: Path) -> None:
 def test_invalid_datasets_fail_closed(data: bytes, tmp_path: Path) -> None:
     with pytest.raises(ValueError, match=r"dataset|duplicate|validation error"):
         evaluate_claims.evaluate(data, tmp_path)
+
+
+def test_frozen_development_challenge_retains_links_and_negative_controls(tmp_path: Path) -> None:
+    if TYPE_CHECKING:
+        from scripts import generate_challenge
+    else:
+        generate_challenge = load_script("generate_challenge")
+    data = b"\n".join(json.dumps(doc).encode() for doc in generate_challenge.documents())
+    result = evaluate_claims.evaluate(data, tmp_path)
+    assert result["requires_human_validation"]
+    assert result["misses"] == []
+    assert result["thresholds_met"]
+    counts = result["counts"]
+    assert isinstance(counts, dict)
+    assert counts["flags"] == counts["confirmed"] == 100
+    assert counts["control_flags"] == 0
+    assert counts["grounded"] == counts["decisions"] == 150

@@ -98,7 +98,24 @@ def _page(doc: AuditDocument, offset: int) -> int | None:
     return None
 
 
-def _ranked(material: AuditMaterial, *, for_search: bool) -> list[tuple[int, int, Suggestion]]:
+def _local_quantity(plain: str, linked: frozenset[str]) -> bool:
+    if plain.strip(" .。") in linked:
+        return True
+    return bool(
+        re.search(r"\d", plain)
+        and re.search(
+            r"\b(?:mean|totals?|sum|averaging|combined|count|number|each|"
+            r"per|had|held|has|were|was|built|made|produced|operated|"
+            r"completed|delivered|shipped|employed|recorded|reported)\b",
+            plain,
+            re.IGNORECASE,
+        )
+    )
+
+
+def _ranked(
+    material: AuditMaterial, *, for_search: bool, linked: frozenset[str] = frozenset()
+) -> list[tuple[int, int, Suggestion]]:
     ranked: list[tuple[int, int, Suggestion]] = []
     seen: set[str] = set()
     left = _MAX_CHARS
@@ -128,6 +145,9 @@ def _ranked(material: AuditMaterial, *, for_search: bool) -> list[tuple[int, int
                 ):
                     continue
                 rank = 2 * bool(CHECK_CUES.search(plain)) + bool(_MEASURE.search(plain))
+                # Local decisions stay visible even if unsuitable for keyword searches.
+                if not for_search and not rank:
+                    rank = int(_local_quantity(plain, linked))
                 if not rank and (
                     for_search
                     or not re.search(
@@ -218,7 +238,13 @@ def inventory(result: EngineResult, findings: tuple[Finding, ...]) -> ClaimInven
     material = result.material
     if material is None:
         return ClaimInventory()
-    ranked = _ranked(material, for_search=False)
+    linked_quotes = frozenset(
+        a.quote.strip(" .。")
+        for check in (*findings, *result.verifications)
+        for a in check.evidence
+        if isinstance(a, SlideAnchor | TextSpanAnchor)
+    )
+    ranked = _ranked(material, for_search=False, linked=linked_quotes)
     maximum = 256
     entries = []
     checks = (*findings, *result.verifications)
