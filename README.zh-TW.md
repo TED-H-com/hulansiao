@@ -77,7 +77,7 @@ wrote hulansiao-out/hulan-card.png
 - 設好 `GEMINI_API_KEY` 後執行 `hulansiao check report.pdf --llm gemini --require-review`。設定 `HULANSIAO_REQUIRE_REVIEW=1` 可讓 CLI、本機網頁與 MCP 都強制雙審。未完成會停止匯出及儲存。JSON 請讀取 `review_status`。
 - 從查核清單查看可讀頁面與原句，篩選待查證項目。純文字貼文能比對前後營收，並重算比例、增減幅、合計與單價乘積。英文財報若列出同幣別、同單位的本期與兩個基期金額，可分別核對兩個增減幅。本機網頁可上傳、串流多輪追問、讀取證據與搜尋段落。掃描頁可用本機 OCR 辨識，核對後再送出。
 - 用 `--official-data`、`HULANSIAO_OFFICIAL_DATA=1` 或本機網頁勾選公開資料，下載適用的固定資料表，在本機核對上市公司月營收或戶籍人口。其他查核搜尋可能傳送文字，詳見下方設定。
-- [摘錄 Demo 與本機額度管理](docs/DEMO.zh-TW.md)使用獨立服務。未設定閘道時，展示頁停用 AI 送出功能。
+- [摘錄 Demo 與本機額度管理](docs/DEMO.zh-TW.md)使用獨立服務。只有主動送出的摘錄會交給 Gemini Flash-Lite 做兩輪複核。未設定閘道時，展示頁停用 AI 送出功能。
 - 新一組 20 份合成報告中，初測只抓到 **10 個錯誤中的 1 個**，補強後重跑抓到 10 個，10 份對照沒有誤報。前一組 200 份開發樣本也通過。[兩組實測](docs/VALIDATION.zh-TW.md)包含相同內容的 PDF 與 PPTX 測試。真實文件的準確率仍待[獨立人工標註](docs/REPORT_LABELS.zh-TW.md)。
 
 ## 檢查項目
@@ -126,7 +126,7 @@ score = 100 · Σ(wᵢ · cᵢ · fᵢ) / Σ(wᵢ · cᵢ)
 ## 使用方式
 
 - **命令列。** `hulansiao check <目標>`，可搭配 `-f html,json,md,png`、`-o 目錄`、`--card portrait`、`--offline`、`--timeout 秒數`、`--llm 供應商`、`--model 模型` 與 `--browser-profile 目錄`。另有 `history list|show|delete`、`cache purge`、`registry list|show|verify`、`doctor` 與 `mock-upstream`。結束碼：0 已稽核、2 輸入錯誤、3 設定錯誤、4 網路錯誤、5 逾時、6 缺少選用相依套件、130 已取消。
-- **網頁版。** `hulansiao serve`（127.0.0.1:8790）：拖放檔案，或貼上網址、DOI、文字，即時看稽核進度。路徑若是 http(s) 網址，就會被當成目標，所以 `http://127.0.0.1:8790/https://example.com/post` 會稽核該頁面。可在瀏覽器中使用自己的 LLM 金鑰，用 **追問這個漏洞（Interrogate this flaw）** 針對單一發現詢問模型，並瀏覽已儲存的報告。
+- **網頁版。** `hulansiao serve`（127.0.0.1:8790）：拖放檔案，或貼上網址、DOI、文字，即時看稽核進度。路徑若是 http(s) 網址，就會被當成目標，所以 `http://127.0.0.1:8790/https://example.com/post` 會預填該網址。啟用 AI 時，先閱讀資料傳送提示，再按查核按鈕。可在瀏覽器中使用自己的 LLM 金鑰，用 **追問這個漏洞（Interrogate this flaw）** 針對單一發現詢問模型，並瀏覽已儲存的報告。
 - **MCP 伺服器。** `hulansiao mcp` 提供 `audit_target`、`diff_pptx_forensics`（PowerPoint 或 PDF 簡報）、`verify_citations`（論文）與 `trace_repo_claims` 四個工具。
 
   ```sh

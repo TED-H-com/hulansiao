@@ -186,7 +186,9 @@ that terminates the process directly), git can keep running.
 - **Web app** (`web.app`): REST endpoints under `/api`, progress over Server-Sent Events and
   WebSocket, a bounded pool of background jobs, and a static UI. A path that is itself an
   http(s) URL is treated as a target, so `http://127.0.0.1:8790/https://example.com/post`
-  audits that URL; any other unknown path answers 404. The UI keeps a bring-your-own-key
+  pre-fills that URL. When a provider is active, starting the audit requires a click.
+  If the server policy cannot be loaded, the UI blocks submission. Other unknown paths
+  return 404. The UI keeps a bring-your-own-key
   setting in the browser's local storage and sends it in request headers with each audit; the
   server uses it for that request only, always with the configured provider URL. The
   "Interrogate this flaw" drawer streams a model's answer to a question about one finding, and

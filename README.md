@@ -100,6 +100,7 @@ The steps above install the current preview. The older v0.1.0 tag predates these
   revenue or population statements against fixed public tables. Matching runs locally.
   Other opt-in searches can send text to third parties as described below.
 - The [excerpt Demo and local quota console](docs/DEMO.zh-TW.md) use a separate service.
+  Only an excerpt you submit goes to Gemini Flash-Lite. Each request runs two reviews.
   The public page disables AI requests when no gateway is configured.
 - On a second set of 20 synthetic reports, the first run caught **1 of 10 errors**.
   After tuning, 10 of 10 were caught with no alerts on the 10 controls. The earlier 200
@@ -182,7 +183,8 @@ JSON keeps the numeric fields for compatibility. Check `score.band` before using
   3 configuration, 4 network, 5 timeout, 6 missing optional dependency, 130 cancelled.
 - **Web app.** `hulansiao serve` (127.0.0.1:8790): drop a file or paste a URL, DOI or text, and
   watch the audit live. A path that is an http(s) URL is a target, so
-  `http://127.0.0.1:8790/https://example.com/post` audits that page. Bring your own LLM key in
+  `http://127.0.0.1:8790/https://example.com/post` fills in the URL. With AI enabled, read
+  the provider notice and click **Audit** to start. Bring your own LLM key in
   the browser, ask a model about one finding with **Interrogate this flaw**, and browse saved
   reports.
 - **MCP server.** `hulansiao mcp` gives agents four tools: `audit_target`,
