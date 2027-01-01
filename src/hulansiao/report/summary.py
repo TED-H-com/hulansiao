@@ -51,6 +51,8 @@ def summarize(report: AuditReport, *, max_findings: int = MAX_FINDINGS) -> dict[
             for f in report.score.floors
         ],
         "findings": [_finding(f) for f in shown],
+        "verifications": [_finding(f) for f in report.verifications[:max_findings]],
+        "omitted_verifications": max(0, len(report.verifications) - max_findings),
         "omitted_findings": len(report.findings) - len(shown),
         "notices": list(report.notices),
     }

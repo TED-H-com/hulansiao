@@ -17,6 +17,7 @@ const I18N = {
     dl_html: "HTML report", dl_json: "JSON", dl_md: "Markdown", dl_png: "Share card", dl_png_portrait: "Portrait card",
     claim: "Claim", evidence: "Evidence", raw_trace: "Raw trace", open: "Open",
     nothing: "Paste something or drop a file first.",
+    verified_math: "Arithmetic matches the printed figures",
     no_findings: "These checks produced no findings. Review the coverage above before relying on the claims.",
     findings_n: (n) => `${n} finding${n === 1 ? "" : "s"}`,
     floor: (rule, value) => `Veto floor ${rule}: score lifted to at least ${value}`,
@@ -90,6 +91,7 @@ const I18N = {
     dl_html: "HTML 報告", dl_json: "JSON", dl_md: "Markdown", dl_png: "分享卡", dl_png_portrait: "直式分享卡",
     claim: "主張", evidence: "證據", raw_trace: "原始追蹤", open: "開啟",
     nothing: "請先貼上內容或拖入檔案。",
+    verified_math: "算式相符，原始資料仍需核實",
     no_findings: "這次檢查沒有產生可列入報告的發現。文件中的說法仍待查證，請先確認上方的檢查範圍。",
     findings_n: (n) => `${n} 個發現`,
     floor: (rule, value) => `否決下限 ${rule}：分數至少 ${value}`,
@@ -629,6 +631,14 @@ function renderReport(view, links) {
   $("dl-png-portrait").href = `${links.png}?layout=portrait`;
   $("notices").replaceChildren(...view.notices.map((n) => el("p", { class: "notice", text: n })));
   const cards = view.findings.map((finding) => card(finding, links));
+  if (view.verifications?.length) {
+    const details = document.createElement("details");
+    details.append(el("summary", { text: t("verified_math") + " (" + view.verifications.length + ")" }));
+    for (const item of view.verifications) {
+      details.append(el("p", { text: item.evidence.map(e => e.where).join(", ") + " · " + item.claim + " · " + item.explanation }));
+    }
+    cards.push(details);
+  }
   $("cards").replaceChildren(...(cards.length ? cards : [el("p", { class: "notice", text: t("no_findings") })]));
   $("result").hidden = false;
 }

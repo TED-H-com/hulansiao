@@ -46,6 +46,7 @@ def assemble_report(
     labels: Sequence[ReportLabel],
     started_at: datetime,
     finished_at: datetime,
+    verifications: Sequence[Finding] = (),
     stages: Sequence[StageRecord] = (),
     media: Sequence[MediaItem] = (),
     notices: Sequence[str] = (),
@@ -53,10 +54,19 @@ def assemble_report(
     size: int | None = None,
 ) -> AuditReport:
     label_list = list(dict.fromkeys(labels))
-    score = compute_score(findings, label_list)
+    score = compute_score([*findings, *verifications], label_list)
+    if verifications:
+        notices = [
+            *notices,
+            (
+                f"{len(verifications)} arithmetic checks agree with the figures as printed. "
+                "This does not establish that the source figures are true. The score covers "
+                "recorded checks only."
+            ),
+        ]
     if score.band is ScoreBand.INSUFFICIENT and ReportLabel.INSUFFICIENT_EVIDENCE not in label_list:
         label_list.append(ReportLabel.INSUFFICIENT_EVIDENCE)
-    if findings and all(f.basis is Basis.PROBABILISTIC for f in findings):
+    if findings and not verifications and all(f.basis is Basis.PROBABILISTIC for f in findings):
         notices = [
             *notices,
             (
@@ -75,6 +85,7 @@ def assemble_report(
         finished_at=finished_at,
         score=score,
         findings=rank_findings(findings, score),
+        verifications=tuple(verifications),
         labels=tuple(label_list),
         stages=tuple(stages),
         media=tuple(media),

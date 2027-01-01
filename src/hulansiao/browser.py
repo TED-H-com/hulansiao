@@ -125,6 +125,7 @@ def _audit(
         title=result.title,
         findings=result.findings,
         labels=result.labels,
+        verifications=result.verifications,
         started_at=started,
         finished_at=clock.now(),
         stages=stages,

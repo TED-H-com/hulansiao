@@ -85,9 +85,13 @@ def render_markdown(report: AuditReport) -> str:
         lines.append("")
     lines.extend(["## Findings", ""])
     if not report.findings:
-        lines.extend([NO_FINDINGS, ""])
+        lines.extend(["No discrepancies flagged." if report.verifications else NO_FINDINGS, ""])
     for number, finding in enumerate(report.findings, start=1):
         lines.extend(_finding(number, finding))
+    if report.verifications:
+        lines.extend(["## Arithmetic checked · 算式相符", ""])
+        for number, verification in enumerate(report.verifications, start=1):
+            lines.extend(_finding(number, verification))
     if report.stages:
         lines.extend(["## Stages", "", "| Stage | Status | ms | Detail |", "|---|---|---|---|"])
         lines.extend(

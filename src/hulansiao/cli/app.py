@@ -164,6 +164,10 @@ def print_summary(report: AuditReport, written: list[Path]) -> None:
         f"[bold]{shown(report.title)}[/bold]\nHulan Score [bold]{score}[/bold]"
         f" · {band_en} ({band_zh}) · {counted(count, 'finding')}"
     )
+    if report.verifications:
+        out_console.print(f"Arithmetic checked · 算式相符 {len(report.verifications)}")
+        for check in report.verifications[:SUMMARY_ROWS]:
+            out_console.print(shown(f"{short_citation(check.evidence[0])}  {check.explanation}"))
     if report.findings:
         table = Table(show_header=True, header_style="bold")
         table.add_column("Severity")

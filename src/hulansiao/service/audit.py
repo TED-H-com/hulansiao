@@ -295,6 +295,7 @@ class AuditService:
             title=result.title,
             findings=dedupe([*result.findings, *second.findings]),
             labels=result.labels,
+            verifications=result.verifications,
             started_at=started_at,
             finished_at=self.clock.now(),
             stages=records,

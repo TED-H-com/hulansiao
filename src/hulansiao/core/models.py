@@ -412,6 +412,8 @@ class AuditReport(Frozen):
     finished_at: datetime
     score: HulanScore
     findings: tuple[Finding, ...]
+    #: Successful arithmetic checks are evidence about the equation only.
+    verifications: tuple[Finding, ...] = ()
     labels: tuple[ReportLabel, ...] = ()
     stages: tuple[StageRecord, ...] = ()
     media: tuple[MediaItem, ...] = ()
@@ -419,11 +421,17 @@ class AuditReport(Frozen):
 
     @model_validator(mode="after")
     def _unique_ids(self) -> AuditReport:
-        ids = [f.id for f in self.findings]
+        if any(
+            v.verdict is not Verdict.VERIFIED or v.basis is not Basis.DETERMINISTIC
+            for v in self.verifications
+        ):
+            raise ValueError("equation verifications require deterministic, verified evidence")
+        items = (*self.findings, *self.verifications)
+        ids = [f.id for f in items]
         if len(ids) != len(set(ids)):
             raise ValueError("finding ids must be unique within a report")
         media_ids = {m.id for m in self.media}
-        for finding in self.findings:
+        for finding in items:
             for anchor in finding.evidence:
                 if (
                     isinstance(anchor, ImageRegionAnchor)

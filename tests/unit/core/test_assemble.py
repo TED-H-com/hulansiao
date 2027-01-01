@@ -235,3 +235,39 @@ def test_only_probabilistic_findings_carry_an_interpretation_notice() -> None:
     assert report.score.value == 90
     assert report.score.floors == ()
     assert any(n.startswith("All findings are probabilistic") for n in report.notices)
+
+
+@pytest.mark.parametrize(("wrong", "expected"), [(0, 0), (1, 9), (10, 90)])
+def test_verified_equations_count_towards_audited_mass(wrong: int, expected: int) -> None:
+    from hulansiao.report.html import render_html
+    from hulansiao.report.markdown import render_markdown
+    from hulansiao.report.summary import summarize
+    from hulansiao.web.view import report_view
+
+    errors = [
+        _finding(0.9, key=str(i), verdict=Verdict.INTERNAL_CONTRADICTION) for i in range(wrong)
+    ]
+    correct = [_finding(0.9, key=str(i), verdict=Verdict.VERIFIED) for i in range(wrong, 10)]
+    report = assemble_report(
+        target=route(URL),
+        engine=EngineId.SOCIAL,
+        title="Figures",
+        findings=errors,
+        verifications=correct,
+        labels=[],
+        started_at=CLOCK.now(),
+        finished_at=CLOCK.now(),
+    )
+    assert report.score.value == expected
+    assert len(report.score.contributions) == 10
+    assert len(report.findings) == wrong
+    assert report.verifications == tuple(correct)
+    for view in (summarize(report), report_view(report)):
+        rows = view["verifications"]
+        assert isinstance(rows, list)
+        assert len(rows) == 10 - wrong
+    for body in (render_html(report), render_markdown(report)):
+        assert ("算式相符" in body) == bool(correct)
+    if errors:
+        with pytest.raises(ValueError, match="verified evidence"):
+            type(report).model_validate({**report.model_dump(), "verifications": errors})

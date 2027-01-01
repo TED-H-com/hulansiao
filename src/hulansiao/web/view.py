@@ -84,5 +84,6 @@ def report_view(report: AuditReport) -> dict[str, JsonValue]:
             {"name": s.name, "status": s.status.value, "ms": s.duration_ms, "detail": s.detail}
             for s in report.stages
         ],
+        "verifications": [_finding_view(f, media) for f in report.verifications],
         "findings": [_finding_view(f, media) for f in report.findings],
     }

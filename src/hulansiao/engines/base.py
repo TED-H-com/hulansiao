@@ -103,6 +103,7 @@ class EngineResult:
     target_size: int | None = None
     material: AuditMaterial | None = None
     review_skip_reason: str = ""
+    verifications: tuple[Finding, ...] = ()
 
 
 class Engine(Protocol):

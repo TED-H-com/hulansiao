@@ -192,9 +192,15 @@ def render_html(report: AuditReport) -> str:
         else ""
     )
     media = {m.id: m for m in report.media}
-    cards = "".join(_card(f, media) for f in report.findings) or (
-        f'<p class="notice">{NO_FINDINGS}</p>'
-    )
+    empty = "No discrepancies flagged." if report.verifications else NO_FINDINGS
+    cards = "".join(_card(f, media) for f in report.findings) or (f'<p class="notice">{empty}</p>')
+    verified = ""
+    if report.verifications:
+        rows = "".join(_card(f, media) for f in report.verifications)
+        verified = (
+            f"<section><details><summary>Arithmetic checked · 算式相符 "
+            f"({len(report.verifications)})</summary>{rows}</details></section>"
+        )
     notices = "".join(f'<p class="notice">{escape(n)}</p>' for n in report.notices)
     stages = "".join(
         f"<tr><td>{escape(s.name)}</td><td>{s.status.value}</td><td>{s.duration_ms:.0f}</td>"
@@ -218,6 +224,7 @@ def render_html(report: AuditReport) -> str:
         f'<ul class="counts">{count_pills}</ul>{floors}{labels}</div></section>'
         + (f'<section><h2 class="section">Notices</h2>{notices}</section>' if notices else "")
         + f'<section><h2 class="section">Findings 發現</h2>{cards}</section>'
+        + verified
         + (
             '<section><h2 class="section">Stages</h2><table><thead><tr><th>Stage</th>'
             f"<th>Status</th><th>ms</th><th>Detail</th></tr></thead><tbody>{stages}</tbody>"
