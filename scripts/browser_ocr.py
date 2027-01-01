@@ -76,7 +76,7 @@ def _verified_archive(package: _Archive, cache: Path) -> bytes:
         if hashlib.sha256(data).hexdigest() == package.sha256:
             return data
     with urllib.request.urlopen(package.url, timeout=60) as response:
-        data = response.read(_MAX_BYTES + 1)
+        data = bytes(response.read(_MAX_BYTES + 1))
     if len(data) > _MAX_BYTES or hashlib.sha256(data).hexdigest() != package.sha256:
         raise ValueError(f"OCR package failed integrity check: {package.package}")
     with tempfile.TemporaryDirectory(dir=cache) as work:

@@ -152,7 +152,7 @@ PYODIDE: Final = PyodideRelease(
         "python_stdlib.zip": "2bd3394a145bfbbe5bbc9d9d6ab9136abbb986c6fef6c142b3a2962227aa5c28",
         LOCK_FILE: "5dc2fc119108bc148c7457dc86e7675b5c87e1cafd420b9c34c1eaef7b36c010",
     },
-    packages=("micropip", "pydantic", "lxml"),
+    packages=("micropip", "pydantic", "lxml", "pyyaml"),
 )
 
 #: Pure-Python dependencies of the deck engine that the Pyodide distribution lacks. Their
@@ -598,6 +598,11 @@ def build(
     if bench_runs:
         write_perf(out, runs=bench_runs, warmup=bench_warmup)
     if browser_checker:
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from scripts.browser_ocr import write_ocr_assets
+
+        write_ocr_assets(out)
         pypi = pypi_artifacts(PYPI_WHEELS, (ROOT / "uv.lock").read_text(encoding="utf-8"))
         manifest = write_browser_checker(out, pyodide_dir=pyodide_dir, wheel=wheel, pypi=pypi)
         print(f"in-browser checker: {manifest['download_bytes']} bytes to download")
