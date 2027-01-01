@@ -21,9 +21,15 @@ from typing import Final, Literal
 
 from PIL import Image, ImageDraw, ImageFont
 
-from hulansiao.core.models import AuditReport, EvidenceAnchor, Finding
+from hulansiao.core.models import AuditReport, EvidenceAnchor, Finding, ScoreBand
 from hulansiao.report.anchors import short_citation
-from hulansiao.report.labels import BAND_COLORS, BAND_LABELS, SEVERITY_COLORS, SEVERITY_LABELS
+from hulansiao.report.labels import (
+    BAND_COLORS,
+    BAND_LABELS,
+    SEVERITY_COLORS,
+    SEVERITY_LABELS,
+    score_label,
+)
 
 Layout = Literal["landscape", "portrait"]
 CARD_SIZES: Final[dict[Layout, tuple[int, int]]] = {
@@ -365,16 +371,17 @@ def render_card(
     else:
         cx, cy = width - pad - radius, pad + 40 + radius
     draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius), fill=PANEL)
-    draw.arc(
-        (cx - radius, cy - radius, cx + radius, cy + radius),
-        start=-90,
-        end=-90 + 360 * max(0.0, min(100.0, report.score.value)) / 100,
-        fill=_hex(band_color),
-        width=16,
-    )
+    if report.score.band is not ScoreBand.INSUFFICIENT:
+        draw.arc(
+            (cx - radius, cy - radius, cx + radius, cy + radius),
+            start=-90,
+            end=-90 + 360 * max(0.0, min(100.0, report.score.value)) / 100,
+            fill=_hex(band_color),
+            width=16,
+        )
     draw.text(
         (cx, cy - 18),
-        f"{report.score.value:.0f}",
+        score_label(report.score.value, report.score.band),
         font=_font(spec, 96 if portrait else 88),
         fill=_hex(band_color),
         anchor="mm",

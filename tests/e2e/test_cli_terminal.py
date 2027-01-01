@@ -15,10 +15,11 @@ import sys
 from pathlib import Path
 
 from hulansiao.cli.terminal import json_text
-from hulansiao.core.models import AuditReport
+from hulansiao.core.models import AuditReport, ScoreBand
 from hulansiao.core.text import counted
 from hulansiao.report.labels import BAND_LABELS
 from hulansiao_testkit.decks import build_deck, numbered
+from hulansiao_testkit.news import news_page
 from hulansiao_testkit.server import isolated_env
 
 ESC = "\x1b"
@@ -64,9 +65,9 @@ def _inert(output: bytes) -> str:
 
 def _score_line(report: AuditReport) -> str:
     band_en, band_zh = BAND_LABELS[report.score.band]
+    value = "—" if report.score.band is ScoreBand.INSUFFICIENT else f"{report.score.value:.0f}/100"
     return (
-        f"Hulan Score {report.score.value:.0f}/100 · {band_en} ({band_zh}) · "
-        f"{counted(len(report.findings), 'finding')}"
+        f"Hulan Score {value} · {band_en} ({band_zh}) · {counted(len(report.findings), 'finding')}"
     )
 
 
@@ -138,3 +139,23 @@ def test_json_on_stdout_escapes_what_a_terminal_would_obey() -> None:
     assert json.loads(text) == data
     assert "紮實" in text
     assert json.loads(json_text(data, ensure_ascii=True)) == data
+
+
+def test_notices_are_visible_and_inert_and_insufficient_is_unscored(tmp_path: Path) -> None:
+    page = news_page(
+        "Quillmere Bakery opens",
+        ["Quillmere Bakery opens today in the harbour district."],
+        head=f'<meta name="author" content="[bold]Quillmere[/bold]{BIDI}">',
+    )
+    (tmp_path / "report.html").write_text(page, encoding="utf-8")
+    result = _run("check", "report.html", "-f", "json", "-o", "out", cwd=tmp_path)
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+    assert "Hulan Score — · Insufficient evidence (證據不足)" in _inert(result.stdout)
+    assert "byline [bold]Quillmere[/bold]\ufffdtxt.exe\ufffd" in _inert(result.stderr)
+    listed = _run("history", "list", cwd=tmp_path)
+    assert "—" in _inert(listed.stdout)
+    assert "Insufficient evidence" in _inert(listed.stdout)
+    raw = _run("history", "list", "--json", cwd=tmp_path)
+    [row] = json.loads(_inert(raw.stdout))
+    assert row["band"] == "INSUFFICIENT"
+    assert row["score"] == 0

@@ -522,14 +522,20 @@ async function openReport(job) {
   finish();
 }
 
+function scoreLabel(report, lang) {
+  const band = report.band_label[lang];
+  return report.band === "INSUFFICIENT" ? band : `${Math.round(report.score)} · ${band}`;
+}
+
 function gauge(score, color) {
-  const shown = Math.max(0, Math.min(100, score));
   const root = svg("svg", { viewBox: "0 0 120 74", "aria-hidden": "true" });
   const arc = "M10 64 A50 50 0 0 1 110 64";
   root.append(svg("path", { d: arc, fill: "none", stroke: "#cbd5e1", "stroke-width": 12, "stroke-linecap": "round", pathLength: 100 }));
-  root.append(svg("path", { d: arc, fill: "none", stroke: color, "stroke-width": 12, "stroke-linecap": "round", pathLength: 100, "stroke-dasharray": `${shown.toFixed(1)} 100` }));
+  if (score !== null) {
+    root.append(svg("path", { d: arc, fill: "none", stroke: color, "stroke-width": 12, "stroke-linecap": "round", pathLength: 100, "stroke-dasharray": `${score.toFixed(1)} 100` }));
+  }
   const value = svg("text", { x: 60, y: 58, "text-anchor": "middle", "font-size": 26, "font-weight": 700, fill: color });
-  value.textContent = shown.toFixed(0);
+  value.textContent = score === null ? "—" : score.toFixed(0);
   const label = svg("text", { x: 60, y: 72, "text-anchor": "middle", "font-size": 8, fill: "currentColor" });
   label.textContent = "Hulan Score 唬爛指數";
   root.append(value, label);
@@ -600,8 +606,9 @@ function card(finding, links) {
 function renderReport(view, links) {
   state.shown = { view, links };
   const lang = state.lang === "zh" ? 1 : 0;
-  $("gauge").replaceChildren(gauge(view.score, view.band_color));
-  $("gauge").setAttribute("aria-label", `Hulan Score ${Math.round(view.score)} / 100`);
+  const score = view.band === "INSUFFICIENT" ? null : view.score;
+  $("gauge").replaceChildren(gauge(score, view.band_color));
+  $("gauge").setAttribute("aria-label", score === null ? view.band_label[lang] : `Hulan Score ${Math.round(score)} / 100`);
   $("result-title").textContent = view.title;
   $("result-meta").textContent = `${view.target} · ${view.engine} · ${view.finished_at.slice(0, 16).replace("T", " ")} UTC · ${t("findings_n")(view.findings.length)}`;
   $("result-band").textContent = `${view.band_label[0]} · ${view.band_label[1]}`;
@@ -614,7 +621,7 @@ function renderReport(view, links) {
       return el("li", {}, pill(`${sample.severity_label[lang]} ${n}`, sample.severity_color));
     }),
   );
-  $("result-floors").textContent = view.floors.map((f) => t("floor")(f.rule, Math.round(f.floor))).join(" · ");
+  $("result-floors").textContent = score === null ? "" : view.floors.map((f) => t("floor")(f.rule, Math.round(f.floor))).join(" · ");
   $("dl-html").href = links.html;
   $("dl-json").href = links.json;
   $("dl-md").href = links.md;
@@ -782,7 +789,7 @@ async function refreshSession() {
     const lang = state.lang === "zh" ? 1 : 0;
     const items = data.audits.map((job) => {
       const label = job.score !== undefined
-        ? `${Math.round(job.score)} · ${job.band_label[lang]}`
+        ? scoreLabel(job, lang)
         : t(job.status) || job.status;
       const li = el("li", {}, el("span", { text: `${job.display} — ${label}` }));
       if (job.status === "done") {
@@ -815,7 +822,7 @@ function savedError(message) {
 function savedRow(report) {
   const lang = state.lang === "zh" ? 1 : 0;
   const when = report.finished_at.slice(0, 16).replace("T", " ");
-  const facts = `${Math.round(report.score)} · ${report.band_label[lang]} · ${t("findings_n")(report.finding_count)} · ${when} UTC`;
+  const facts = `${scoreLabel(report, lang)} · ${t("findings_n")(report.finding_count)} · ${when} UTC`;
   const open = el("button", { type: "button", class: "ghost", text: t("open") });
   const remove = el("button", { type: "button", class: "ghost", text: t("delete") });
   const actions = el("span", { class: "row-actions" }, open, remove);

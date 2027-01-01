@@ -56,6 +56,18 @@ def test_card_without_cjk_font_still_renders_and_says_why(
     assert any("CJK font" in notice for notice in result.notices)
 
 
+def test_insufficient_card_does_not_reveal_the_score_in_the_badge_or_arc(
+    report: AuditReport,
+) -> None:
+    def render(value: float) -> bytes:
+        score = report.score.model_copy(
+            update={"value": value, "raw": value, "band": ScoreBand.INSUFFICIENT}
+        )
+        return card.render_card(report.model_copy(update={"score": score})).png
+
+    assert render(0) == render(90)
+
+
 def test_font_override_and_glyph_check(tmp_path: Path) -> None:
     found = card.find_font()
     if found is None:

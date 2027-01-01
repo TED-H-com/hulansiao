@@ -24,7 +24,7 @@ from hulansiao.core.text import counted
 from hulansiao.report import files as report_files
 from hulansiao.report.anchors import short_citation
 from hulansiao.report.card import Layout
-from hulansiao.report.labels import BAND_LABELS, SEVERITY_LABELS
+from hulansiao.report.labels import BAND_LABELS, SEVERITY_LABELS, score_label
 from hulansiao.service.compose import open_runtime, open_store
 from hulansiao.service.config import (
     Settings,
@@ -158,10 +158,11 @@ def parse_layout(value: str) -> Layout:
 
 def print_summary(report: AuditReport, written: list[Path]) -> None:
     band_en, band_zh = BAND_LABELS[report.score.band]
+    score = score_label(report.score.value, report.score.band, scale=True)
     count = len(report.findings)
     out_console.print(
-        f"[bold]{shown(report.title)}[/bold]\nHulan Score [bold]{report.score.value:.0f}[/bold]"
-        f"/100 · {band_en} ({band_zh}) · {counted(count, 'finding')}"
+        f"[bold]{shown(report.title)}[/bold]\nHulan Score [bold]{score}[/bold]"
+        f" · {band_en} ({band_zh}) · {counted(count, 'finding')}"
     )
     if report.findings:
         table = Table(show_header=True, header_style="bold")
@@ -287,7 +288,7 @@ def deliver(
     except InputError as exc:
         fail(not_written(exc, report.id if saved else None))
     if not quiet:
-        for notice in notices:
+        for notice in dict.fromkeys((*report.notices, *notices)):
             err_console.print(f"[yellow]note[/yellow]: {shown(notice)}")
         print_summary(report, written)
 
@@ -485,7 +486,7 @@ def history_list(
             shown(summary.id),
             summary.created_at.strftime("%Y-%m-%d %H:%M"),
             shown(summary.display_name),
-            f"{summary.score:.0f}",
+            score_label(summary.score, summary.band),
             BAND_LABELS[summary.band][0],
             str(summary.finding_count),
         )

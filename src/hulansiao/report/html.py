@@ -9,8 +9,10 @@ from html import escape
 from hulansiao.core.models import (
     AuditReport,
     Finding,
+    HulanScore,
     ImageRegionAnchor,
     MediaItem,
+    ScoreBand,
     Severity,
 )
 from hulansiao.core.text import counted
@@ -18,9 +20,11 @@ from hulansiao.report.anchors import describe, quote_of
 from hulansiao.report.labels import (
     BAND_COLORS,
     BAND_LABELS,
+    NO_FINDINGS,
     SEVERITY_COLORS,
     SEVERITY_LABELS,
     VERDICT_LABELS,
+    score_label,
 )
 
 CSP = (
@@ -86,16 +90,23 @@ footer{margin-top:28px;color:var(--muted);font-size:.85rem}
 """
 
 
-def _gauge(value: float, color: str) -> str:
-    shown = max(0.0, min(100.0, value))
+def _gauge(score: HulanScore, color: str) -> str:
+    shown = score_label(score.value, score.band)
+    description = BAND_LABELS[score.band][0]
+    arc = ""
+    if score.band is not ScoreBand.INSUFFICIENT:
+        description = f"{shown} of 100"
+        arc = (
+            f'<path d="M10 64 A50 50 0 0 1 110 64" fill="none" stroke="{color}" stroke-width="12" '
+            f'stroke-linecap="round" pathLength="100" stroke-dasharray="{score.value:.1f} 100"/>'
+        )
     return (
         '<svg class="gauge" viewBox="0 0 120 74" width="200" role="img" '
-        f'aria-label="Hulan Score {shown:.0f} of 100">'
+        f'aria-label="Hulan Score {description}">'
         '<path d="M10 64 A50 50 0 0 1 110 64" fill="none" stroke="#cbd5e1" stroke-width="12" '
         'stroke-linecap="round" pathLength="100"/>'
-        f'<path d="M10 64 A50 50 0 0 1 110 64" fill="none" stroke="{color}" stroke-width="12" '
-        f'stroke-linecap="round" pathLength="100" stroke-dasharray="{shown:.1f} 100"/>'
-        f'<text x="60" y="58" text-anchor="middle" font-size="26" fill="{color}">{shown:.0f}</text>'
+        f"{arc}"
+        f'<text x="60" y="58" text-anchor="middle" font-size="26" fill="{color}">{shown}</text>'
         '<text x="60" y="72" text-anchor="middle" font-size="8" fill="currentColor">'
         "Hulan Score 唬爛指數</text></svg>"
     )
@@ -166,11 +177,15 @@ def render_html(report: AuditReport) -> str:
         for s in (Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO)
         if counts[s]
     )
-    floors = "".join(
-        f'<p class="labels">Veto floor {escape(f.rule.value)}: score lifted to at least '
-        f"{f.floor:.0f} by {escape(', '.join(f.triggered_by))}</p>"
-        for f in report.score.floors
-    )
+    tally = counted(len(report.findings), "finding")
+    floors = ""
+    if report.score.band is not ScoreBand.INSUFFICIENT:
+        tally += f" · raw score {report.score.raw:.1f}"
+        floors = "".join(
+            f'<p class="labels">Veto floor {escape(f.rule.value)}: score lifted to at least '
+            f"{f.floor:.0f} by {escape(', '.join(f.triggered_by))}</p>"
+            for f in report.score.floors
+        )
     labels = (
         f'<p class="labels">Labels: {escape(", ".join(label.value for label in report.labels))}</p>'
         if report.labels
@@ -178,7 +193,7 @@ def render_html(report: AuditReport) -> str:
     )
     media = {m.id: m for m in report.media}
     cards = "".join(_card(f, media) for f in report.findings) or (
-        '<p class="notice">No findings: nothing in this target could be checked or flagged.</p>'
+        f'<p class="notice">{NO_FINDINGS}</p>'
     )
     notices = "".join(f'<p class="notice">{escape(n)}</p>' for n in report.notices)
     stages = "".join(
@@ -187,7 +202,6 @@ def render_html(report: AuditReport) -> str:
         for s in report.stages
     )
     sha = f" · SHA-256 {escape(report.target.sha256[:16])}…" if report.target.sha256 else ""
-    tally = counted(len(report.findings), "finding")
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -198,9 +212,9 @@ def render_html(report: AuditReport) -> str:
         f"<h1>{escape(report.title)}</h1>"
         f'<p class="meta">{escape(report.target.display_name)} · {report.engine.value} · '
         f"{report.finished_at:%Y-%m-%d %H:%M} UTC{sha}</p>"
-        f'<section class="summary">{_gauge(report.score.value, color)}<div>'
+        f'<section class="summary">{_gauge(report.score, color)}<div>'
         f'<p class="band" style="color:{color}">{escape(band_en)} · {escape(band_zh)}</p>'
-        f'<p class="labels">{tally} · raw score {report.score.raw:.1f}</p>'
+        f'<p class="labels">{tally}</p>'
         f'<ul class="counts">{count_pills}</ul>{floors}{labels}</div></section>'
         + (f'<section><h2 class="section">Notices</h2>{notices}</section>' if notices else "")
         + f'<section><h2 class="section">Findings 發現</h2>{cards}</section>'

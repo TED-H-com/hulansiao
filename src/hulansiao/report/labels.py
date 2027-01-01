@@ -6,6 +6,8 @@ from typing import Final
 
 from hulansiao.core.models import ScoreBand, Severity, Verdict
 
+NO_FINDINGS: Final = "No issues were flagged. Review the notices to see which checks could run."
+
 BAND_LABELS: Final[dict[ScoreBand, tuple[str, str]]] = {
     ScoreBand.INSUFFICIENT: ("Insufficient evidence", "證據不足"),
     ScoreBand.SOLID: ("Solid", "紮實"),
@@ -48,3 +50,10 @@ SEVERITY_COLORS: Final[dict[Severity, str]] = {
     Severity.LOW: "#4b5563",
     Severity.INFO: "#15803d",
 }
+
+
+def score_label(value: float, band: ScoreBand, *, scale: bool = False) -> str:
+    """Keep the raw result in JSON, but only present a score with enough evidence."""
+    if band is ScoreBand.INSUFFICIENT:
+        return "—"
+    return f"{value:.0f}/100" if scale else f"{value:.0f}"

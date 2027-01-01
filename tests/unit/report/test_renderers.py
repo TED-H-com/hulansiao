@@ -17,6 +17,7 @@ from hulansiao.core.models import (
     FileLinesAnchor,
     ImageRegionAnchor,
     RegistryAnchor,
+    ScoreBand,
     SlideAnchor,
     TableCellAnchor,
     TextSpanAnchor,
@@ -66,6 +67,24 @@ def test_markdown_lists_score_findings_and_evidence(report: AuditReport) -> None
     assert "### 1. [Critical 致命] Printed page numbers jump 15 → 20" in md
     assert "Slide 16 (printed “20”)" in md
     assert "| Labels |" not in md or "FINANCIAL_DECK" not in md
+
+
+@pytest.mark.parametrize("value", [0.0, 90.0])
+def test_insufficient_evidence_hides_even_a_high_raw_score(
+    report: AuditReport, value: float
+) -> None:
+    score = report.score.model_copy(
+        update={"band": ScoreBand.INSUFFICIENT, "value": value, "raw": value}
+    )
+    report = report.model_copy(update={"score": score})
+    html, md = render_html(report), render_markdown(report)
+    assert 'aria-label="Hulan Score Insufficient evidence"' in html
+    assert ">—</text>" in html
+    assert "stroke-dasharray" not in html
+    assert "**Hulan Score — · Insufficient evidence (證據不足)**" in md
+    for rendered in (html, md):
+        assert "raw score" not in rendered.lower()
+        assert f"{value:.0f}/100" not in rendered
 
 
 def _view(markdown: str) -> list[Token]:

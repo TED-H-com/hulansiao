@@ -217,3 +217,21 @@ def test_url_http_error(tmp_path: Path) -> None:
     ctx = EngineContext(workdir=tmp_path, clock=CLOCK, fetcher=_FakeFetcher(404, b"missing"))
     with pytest.raises(UpstreamError, match="HTTP 404"):
         read_target_bytes(route(URL), ctx)
+
+
+def test_only_probabilistic_findings_carry_an_interpretation_notice() -> None:
+    finding = _finding(0.6, verdict=Verdict.INTERNAL_CONTRADICTION).model_copy(
+        update={"basis": Basis.PROBABILISTIC}
+    )
+    report = assemble_report(
+        target=route("Sales tripled last year"),
+        engine=EngineId.SOCIAL,
+        title="Annual sales",
+        findings=[finding],
+        labels=[],
+        started_at=CLOCK.now(),
+        finished_at=CLOCK.now(),
+    )
+    assert report.score.value == 90
+    assert report.score.floors == ()
+    assert any(n.startswith("All findings are probabilistic") for n in report.notices)

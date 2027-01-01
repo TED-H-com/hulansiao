@@ -132,6 +132,29 @@ def test_drop_and_paste_attach_files(browser: Browser, server: RunningServer) ->
     assert [p for p in problems if "status of 4" not in p and "status of 5" not in p] == []
 
 
+def test_insufficient_evidence_hides_the_score_in_results_and_history(
+    browser: Browser, server: RunningServer, tmp_path: Path
+) -> None:
+    deck = tmp_path / "plain.pptx"
+    deck.write_bytes(build_deck(numbered(3), title="Quillmere Bakery"))
+    page, problems = open_page(browser, f"{server.base_url}/", 390, 844)
+    page.set_input_files("#file", str(deck))
+    page.click("#submit")
+    expect(page.locator("#result")).to_be_visible(timeout=60_000)
+    expect(page.locator("#gauge")).to_have_attribute("aria-label", "Insufficient evidence")
+    expect(page.locator("#gauge svg text").first).to_have_text("—")
+    expect(page.locator("#gauge [stroke-dasharray]")).to_have_count(0)
+    for panel in ("session-list", "saved-list"):
+        row = page.locator(f"#{panel} li").filter(has_text="plain.pptx")
+        expect(row).to_contain_text("Insufficient evidence")
+        expect(row).not_to_contain_text("0 · Insufficient evidence")
+    page.click("#lang-toggle")
+    expect(page.locator("#gauge")).to_have_attribute("aria-label", "證據不足")
+    assert_no_horizontal_overflow(page, 390)
+    assert problems == []
+    page.close()
+
+
 def test_empty_submit_explains_what_to_do(browser: Browser, server: RunningServer) -> None:
     page, problems = open_page(browser, f"{server.base_url}/", 390, 844)
     page.click("#submit")

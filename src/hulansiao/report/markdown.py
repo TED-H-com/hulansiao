@@ -11,9 +11,15 @@ from __future__ import annotations
 import re
 from typing import Final
 
-from hulansiao.core.models import AuditReport, Finding
+from hulansiao.core.models import AuditReport, Finding, ScoreBand
 from hulansiao.report.anchors import describe, quote_of
-from hulansiao.report.labels import BAND_LABELS, SEVERITY_LABELS, VERDICT_LABELS
+from hulansiao.report.labels import (
+    BAND_LABELS,
+    NO_FINDINGS,
+    SEVERITY_LABELS,
+    VERDICT_LABELS,
+    score_label,
+)
 
 #: Anywhere in a line: backslash escapes, code, emphasis and strikethrough, links and images, raw
 #: HTML and autolinks, table cells; `_` unless inside a word (where it cannot emphasise, so file
@@ -48,17 +54,17 @@ def _quote_block(text: str) -> list[str]:
 
 def render_markdown(report: AuditReport) -> str:
     band_en, band_zh = BAND_LABELS[report.score.band]
+    score = score_label(report.score.value, report.score.band, scale=True)
     lines = [
         f"# hulansiao report: {_inline(report.title)}",
         "",
-        f"**Hulan Score {report.score.value:.0f}/100 · {band_en} ({band_zh})**",
+        f"**Hulan Score {score} · {band_en} ({band_zh})**",
         "",
         "| | |",
         "|---|---|",
         f"| Target | {_inline(report.target.display_name)} ({report.target.kind.value}) |",
         f"| Engine | {report.engine.value} |",
         f"| Findings | {len(report.findings)} |",
-        f"| Raw score | {report.score.raw:.1f} |",
         f"| Audited | {report.finished_at:%Y-%m-%d %H:%M} UTC |",
         f"| Report id | {report.id} |",
     ]
@@ -66,10 +72,12 @@ def render_markdown(report: AuditReport) -> str:
         lines.append(f"| SHA-256 | `{report.target.sha256}` |")
     if report.labels:
         lines.append(f"| Labels | {', '.join(label.value for label in report.labels)} |")
-    lines.extend(
-        f"| Veto floor | {floor.rule.value} lifts the score to at least {floor.floor:.0f} |"
-        for floor in report.score.floors
-    )
+    if report.score.band is not ScoreBand.INSUFFICIENT:
+        lines.append(f"| Raw score | {report.score.raw:.1f} |")
+        lines.extend(
+            f"| Veto floor | {floor.rule.value} lifts the score to at least {floor.floor:.0f} |"
+            for floor in report.score.floors
+        )
     lines.append("")
     if report.notices:
         lines.extend(["## Notices", ""])
@@ -77,7 +85,7 @@ def render_markdown(report: AuditReport) -> str:
         lines.append("")
     lines.extend(["## Findings", ""])
     if not report.findings:
-        lines.extend(["No findings: nothing in this target could be checked or flagged.", ""])
+        lines.extend([NO_FINDINGS, ""])
     for number, finding in enumerate(report.findings, start=1):
         lines.extend(_finding(number, finding))
     if report.stages:
