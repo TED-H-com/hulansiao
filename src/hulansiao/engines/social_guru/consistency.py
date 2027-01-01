@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 
 from hulansiao.core.models import Basis, EngineId, Finding, ImpactTier, Verdict
+from hulansiao.core.text import Sentence
 from hulansiao.engines.base import make_finding
 from hulansiao.engines.news_forensics.article import BodySentence
 from hulansiao.engines.news_forensics.consistency import figure_conflicts
@@ -16,13 +18,31 @@ _CORRECTION = re.compile(
     re.IGNORECASE,
 )
 _MAX_FIGURES = 128
+# Keep wrapped company names, dates and forecast qualifiers with their amounts.
+# A printed percentage or currency amount can end a line without punctuation.
+_LINE_END = re.compile(
+    r"(?:[0-9０-９][ \t]{0,12}(?:[萬億]元?|元|[%％][)）]?)\.?|"
+    r"\[OCR (?:excerpt page [0-9]+|摘錄 第 [0-9]+ 頁)\])"
+    r"(?P<space>[ \t]*\r?\n[ \t]*|(?<=\.)[ \t]+(?=[㐀-鿿]))"
+)
+
+
+def _metric_units(sentences: list[Sentence]) -> Iterator[Sentence]:
+    for sentence in sentences:
+        start = 0
+        for match in _LINE_END.finditer(sentence.text):
+            end = match.start("space")
+            yield Sentence(sentence.text[start:end], sentence.start + start, sentence.start + end)
+            start = match.end()
+        if start < len(sentence.text):
+            yield Sentence(sentence.text[start:], sentence.start + start, sentence.end)
 
 
 def post_conflicts(view: PostView) -> list[Finding]:
     findings: list[Finding] = []
     for doc in view.docs:
         items: list[Located] = []
-        for index, sentence in enumerate(view.sentences(doc)):
+        for index, sentence in enumerate(_metric_units(view.sentences(doc))):
             if _CORRECTION.search(sentence.text):
                 continue
             # A post has no structured paragraphs. Use a sentence as the unit of comparison.
