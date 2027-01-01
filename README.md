@@ -91,7 +91,9 @@ The steps above install the current preview. The older v0.1.0 tag predates these
   Use `HULANSIAO_REQUIRE_REVIEW=1` to enforce this policy for the CLI, web service and MCP.
   A failed required review stops before export or history. Check `review_status` in JSON.
 - Check the inventory for unresolved statements, exact passages and readable pages.
-  A pasted post can flag two revenue figures and recompute explicit shares, totals and products.
+  A pasted post can flag conflicting revenue figures and recompute explicit shares, changes,
+  totals and products. English financial sentences can compare one current amount with two
+  stated baselines. The amounts must use the same currency and scale.
   The local web app supports uploads, streaming follow-ups, reading evidence and searching
   report passages. Scans can be transcribed locally with the OCR extra and reviewed before reuse.
 - Use `--official-data` or `HULANSIAO_OFFICIAL_DATA=1` to compare eligible Taiwan monthly
