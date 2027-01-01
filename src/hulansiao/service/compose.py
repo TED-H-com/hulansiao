@@ -127,6 +127,7 @@ def open_runtime(
             capturer=capturer,
         ),
         timeout_s=settings.audit_timeout_s,
+        require_review=settings.require_review,
         history=store if history else None,
     )
     return Runtime(service=service, store=store, fetcher=fetcher, llm=llm, store_error=store_error)

@@ -16,6 +16,7 @@ from hulansiao.report.anchors import describe, quote_of
 from hulansiao.report.labels import (
     BAND_LABELS,
     NO_FINDINGS,
+    REVIEW_LABELS,
     SEVERITY_LABELS,
     VERDICT_LABELS,
     score_label,
@@ -64,6 +65,7 @@ def render_markdown(report: AuditReport) -> str:
         "|---|---|",
         f"| Target | {_inline(report.target.display_name)} ({report.target.kind.value}) |",
         f"| Engine | {report.engine.value} |",
+        f"| Review | {REVIEW_LABELS[report.review_status]} |",
         f"| Findings | {len(report.findings)} |",
         f"| Audited | {report.finished_at:%Y-%m-%d %H:%M} UTC |",
         f"| Report id | {report.id} |",

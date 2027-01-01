@@ -39,6 +39,7 @@ def summarize(report: AuditReport, *, max_findings: int = MAX_FINDINGS) -> dict[
     return {
         "report_id": report.id,
         "title": report.title,
+        "review_status": report.review_status.value,
         "target": report.target.display_name,
         "engine": report.engine.value,
         "audited_at": report.finished_at.isoformat(),

@@ -17,6 +17,7 @@ from hulansiao.core.models import (
     ScoreBand,
     StageRecord,
     TargetInfo,
+    review_status,
 )
 from hulansiao.core.router import Target
 from hulansiao.core.scoring import compute_score, rank_findings
@@ -88,6 +89,7 @@ def assemble_report(
         verifications=tuple(verifications),
         labels=tuple(label_list),
         stages=tuple(stages),
+        review_status=review_status(tuple(stages)),
         media=tuple(media),
         notices=tuple(dict.fromkeys(notices)),
     )

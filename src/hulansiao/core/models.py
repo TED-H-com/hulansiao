@@ -392,6 +392,22 @@ class StageRecord(Frozen):
     keyed_review: bool = False
 
 
+class ReviewStatus(StrEnum):
+    PRELIMINARY = "PRELIMINARY"
+    DOUBLE_REVIEWED = "DOUBLE_REVIEWED"
+
+
+def review_status(stages: tuple[StageRecord, ...]) -> ReviewStatus:
+    """Only a complete, ordered pair of authenticated passes counts as double review."""
+    names = ("adversarial_llm", "adversarial_challenge")
+    pair = tuple(s for s in stages if s.name in names)
+    if tuple(s.name for s in pair) == names and all(
+        s.status is StageStatus.RAN and s.keyed_review for s in pair
+    ):
+        return ReviewStatus.DOUBLE_REVIEWED
+    return ReviewStatus.PRELIMINARY
+
+
 class MediaItem(Frozen):
     """An image the report can show with highlighted regions (data URI, base64)."""
 
@@ -418,11 +434,14 @@ class AuditReport(Frozen):
     verifications: tuple[Finding, ...] = ()
     labels: tuple[ReportLabel, ...] = ()
     stages: tuple[StageRecord, ...] = ()
+    review_status: ReviewStatus = ReviewStatus.PRELIMINARY
     media: tuple[MediaItem, ...] = ()
     notices: tuple[str, ...] = ()
 
     @model_validator(mode="after")
     def _unique_ids(self) -> AuditReport:
+        if self.review_status != review_status(self.stages):
+            raise ValueError("review status must match completed, keyed review stages")
         if any(
             v.verdict is not Verdict.VERIFIED or v.basis is not Basis.DETERMINISTIC
             for v in self.verifications

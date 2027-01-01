@@ -23,7 +23,7 @@ import respx
 import uvicorn
 from starlette.applications import Starlette
 
-from hulansiao.core.errors import AuditCancelledError
+from hulansiao.core.errors import AuditCancelledError, LLMError
 from hulansiao.core.limits import Limits
 from hulansiao.core.models import (
     AuditReport,
@@ -182,6 +182,7 @@ def test_every_provider_adds_validated_probabilistic_findings(
     (challenge,) = [r for r in report.stages if r.name == CHALLENGE_STAGE]
     assert challenge.status is StageStatus.RAN
     assert not challenge.keyed_review
+    assert report.review_status.value == "PRELIMINARY"
     assert record.detail.startswith(f"{provider} {DEFAULT_MODELS[provider]} as vc_due_diligence:")
     found = [f for f in report.findings if FindingTag.LLM_FINDING in f.tags]
     assert found
@@ -482,6 +483,9 @@ def test_real_adapters_require_two_successful_keyed_passes(
     assert stage(report).status == StageStatus.RAN
     (second,) = [s for s in report.stages if s.name == CHALLENGE_STAGE]
     assert second.keyed_review == (challenge != "error")
+    assert report.review_status.value == (
+        "DOUBLE_REVIEWED" if challenge != "error" else "PRELIMINARY"
+    )
     assert second.status == (StageStatus.FAILED if challenge == "error" else StageStatus.RAN)
     flagged = [f for f in report.findings if FindingTag.LLM_FINDING in f.tags]
     assert len(flagged) == (1 if challenge == "agrees" else 0)
@@ -503,3 +507,28 @@ def test_challenge_cannot_start_without_budget(
     assert second.status == StageStatus.SKIPPED
     assert not any(FindingTag.LLM_FINDING in f.tags for f in report.findings)
     assert any("No adversarial LLM challenge" in n for n in report.notices)
+
+
+def test_strict_service_rejects_second_pass_failure_before_history(
+    deck: Path, tmp_path: Path
+) -> None:
+    settings = load_settings(
+        env={
+            "HULANSIAO_HOME": str(tmp_path),
+            "HULANSIAO_OPENAI_BASE_URL": "https://llm.example.org",
+            "HULANSIAO_LLM": "openai",
+            "OPENAI_API_KEY": "fictional",
+            "HULANSIAO_REQUIRE_REVIEW": "1",
+        }
+    )
+    with respx.mock() as router, open_runtime(settings) as runtime:
+        router.route(host="llm.example.org").mock(
+            side_effect=[
+                _openai_answer(flagged=True),
+                httpx.Response(401, json={"error": {"message": "unauthorized"}}),
+            ]
+        )
+        with pytest.raises(LLMError, match="Double review incomplete"):
+            runtime.service.audit(str(deck))
+        assert runtime.store
+        assert not runtime.store.list_reports()

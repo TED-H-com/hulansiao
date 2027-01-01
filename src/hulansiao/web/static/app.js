@@ -613,7 +613,9 @@ function renderReport(view, links) {
   $("gauge").setAttribute("aria-label", score === null ? view.band_label[lang] : `Hulan Score ${Math.round(score)} / 100`);
   $("result-title").textContent = view.title;
   $("result-meta").textContent = `${view.target} · ${view.engine} · ${view.finished_at.slice(0, 16).replace("T", " ")} UTC · ${t("findings_n")(view.findings.length)}`;
-  $("result-band").textContent = `${view.band_label[0]} · ${view.band_label[1]}`;
+  const review = view.review_status === "DOUBLE_REVIEWED" ?
+    ["Two AI reviews completed", "AI 雙審完成"] : ["Preliminary", "初查"];
+  $("result-band").textContent = `${review[lang]} · ${view.band_label[0]} · ${view.band_label[1]}`;
   $("result-band").style.color = view.band_color;
   const counts = {};
   for (const finding of view.findings) counts[finding.severity] = (counts[finding.severity] || 0) + 1;

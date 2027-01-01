@@ -24,7 +24,7 @@ from hulansiao.core.text import counted
 from hulansiao.report import files as report_files
 from hulansiao.report.anchors import short_citation
 from hulansiao.report.card import Layout
-from hulansiao.report.labels import BAND_LABELS, SEVERITY_LABELS, score_label
+from hulansiao.report.labels import BAND_LABELS, REVIEW_LABELS, SEVERITY_LABELS, score_label
 from hulansiao.service.compose import open_runtime, open_store
 from hulansiao.service.config import (
     Settings,
@@ -160,6 +160,7 @@ def print_summary(report: AuditReport, written: list[Path]) -> None:
     band_en, band_zh = BAND_LABELS[report.score.band]
     score = score_label(report.score.value, report.score.band, scale=True)
     count = len(report.findings)
+    out_console.print(REVIEW_LABELS[report.review_status])
     out_console.print(
         f"[bold]{shown(report.title)}[/bold]\nHulan Score [bold]{score}[/bold]"
         f" · {band_en} ({band_zh}) · {counted(count, 'finding')}"
@@ -216,6 +217,9 @@ def check(
         bool,
         typer.Option("--offline", help="Make no network lookups (same as HULANSIAO_OFFLINE=1)."),
     ] = False,
+    require_review: Annotated[
+        bool, typer.Option("--require-review", help="Require two successful keyed AI passes.")
+    ] = False,
     no_history: Annotated[
         bool, typer.Option("--no-history", help="Do not save this report to the audit history.")
     ] = False,
@@ -237,6 +241,8 @@ def check(
     progress = None if quiet else ConsoleProgress(err_console)
     try:
         settings = settings_from(env_file, llm=llm, model=model)
+        if require_review:
+            settings = replace(settings, require_review=True)
         if timeout is not None:
             settings = replace(settings, audit_timeout_s=timeout or None)
         if offline:

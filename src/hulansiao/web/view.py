@@ -66,6 +66,7 @@ def report_view(report: AuditReport) -> dict[str, JsonValue]:
     return {
         "id": report.id,
         "title": report.title,
+        "review_status": report.review_status.value,
         "engine": report.engine.value,
         "target": report.target.display_name,
         "finished_at": report.finished_at.isoformat(),

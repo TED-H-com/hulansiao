@@ -77,6 +77,7 @@ class ProviderSettings:
 class Settings:
     home: Path
     offline: bool = False
+    require_review: bool = False
     llm_provider: str | None = None
     #: True when --llm chose llm_provider for this run, so messages name the option the user
     #: typed rather than HULANSIAO_LLM.
@@ -326,6 +327,7 @@ def load_settings(env: Mapping[str, str] | None = None, *, dotenv: Path | None =
     return Settings(
         home=home,
         offline=_flag(merged, "HULANSIAO_OFFLINE"),
+        require_review=_flag(merged, "HULANSIAO_REQUIRE_REVIEW"),
         llm_provider=llm,
         providers=providers,
         services=services,

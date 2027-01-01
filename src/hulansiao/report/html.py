@@ -21,6 +21,7 @@ from hulansiao.report.labels import (
     BAND_COLORS,
     BAND_LABELS,
     NO_FINDINGS,
+    REVIEW_LABELS,
     SEVERITY_COLORS,
     SEVERITY_LABELS,
     VERDICT_LABELS,
@@ -220,7 +221,7 @@ def render_html(report: AuditReport) -> str:
         f"{report.finished_at:%Y-%m-%d %H:%M} UTC{sha}</p>"
         f'<section class="summary">{_gauge(report.score, color)}<div>'
         f'<p class="band" style="color:{color}">{escape(band_en)} · {escape(band_zh)}</p>'
-        f'<p class="labels">{tally}</p>'
+        f'<p class="labels">{tally} · {REVIEW_LABELS[report.review_status]}</p>'
         f'<ul class="counts">{count_pills}</ul>{floors}{labels}</div></section>'
         + (f'<section><h2 class="section">Notices</h2>{notices}</section>' if notices else "")
         + f'<section><h2 class="section">Findings 發現</h2>{cards}</section>'

@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from typing import Final
 
-from hulansiao.core.models import ScoreBand, Severity, Verdict
+from hulansiao.core.models import ReviewStatus, ScoreBand, Severity, Verdict
+
+REVIEW_LABELS: Final = {
+    ReviewStatus.PRELIMINARY: "初查 · Preliminary",
+    ReviewStatus.DOUBLE_REVIEWED: "AI 雙審完成 · Two AI reviews completed",
+}
 
 NO_FINDINGS: Final = (
     "These checks produced no findings. The claims remain unverified. "

@@ -205,3 +205,22 @@ def test_lone_surrogates_are_replaced_so_every_report_serialises() -> None:
     assert evidence.quote == "Profit \ufffd up 😀"
     assert target.model_dump_json().encode("utf-8")
     assert valid_unicode("plain 文字 😀") == "plain 文字 😀"
+
+
+def test_review_label_cannot_survive_a_missing_or_unkeyed_stage() -> None:
+    raw = _report().model_dump(mode="json")
+    raw["review_status"] = "DOUBLE_REVIEWED"
+    first = {"name": "adversarial_llm", "status": "RAN", "keyed_review": True}
+    last = {"name": "adversarial_challenge", "status": "RAN", "keyed_review": True}
+    for stages in (
+        [],
+        [first],
+        [last, first],
+        [first, last, last],
+        [first, {**last, "keyed_review": False}],
+        [first, {**last, "status": "FAILED"}],
+    ):
+        with pytest.raises(ValidationError, match="review status"):
+            AuditReport.model_validate({**raw, "stages": stages})
+    both = AuditReport.model_validate({**raw, "stages": [first, last]})
+    assert AuditReport.model_validate_json(both.model_dump_json()) == both

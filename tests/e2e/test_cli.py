@@ -374,3 +374,16 @@ def test_non_utf8_output_streams_still_print_chinese_labels(tmp_path: Path) -> N
     )
     assert kept.returncode == 0, kept.stderr.decode("latin-1")
     assert "Hype (????)" in kept.stdout.decode("latin-1")
+
+
+def test_require_review_refuses_offline_export(tmp_path: Path) -> None:
+    result = _run(
+        "check",
+        "A fictional sample article for review.",
+        "--offline",
+        "--require-review",
+        cwd=tmp_path,
+    )
+    assert result.returncode != 0
+    assert "API key" in result.stderr
+    assert not list(tmp_path.glob("hulan-report.*"))

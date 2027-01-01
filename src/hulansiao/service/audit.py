@@ -26,7 +26,9 @@ from hulansiao.core.assemble import assemble_report
 from hulansiao.core.errors import (
     AuditCancelledError,
     AuditTimeoutError,
+    ConfigError,
     HulansiaoError,
+    LLMError,
     UnsupportedTargetError,
 )
 from hulansiao.core.limits import DEFAULT_LIMITS, Limits
@@ -35,6 +37,7 @@ from hulansiao.core.models import (
     AuditReport,
     EngineId,
     Finding,
+    ReviewStatus,
     StageRecord,
     StageStatus,
     TargetKind,
@@ -213,6 +216,7 @@ class AuditService:
     timeout_s: float | None = None
     #: Where finished reports are kept; None keeps no history.
     history: ReportArchive | None = None
+    require_review: bool = False
 
     def with_llm(self, llm: LLMClient) -> AuditService:
         """A copy of this service whose adversarial stage uses `llm`; everything else is
@@ -269,6 +273,11 @@ class AuditService:
         required_pdf_kind: TargetKind | None = None,
     ) -> AuditOutcome:
         """As audit_target, and keep the material the engine prepared for the LLM stage."""
+        if self.require_review and not self.adapters.keyed_llm:
+            raise ConfigError(
+                "Double review requires an online provider and API key.",
+                hint="Select a keyed provider with --llm or HULANSIAO_LLM, or supply a web key.",
+            )
         started_at = started_at or self.clock.now()
         records = list(stages or [])
         analyze = _analysis_for(target, required_pdf_kind)
@@ -307,6 +316,11 @@ class AuditService:
             sha256=result.target_sha256,
             size=result.target_size,
         )
+        if self.require_review and report.review_status is not ReviewStatus.DOUBLE_REVIEWED:
+            raise LLMError(
+                "Double review incomplete. No report was saved.",
+                hint="Check provider availability, time budget and readable source text.",
+            )
         return AuditOutcome(self._archive(report), result.material)
 
     def _archive(self, report: AuditReport) -> AuditReport:

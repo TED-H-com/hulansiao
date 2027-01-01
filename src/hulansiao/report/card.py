@@ -26,6 +26,7 @@ from hulansiao.report.anchors import short_citation
 from hulansiao.report.labels import (
     BAND_COLORS,
     BAND_LABELS,
+    REVIEW_LABELS,
     SEVERITY_COLORS,
     SEVERITY_LABELS,
     score_label,
@@ -358,7 +359,7 @@ def render_card(
         y += 58 if portrait else 54
     count = len(report.findings)
     meta = (
-        f"{report.target.display_name} · {report.engine.value} · "
+        f"{REVIEW_LABELS[report.review_status]} · {report.target.display_name} · "
         f"{report.finished_at:%Y-%m-%d} · {count} finding{'' if count == 1 else 's'}"
     )
     meta_lines = wrap(draw, meta, small, title_width, 1)
