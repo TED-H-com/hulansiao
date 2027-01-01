@@ -1,7 +1,7 @@
 """Overclaims: strong wording about the paper's own results against what the paper reports.
 
 Sentences in the paper's own voice that claim superiority ("state-of-the-art", "outperforms",
-"best result"), statistical significance ("significantly", "p < 0.05", 顯著) or priority
+"best result"), statistical significance ("significantly", 顯著) or priority
 ("the first to", 首創) are checked against an inventory of the whole text: is any baseline or
 comparison described, is variance reported (standard deviation, confidence interval, error
 bars) or are results averaged over several runs, does the paper admit to a single run, is a
@@ -75,9 +75,9 @@ _CUES: Final = {
         r"領先|優於|超越|最佳|最先進",
         re.IGNORECASE,
     ),
-    Cue.SIGNIFICANCE: re.compile(
-        r"\b(?:statistically )?significant(?:ly)?\b|\bp\s*[<≤]\s*0?\.\d+|顯著", re.IGNORECASE
-    ),
+    # A bare p-value bound supplies context via _P_VALUE. The study's chosen alpha
+    # and any multiple-testing correction cannot be inferred from the bound alone.
+    Cue.SIGNIFICANCE: re.compile(r"\b(?:statistically )?significant(?:ly)?\b|顯著", re.IGNORECASE),
     Cue.PRIORITY: re.compile(
         r"\b(?:the|our) first (?:to|time|work|method|study|approach|model|system|framework)\b|"
         r"\bfor the first time\b|\bfirst[- ]ever\b|\bpioneer\w*|\bgroundbreaking\b|"

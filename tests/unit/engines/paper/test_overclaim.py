@@ -144,3 +144,21 @@ def test_gaps_for_significance_without_p_values() -> None:
     assert gaps({Cue.SIGNIFICANCE}, found) == [GAP_NO_TEST]
     assert gaps({Cue.SUPERIORITY}, found) == []
     assert gaps({Cue.PRIORITY}, found) == []
+
+
+def test_p_bounds_alone_do_not_assert_significance(make_paper: PaperFactory) -> None:
+    paper = make_paper(
+        [
+            Heading("2 Results"),
+            "Our first sample gave p < .5. Our second sample gave p < 0.05.",
+        ]
+    )
+    assert not _claims(paper)
+    assert inventory(layout(paper).body, []).p_value is not None
+
+
+def test_significance_claim_still_uses_reported_probability(make_paper: PaperFactory) -> None:
+    paper = make_paper([Heading("2 Results"), "We observed a significant difference (p < .01)."])
+    (claim,) = _claims(paper)
+    assert claim.cues == {Cue.SIGNIFICANCE}
+    assert GAP_P_WITHOUT_TEST in claim.missing
