@@ -8,6 +8,10 @@ All notable changes to hulansiao are recorded here. The format follows
 
 ### Added
 
+- Recalculate explicit percentages from counts in decks, posts, papers and news.
+- Show review notices for cached values outside explicit PPTX bar chart bounds.
+- Record detector coverage in deck, social and news reports, including skipped checks.
+
 - Check PDF pitch decks in the browser, on the command line, in the local web app and
   through MCP. Findings cite the PDF page and the extracted text. Scans need OCR first.
 - Compare monthly targets with a reference store named on another slide. Check combined
@@ -16,6 +20,13 @@ All notable changes to hulansiao are recorded here. The format follows
   cached PowerPoint slide numbers that need confirmation.
 
 ### Fixed
+
+- Skip whole-document conclusions when relevant text was cut off. Keep complete references,
+  avoid treating confidence intervals as citations and leave repeated labels unlinked.
+- Preserve PDF page numbers on model quotes and exclude derived context from quote matching.
+- Distinguish CI discovery and compile-only modes from test runs. Repeated Python expressions
+  with calls, property reads or custom equality no longer count as tautologies.
+- Hide numeric scores when evidence is insufficient and surface audit notices in the CLI.
 
 - PowerPoint decks using package-root paths could appear to contain zero slides. These
   paths now resolve to the slides and their supporting parts. An unreadable slide stops

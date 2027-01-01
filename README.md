@@ -93,6 +93,20 @@ wrote hulansiao-out/hulan-card.png
 | **Papers** (PDF, DOI, arXiv id) | References that Crossref, OpenAlex, Semantic Scholar or arXiv cannot find. Retracted references. arXiv ids dated after the audit date. Numbered in-text citations beyond the end of the reference list. Sentences that cite a work for something its abstract does not say. State-of-the-art, significance and priority claims without baselines, variance or tests. |
 | **News articles** (URL or HTML) | Headlines stronger than the body: absolute wording, dropped hedges, numbers or quotes the body does not carry. Figures that contradict each other. Fact-check lookups (Cofacts when `COFACTS_APP_ID` is set, plus optional Taiwan FactCheck Center and MyGoPen site searches). Outlet ratings from a Media Bias/Fact Check CSV you supply. |
 
+**Checks you can reproduce offline**
+
+- Decks, social posts, news and papers support explicit counts followed by a percentage.
+  For example, `12 of 50 participants (60%)` gives 24%. The report quotes the original span
+  and shows the calculation. It allows a one percentage point difference, skips ambiguous
+  forms such as weighted estimates and reports up to five distinct discrepancies.
+- For ordinary 2D bar and column charts in PPTX, a cached value beyond an explicit axis
+  bound gets a review notice with the slide, XML part and both XPaths. It adds no score.
+- CI checks distinguish test execution from commands such as `pytest --collect-only`,
+  `jest --listTests` and `cargo test --no-run`. The auditor only reads the configuration.
+- News headline comparisons need a complete body. When an extraction limit cuts off a paper,
+  the report skips missing-citation and overclaim checks but keeps local arithmetic and
+  complete reference entries. Repeated reference numbers stay unlinked.
+
 **Checking an investor presentation in PDF.** Run `hulansiao check deck.pdf`, drop it into
 `hulansiao serve` or give it to the MCP tool `audit_target`. For files and direct `.pdf` links,
 hulansiao uses the content to choose between deck and paper checks. Check the report notices
@@ -112,8 +126,9 @@ score = 100 · Σ(wᵢ · cᵢ · fᵢ) / Σ(wᵢ · cᵢ)
 Each finding has an impact weight wᵢ (core thesis 5.0, quantitative metric 3.0, supporting
 detail 1.0, background trivia 0.2), a confidence cᵢ and a verdict factor fᵢ (verified 0,
 unverified boast 0.55, cherry-picked 0.75, internal contradiction or contradicted by a source
-0.9, fabricated or anachronistic 1.0). Verified claims stay in the denominator, so a document
-full of checked, true numbers scores low.
+0.9, fabricated or anachronistic 1.0). Verified findings stay in the denominator. The score summarizes
+the findings that were recorded. It does not measure the fraction of the document checked
+or the probability that a claim is false. See the report stages for coverage.
 
 Two veto floors apply only to confirmed, non-probabilistic evidence (confidence ≥ 0.9): any
 fabrication or anachronism lifts the score to at least 70, and a financial deck with both a
@@ -128,7 +143,8 @@ critical omission and a slide-versus-notes contradiction to at least 65.
 | 80–100 | Pure hulansiao 純唬爛 |
 
 With too little checkable evidence (Σ wᵢ · cᵢ below 0.5) the band is `INSUFFICIENT`
-(Insufficient evidence), whatever the score.
+(Insufficient evidence). The CLI, web interface and rendered reports withhold the number.
+JSON keeps the numeric fields for compatibility. Check `score.band` before using `score.value`.
 
 ## Ways to run it
 
