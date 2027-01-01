@@ -204,14 +204,35 @@ JSON keeps the numeric fields for compatibility. Check `score.band` before using
 
   The agent skill in [`skills/hulansiao`](skills/hulansiao/SKILL.md) teaches an agent to run
   audits and report findings responsibly.
-- **In your browser.** The [website](https://ted-h-com.github.io/hulansiao/) checks `.pptx`
-  and PDF files up to 50 MiB as pitch decks in WebAssembly (Pyodide). The deck never leaves
-  your device. For paper and citation checks, use the CLI, local web app or MCP server.
+- **In your browser.** [Drop a file or paste text or a screenshot](https://ted-h-com.github.io/hulansiao/#try).
+  Local checks run in this tab. Selecting an excerpt lets you edit it before sending it
+  for a separate keyword search or AI review.
 - **Container.** `docker build -t hulansiao .` then
   `docker run --rm -p 127.0.0.1:8790:8790 -v hulansiao-data:/data hulansiao`.
 - **As a user service.** `sh scripts/install.sh --service` installs the CLI with uv and runs the
   web app as a `systemd --user` service on 127.0.0.1 (`--port N`, `--wheel FILE`,
   `--uninstall`).
+
+## Browser inputs
+
+| Input | What the browser reads | Limit |
+| --- | --- | --- |
+| PPTX, PDF | Presentation checks for PPTX and report checks for selectable PDF text. Use the local app for scanned PDFs and paper citations. | 50 MiB |
+| DOCX, XLSX | Word body paragraphs and tables, or stored cell values from visible sheets. Findings include paragraph or cell references. Cached values can be stale. Hidden rows or columns may appear. No formula execution, charts or macros. | 50 MiB file, 1 MiB extracted text |
+| Pasted text, TXT, MD, Markdown, CSV, TSV | Post checks on the original text. Delimiters and Markdown are read literally. Supports UTF-8, UTF-16 with BOM and round-trippable Big5 Chinese. | 1 MiB |
+| JPG, JPEG, PNG, WebP, pasted screenshot | Local Traditional Chinese and English OCR. Compare against the image and correct the text before confirming. The report covers the confirmed text. | 15 MiB, 16 megapixels, 8,192 pixels per side |
+
+Save legacy PPT, DOC and XLS files as PPTX, DOCX or XLSX first. The first image loads
+about 7.4 MiB of OCR assets from the same site. Cancelling a check keeps the text draft.
+The browser test catches all three seeded issues in one fictional post, including
+conflicting quarterly revenue, a 12/50 share labelled 60% and a discontinued tool described
+as active. This is a regression test. It does not estimate accuracy on real reports.
+
+The hosted **AI Demo** sends only the excerpt you explicitly submit (4–1,000 characters).
+Two passes use the same Gemini Flash-Lite model. In one live test, both passes flagged
+the same revenue discrepancy. The current service allows up to three checks per visitor
+and 24 total per UTC day. The key stays on the server. Local checks work independently
+of the AI service and its quota.
 
 ## Following up on an unscored report
 
@@ -220,7 +241,7 @@ recalculate explicit proportions and changes. For example, a rise from 100 to 12
 Insufficient evidence means the score has too little support. Claims remain open for review.
 PDFs need selectable text.
 
-Pick one of up to eight passages with page or slide numbers, or type keywords without
+Pick one of up to eight passages with page, slide or text positions, or type keywords without
 opening a file. Review the text before clicking a search button. Only that field goes to
 the selected site. Taiwan FactCheck Center (TFC) results come from its public WordPress
 search. Google Fact Check Explorer and Cofacts open their own results. The vTaiwan link

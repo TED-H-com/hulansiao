@@ -198,8 +198,12 @@ that terminates the process directly), git can keep running.
   The deck and citation tools reject a mismatched document before running checks.
   Each summary includes up to 25 findings with all their anchors and quotes, plus the number
   left out.
-- **Pages site** runs `hulansiao.browser.audit_pptx` in Pyodide for both `.pptx` and PDF
-  presentations. It always runs deck checks. The deck never leaves the browser.
+- **Pages site** runs `hulansiao.browser.audit_pptx` in a cancellable Pyodide worker.
+  PPTX and PDF use the deck engine. Text, Markdown and delimited files use the social
+  engine. DOCX and XLSX are read through bounded Office extractors with separate source
+  locations. A second short-lived worker loads pinned Tesseract assets on demand. Only
+  text confirmed by the reader enters the checker. Files stay in the tab. The optional
+  excerpt gateway receives one explicit text submission and keeps the API key server-side.
 
 ### Optional fact checks
 
