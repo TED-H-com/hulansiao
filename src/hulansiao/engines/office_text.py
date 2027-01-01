@@ -147,6 +147,8 @@ def _paragraphs(body: etree._Element, w: str) -> Iterator[_Passage]:
 
 def _docx(data: bytes, name: str, limits: Limits) -> tuple[Iterator[_Passage], bool]:
     with SafeZip(data, limits=limits, label=name) as archive:
+        if archive.has("ppt/presentation.xml") or archive.has("xl/workbook.xml"):
+            raise InputError("DOCX includes an unexpected second Office document root")
         root = parse_xml(archive.read(_DOCUMENT), part=_DOCUMENT, max_bytes=limits.xml_max_bytes)
     for namespace in _WORD_NAMESPACES:
         w = f"{{{namespace}}}"
@@ -187,6 +189,8 @@ def extract_office_text(
         scope, notice = "DOCX extracted body text only", _DOCX_SCOPE
     elif name.lower().endswith(".xlsx"):
         with SafeZip(data, limits=limits, label=name) as archive:
+            if archive.has("ppt/presentation.xml") or archive.has(_DOCUMENT):
+                raise InputError("XLSX includes an unexpected second Office document root")
             needs_visual_review = any(
                 part.startswith(("xl/charts/", "xl/drawings/", "xl/embeddings/", "xl/media/"))
                 for part in archive.names

@@ -97,6 +97,14 @@ def test_rejects_legacy_formats() -> None:
         extract_office_text(b"", "report.xls")
 
 
+@pytest.mark.parametrize("suffix", ["docx", "xlsx"])
+def test_browser_rejects_packages_with_conflicting_office_roots(suffix: str) -> None:
+    data = _archive(**{"word/document.xml": b"word", "xl/workbook.xml": b"sheet"})
+    out = audit_pptx(data, f"mixed.{suffix}")
+    assert out["code"] == "input_error"
+    assert "second Office document root" in out["message"]
+
+
 @pytest.mark.parametrize(
     "limits",
     [
