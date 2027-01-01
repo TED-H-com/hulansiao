@@ -8,6 +8,7 @@ turns those into probabilistic findings next to the deterministic ones.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import threading
 import time
@@ -18,6 +19,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+import respx
 import uvicorn
 from starlette.applications import Starlette
 
@@ -41,13 +43,15 @@ from hulansiao.core.ports import (
     ProgressEvent,
 )
 from hulansiao.core.router import Target
-from hulansiao.engines.adversarial import MAX_CONFIDENCE, STAGE
+from hulansiao.engines.adversarial import CHALLENGE_STAGE, MAX_CONFIDENCE, STAGE
 from hulansiao.engines.base import EngineContext, EngineResult
 from hulansiao.engines.pptx_forensics import PptxEngine
 from hulansiao.mock_upstream.server import bind, bound_url, create_app
 from hulansiao.service import audit as audit_module
 from hulansiao.service.adapters import build_llm
 from hulansiao.service.audit import LLM_REQUEST_MIN_S, Adapters, AuditService
+from hulansiao.service.byok import own_key_llm
+from hulansiao.service.compose import open_runtime
 from hulansiao.service.config import DEFAULT_MODELS, load_settings
 from hulansiao_testkit.decks import SlideSpec, build_deck
 
@@ -90,11 +94,12 @@ class Canceller:
     """Cancels the audit as soon as the LLM stage reports progress."""
 
     token: CancelToken
+    at: str
     seen: list[str] = field(default_factory=list)
 
     def emit(self, event: ProgressEvent) -> None:
         self.seen.append(event.stage)
-        if event.stage == STAGE:
+        if event.stage == self.at:
             self.token.cancel("the reader closed the page")
 
 
@@ -173,6 +178,10 @@ def test_every_provider_adds_validated_probabilistic_findings(
 
     record = stage(report)
     assert record.status is StageStatus.RAN
+    assert not record.keyed_review
+    (challenge,) = [r for r in report.stages if r.name == CHALLENGE_STAGE]
+    assert challenge.status is StageStatus.RAN
+    assert not challenge.keyed_review
     assert record.detail.startswith(f"{provider} {DEFAULT_MODELS[provider]} as vc_due_diligence:")
     found = [f for f in report.findings if FindingTag.LLM_FINDING in f.tags]
     assert found
@@ -180,6 +189,7 @@ def test_every_provider_adds_validated_probabilistic_findings(
         assert finding.basis is Basis.PROBABILISTIC
         assert finding.confidence <= MAX_CONFIDENCE
         assert not finding.confirmed
+        assert finding.trace["dual_review"] is True
         assert finding.trace["provider"] == provider
         assert finding.trace["persona"] == "vc_due_diligence"
         quote = getattr(finding.evidence[0], "quote", "")
@@ -279,7 +289,7 @@ def test_rate_limits_are_retried_and_bad_json_is_counted(deck: Path, tmp_path: P
     assert any(FindingTag.LLM_FINDING in f.tags for f in retried.findings)
 
     garbled = audit(deck, mock_llm("openai", tmp_path, bridge, model="mock-bad-json"))
-    assert stage(garbled).status is StageStatus.RAN
+    assert stage(garbled).status is StageStatus.FAILED
     assert any("answer not in the requested JSON format (1)" in n for n in garbled.notices)
 
 
@@ -291,22 +301,26 @@ def test_an_unexpected_error_is_logged_and_recorded(
     record = stage(report)
     assert (record.status, record.detail) == (StageStatus.FAILED, "unexpected error, see the log")
     assert "the adversarial LLM stage failed" in caplog.text
+    assert "unexpected failure" not in caplog.text
     assert (
         "The adversarial LLM review (broken broken-1) failed with an unexpected error, so this "
         "report has deterministic findings only." in report.notices
     )
 
 
-def test_cancelling_during_the_llm_stage_cancels_the_audit(deck: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize("at", [STAGE, CHALLENGE_STAGE])
+def test_cancelling_during_the_llm_stage_cancels_the_audit(
+    deck: Path, tmp_path: Path, at: str
+) -> None:
     token = CancelToken()
-    progress = Canceller(token)
+    progress = Canceller(token, at)
     service = AuditService(
         clock=FixedClock(AT),
         adapters=Adapters(llm=mock_llm("anthropic", tmp_path, AsgiBridge(create_app()))),
     )
     with pytest.raises(AuditCancelledError, match="closed the page"):
         service.audit(str(deck), progress=progress, cancel=token)
-    assert progress.seen[-1] == STAGE
+    assert progress.seen[-1] == at
 
 
 def test_too_little_time_left_skips_the_stage(deck: Path, tmp_path: Path) -> None:
@@ -404,3 +418,88 @@ def test_truncated_news_cannot_trigger_a_model_or_headline_accusation(tmp_path: 
     assert not report.findings
     assert stage(report).status is StageStatus.SKIPPED
     assert stage(report).detail == "incomplete article body"
+
+
+def _openai_answer(*, flagged: bool) -> httpx.Response:
+    item = {
+        "kind": "issue",
+        "verdict": "CHERRY_PICKED",
+        "quote": TRACTION,
+        "doc_id": "slide-2",
+        "impact": "QUANTITATIVE_METRIC",
+        "explanation": "The notes only cover two months.",
+        "title": "Check dates",
+        "confidence": 0.9,
+        "counter_doc_id": "",
+        "counter_quote": "",
+        "target_finding_id": "",
+    }
+    content = json.dumps({"issues": [item] if flagged else []})
+    return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+
+@pytest.mark.parametrize("request_key", [False, True])
+@pytest.mark.parametrize("challenge", ["agrees", "disagrees", "error"])
+def test_real_adapters_require_two_successful_keyed_passes(
+    deck: Path, tmp_path: Path, request_key: bool, challenge: str
+) -> None:
+    secret = "fictional-provider-key-7814"
+    settings = load_settings(
+        env={
+            "HULANSIAO_HOME": str(tmp_path),
+            "HULANSIAO_OPENAI_BASE_URL": "https://llm.example.org",
+            **({} if request_key else {"HULANSIAO_LLM": "openai", "OPENAI_API_KEY": secret}),
+        }
+    )
+    last = (
+        httpx.Response(401, json={"error": {"message": "unauthorized"}})
+        if challenge == "error"
+        else _openai_answer(flagged=challenge == "agrees")
+    )
+    with (
+        respx.mock() as router,
+        open_runtime(settings, history=False, cache=False) as runtime,
+    ):
+        route = router.route(host="llm.example.org").mock(
+            side_effect=[_openai_answer(flagged=True), last]
+        )
+        client = own_key_llm(settings, "openai", key=secret) if request_key else None
+        try:
+            service = runtime.service.with_llm(client) if client else runtime.service
+            report = service.audit(str(deck))
+            # A server key cannot make an arbitrary replacement client look authenticated.
+            assert not service.with_llm(Broken()).adapters.keyed_llm
+        finally:
+            if client:
+                client.close()
+
+    assert len(route.calls) == 2
+    assert all(call.request.headers["authorization"] == f"Bearer {secret}" for call in route.calls)
+    assert b"Independently challenge" not in route.calls[0].request.content
+    assert b"Independently challenge" in route.calls[1].request.content
+    assert secret not in report.model_dump_json()
+    assert stage(report).keyed_review
+    assert stage(report).status == StageStatus.RAN
+    (second,) = [s for s in report.stages if s.name == CHALLENGE_STAGE]
+    assert second.keyed_review == (challenge != "error")
+    assert second.status == (StageStatus.FAILED if challenge == "error" else StageStatus.RAN)
+    flagged = [f for f in report.findings if FindingTag.LLM_FINDING in f.tags]
+    assert len(flagged) == (1 if challenge == "agrees" else 0)
+    if challenge == "disagrees":
+        assert any("disagreement" in n and TRACTION in n for n in report.notices)
+    if challenge != "agrees":
+        assert report.score.value == audit(deck, None).score.value
+
+
+def test_challenge_cannot_start_without_budget(
+    deck: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    elapsed = iter([0.5, 9.0])
+    monkeypatch.setattr(audit_module._Deadline, "elapsed", lambda self: next(elapsed))
+    llm = mock_llm("openai", tmp_path, AsgiBridge(create_app()))
+    report = audit(deck, llm, timeout_s=10.0)
+    assert stage(report).status == StageStatus.RAN
+    (second,) = [s for s in report.stages if s.name == CHALLENGE_STAGE]
+    assert second.status == StageStatus.SKIPPED
+    assert not any(FindingTag.LLM_FINDING in f.tags for f in report.findings)
+    assert any("No adversarial LLM challenge" in n for n in report.notices)

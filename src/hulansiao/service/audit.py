@@ -67,6 +67,7 @@ from hulansiao.engines.base import (
     read_target_bytes,
 )
 from hulansiao.net.deadline import attempt_deadline
+from hulansiao.service.byok import OwnKeyLLM
 
 logger = logging.getLogger(__name__)
 
@@ -147,6 +148,7 @@ class Adapters:
     frames: FrameExtractor | None = None
     cloner: RepoCloner | None = None
     capturer: PageCapturer | None = None
+    keyed_llm: bool = False
 
 
 class _Deadline:
@@ -215,7 +217,8 @@ class AuditService:
     def with_llm(self, llm: LLMClient) -> AuditService:
         """A copy of this service whose adversarial stage uses `llm`; everything else is
         shared, so one audit can run with a client the caller chose for it."""
-        return replace(self, adapters=replace(self.adapters, llm=llm))
+        keyed = isinstance(llm, OwnKeyLLM) and llm.keyed_review
+        return replace(self, adapters=replace(self.adapters, llm=llm, keyed_llm=keyed))
 
     def audit(
         self,
@@ -363,7 +366,7 @@ class AuditService:
             *result.stages,
         ]
         second = self._adversarial(result, ctx, engine_id, deadline)
-        return target, result, second, [*records, second.stage]
+        return target, result, second, [*records, *second.stages]
 
     def _adversarial(
         self, result: EngineResult, ctx: EngineContext, engine_id: EngineId, deadline: _Deadline
@@ -397,69 +400,98 @@ class AuditService:
                 "the audited material has no text",
                 "No adversarial LLM review: the audited material has no text to review.",
             )
+        stages: list[StageRecord] = []
+        passes: list[adversarial.Review] = []
         limit = deadline.seconds
-        budget_s: float | None = None
-        if limit is not None:
-            left = limit - deadline.elapsed()
-            budget_s = left - LLM_REQUEST_MIN_S
-            if budget_s <= 0:
-                return _SecondStage.skipped(
-                    tick,
-                    f"less than {LLM_REQUEST_MIN_S:g} s of the time limit left",
-                    "No adversarial LLM review: the deterministic checks left "
-                    f"{max(left, 0):.1f} s of the {limit:g} s audit time limit, and no LLM "
-                    f"request is started with less than {LLM_REQUEST_MIN_S:g} s left.",
+
+        def stopped(
+            detail: str, *notices: str, status: StageStatus = StageStatus.FAILED
+        ) -> _SecondStage:
+            record = _stage(name, detail, tick, status)
+            previous = passes[0].notices if passes else ()
+            return _SecondStage((*stages, record), notices=(*previous, *notices))
+
+        # Start each pass from the deterministic material only. Never send a first-pass
+        # suggestion back to the model. The request cap and audit deadline cover both.
+        for name in (adversarial.STAGE, adversarial.CHALLENGE_STAGE):
+            tick = time.perf_counter()
+            challenge = name == adversarial.CHALLENGE_STAGE
+            label = "challenge" if challenge else "review"
+            budget_s: float | None = None
+            if limit is not None:
+                left = limit - deadline.elapsed()
+                budget_s = left - LLM_REQUEST_MIN_S
+                if budget_s <= 0:
+                    previous = "the first pass" if challenge else "the deterministic checks"
+                    return stopped(
+                        f"less than {LLM_REQUEST_MIN_S:g} s of the time limit left",
+                        f"No adversarial LLM {label}: {previous} left "
+                        f"{max(left, 0):.1f} s of the {limit:g} s audit time limit, and no LLM "
+                        f"request is started with less than {LLM_REQUEST_MIN_S:g} s left.",
+                        status=StageStatus.SKIPPED,
+                    )
+            try:
+                with attempt_deadline(deadline.ends_at, deadline):
+                    outcome = adversarial.review(
+                        material,
+                        result.findings,
+                        llm,
+                        ctx,
+                        engine=engine_id,
+                        challenge=challenge,
+                        request_limit=adversarial.MAX_REQUESTS // 2,
+                        budget_s=budget_s,
+                    )
+                    deadline.raise_if_cancelled()
+            except AuditCancelledError:
+                if not deadline.expired or limit is None:
+                    raise
+                return stopped(
+                    f"stopped at the {limit:g} s time limit",
+                    f"The adversarial LLM {label} ({llm.provider} {llm.model}) was stopped at the "
+                    f"audit time limit of {limit:g} s, so this report has deterministic "
+                    "findings only.",
                 )
-        try:
-            with attempt_deadline(deadline.ends_at, deadline):
-                outcome = adversarial.review(
-                    material, result.findings, llm, ctx, engine=engine_id, budget_s=budget_s
+            except HulansiaoError as error:
+                hint = f" {_sentence(error.hint)}" if error.hint else ""
+                return stopped(
+                    f"{error.code}: {error.message}",
+                    f"The adversarial LLM {label} ({llm.provider} {llm.model}) did not "
+                    "complete, so this report has deterministic findings only: "
+                    f"{_sentence(error.message)}{hint}",
                 )
-        except AuditCancelledError:
-            if not deadline.expired or limit is None:
-                raise
-            return _SecondStage.failed(
-                tick,
-                f"stopped at the {limit:g} s time limit",
-                f"The adversarial LLM review ({llm.provider} {llm.model}) was stopped at the "
-                f"audit time limit of {limit:g} s, so this report has deterministic findings only.",
-            )
-        except HulansiaoError as error:
-            hint = f" {_sentence(error.hint)}" if error.hint else ""
-            return _SecondStage.failed(
-                tick,
-                f"{error.code}: {error.message}",
-                f"The adversarial LLM review ({llm.provider} {llm.model}) did not complete, so "
-                f"this report has deterministic findings only: {_sentence(error.message)}{hint}",
-            )
-        except Exception:
-            logger.exception("the adversarial LLM stage failed")
-            return _SecondStage.failed(
-                tick,
-                "unexpected error, see the log",
-                f"The adversarial LLM review ({llm.provider} {llm.model}) failed with an "
-                "unexpected error, so this report has deterministic findings only.",
-            )
-        return _SecondStage(
-            _stage(adversarial.STAGE, outcome.detail, tick), outcome.findings, outcome.notices
-        )
+            except Exception:  # noqa: BLE001 - a provider bug must not discard local evidence
+                # Tracebacks can include credentials echoed by a provider.
+                logger.error("the adversarial LLM stage failed: %s", name)  # noqa: TRY400
+                return stopped(
+                    "unexpected error, see the log",
+                    f"The adversarial LLM {label} ({llm.provider} {llm.model}) failed with an "
+                    "unexpected error, so this report has deterministic findings only.",
+                )
+            if not outcome.complete:
+                return stopped(
+                    outcome.detail,
+                    *outcome.notices,
+                    f"The adversarial LLM {label} was incomplete. No AI suggestions were scored.",
+                )
+            stages.append(_stage(name, outcome.detail, tick, keyed_review=self.adapters.keyed_llm))
+            passes.append(outcome)
+        agreement = adversarial.consensus(passes[0], passes[1])
+        return _SecondStage(tuple(stages), agreement.findings, agreement.notices)
 
 
 @dataclass(frozen=True)
 class _SecondStage:
-    """What the adversarial LLM stage adds to a report."""
+    """Validated results from the two independent LLM passes."""
 
-    stage: StageRecord
+    stages: tuple[StageRecord, ...]
     findings: tuple[Finding, ...] = ()
     notices: tuple[str, ...] = ()
 
     @classmethod
     def skipped(cls, tick: float, detail: str, notice: str) -> _SecondStage:
-        return cls(_stage(adversarial.STAGE, detail, tick, StageStatus.SKIPPED), notices=(notice,))
-
-    @classmethod
-    def failed(cls, tick: float, detail: str, notice: str) -> _SecondStage:
-        return cls(_stage(adversarial.STAGE, detail, tick, StageStatus.FAILED), notices=(notice,))
+        record = _stage(adversarial.STAGE, detail, tick, StageStatus.SKIPPED)
+        return cls((record,), notices=(notice,))
 
 
 def _sentence(text: str) -> str:
@@ -468,11 +500,17 @@ def _sentence(text: str) -> str:
 
 
 def _stage(
-    name: str, detail: str, tick: float, status: StageStatus = StageStatus.RAN
+    name: str,
+    detail: str,
+    tick: float,
+    status: StageStatus = StageStatus.RAN,
+    *,
+    keyed_review: bool = False,
 ) -> StageRecord:
     return StageRecord(
         name=name,
         status=status,
         detail=detail,
         duration_ms=round((time.perf_counter() - tick) * 1000, 2),
+        keyed_review=keyed_review,
     )

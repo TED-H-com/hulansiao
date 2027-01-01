@@ -388,6 +388,8 @@ class StageRecord(Frozen):
     status: StageStatus
     detail: str = ""
     duration_ms: float = Field(default=0.0, ge=0.0)
+    #: True only after a successful pass with an online, keyed provider.
+    keyed_review: bool = False
 
 
 class MediaItem(Frozen):

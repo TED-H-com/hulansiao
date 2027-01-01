@@ -62,6 +62,18 @@ def usable_provider(settings: Settings) -> ProviderSettings | None:
     return provider
 
 
+def keyed_provider(provider: ProviderSettings | None, settings: Settings) -> bool:
+    """Both server and per-request keys must go through the same eligibility check."""
+    return (
+        provider is not None
+        and not settings.offline
+        and settings.mock_upstream is None
+        and PROVIDER_ENDPOINTS[provider.name][0] is not None
+        and bool(provider.api_key and provider.api_key.strip())
+        and provider.api_key != MOCK_UPSTREAM_KEY
+    )
+
+
 def check_provider(provider: ProviderSettings, settings: Settings) -> None:
     """Raise ConfigError when `provider` cannot be used: its key is missing, or offline mode
     would send the material off this machine (only a loopback Ollama is allowed then).

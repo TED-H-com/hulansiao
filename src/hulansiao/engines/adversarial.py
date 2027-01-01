@@ -729,6 +729,7 @@ def review(
     """
     if not 1 <= request_limit <= MAX_REQUESTS or not 1 <= max_tokens <= REVIEW_MAX_TOKENS:
         raise ValueError("LLM review limits out of range")
+    deadline = timer() + budget_s if budget_s is not None else None
     stage = CHALLENGE_STAGE if challenge else STAGE
     label = "challenge" if challenge else "review"
     persona = persona_for(material.persona)
@@ -766,7 +767,6 @@ def review(
     if challenge:
         system += _CHALLENGE_INSTRUCTIONS
     valid = bool(sent) and not unsent
-    deadline = timer() + budget_s if budget_s is not None else None
     requests = 0
     for number, batch in enumerate(sent, start=1):
         ctx.step(

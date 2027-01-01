@@ -21,7 +21,7 @@ from typing import Final
 from hulansiao.core.errors import ConfigError, InputError
 from hulansiao.core.ports import LLMRequest, LLMResponse
 from hulansiao.llm.base import Secret, scrub
-from hulansiao.service.adapters import ClosableLLM, check_provider, client_for
+from hulansiao.service.adapters import ClosableLLM, check_provider, client_for, keyed_provider
 from hulansiao.service.config import LLM_PROVIDERS, PROVIDER_ENDPOINTS, Settings
 
 MAX_KEY_CHARS: Final = 512
@@ -44,7 +44,10 @@ class OwnKeyLLM:
     the key from any text with scrub(), and closes its connections once (thread-safe; later
     calls do nothing)."""
 
-    def __init__(self, client: ClosableLLM, key: Secret | None) -> None:
+    def __init__(
+        self, client: ClosableLLM, key: Secret | None, *, keyed_review: bool = False
+    ) -> None:
+        self.keyed_review = keyed_review and key is not None
         self.provider = client.provider
         self.model = client.model
         self._client = client
@@ -108,7 +111,9 @@ def own_key_llm(
         check_provider(chosen, settings)
     except ConfigError as exc:
         raise LLMNotAllowedError(exc.message, hint=exc.hint) from None
-    return OwnKeyLLM(client_for(chosen, settings), secret)
+    return OwnKeyLLM(
+        client_for(chosen, settings), secret, keyed_review=keyed_provider(chosen, settings)
+    )
 
 
 def _checked_key(key: str | None) -> Secret | None:

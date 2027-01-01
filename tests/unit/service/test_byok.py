@@ -167,3 +167,22 @@ def test_scrub_removes_the_key_and_close_happens_once() -> None:
     client.close()
     with pytest.raises(RuntimeError, match="closed"):
         client.complete(REQUEST)
+
+
+@pytest.mark.parametrize(
+    ("name", "extra"),
+    [
+        ("openai", {"HULANSIAO_MOCK_UPSTREAM": "http://mock.example.org"}),
+        ("openai", {"HULANSIAO_OFFLINE": "1", "HULANSIAO_OPENAI_BASE_URL": "http://127.0.0.1"}),
+        ("ollama", {}),
+    ],
+)
+def test_key_alone_cannot_upgrade_an_offline_mock_or_unkeyed_provider(
+    name: str,
+    extra: dict[str, str],
+) -> None:
+    client = own_key_llm(settings(**extra), name, key=USER_KEY)
+    try:
+        assert not client.keyed_review
+    finally:
+        client.close()

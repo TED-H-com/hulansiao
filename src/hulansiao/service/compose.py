@@ -27,6 +27,7 @@ from hulansiao.service.adapters import (
     build_frames,
     build_llm,
     build_ocr,
+    keyed_provider,
 )
 from hulansiao.service.audit import Adapters, AuditService
 from hulansiao.service.config import Settings, engine_options
@@ -119,6 +120,7 @@ def open_runtime(
         adapters=Adapters(
             fetcher=fetcher,
             llm=llm,
+            keyed_llm=llm is not None and keyed_provider(settings.provider(), settings),
             ocr=build_ocr(),
             frames=build_frames(limits),
             cloner=build_cloner(settings, limits),

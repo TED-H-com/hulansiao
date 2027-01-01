@@ -17,7 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from hulansiao.core.errors import ConfigError
-from hulansiao.engines.adversarial import STAGE
+from hulansiao.engines.adversarial import CHALLENGE_STAGE, STAGE
 from hulansiao.mock_upstream.server import create_app as create_mock_upstream
 from hulansiao.service.adapters import MOCK_UPSTREAM_KEY, usable_provider
 from hulansiao.service.config import load_settings
@@ -111,6 +111,10 @@ def test_own_key_runs_the_llm_stage_and_is_kept_nowhere(
         report = web.get(f"/api/audits/{job_id}/report.json").json()
         record = stage(report)
         assert record["status"] == "RAN"
+        assert not record["keyed_review"]
+        (second,) = [s for s in report["stages"] if s["name"] == CHALLENGE_STAGE]
+        assert second["status"] == "RAN"
+        assert not second["keyed_review"]
         assert record["detail"].startswith(f"openai {MODEL} as vc_due_diligence:")
         assert any(f["basis"] == "PROBABILISTIC" for f in report["findings"])
         assert app.state.jobs.get(job_id).llm is None, "the one-off client was released"
@@ -129,7 +133,7 @@ def test_own_key_runs_the_llm_stage_and_is_kept_nowhere(
             )
         )
     calls = [call.request for call in upstream.calls]
-    assert calls, "the LLM stage reached the mock upstream"
+    assert len(calls) == 2, "both LLM passes reached the mock upstream"
     for request in calls:
         assert request.url.path == "/openai/v1/chat/completions"
         assert request.headers["authorization"] == f"Bearer {MOCK_UPSTREAM_KEY}"
