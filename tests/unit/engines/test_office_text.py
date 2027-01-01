@@ -9,6 +9,7 @@ import pytest
 from lxml import etree
 from openpyxl import Workbook
 
+from hulansiao.browser import audit_pptx
 from hulansiao.core.errors import (
     InputError,
     LimitExceededError,
@@ -16,6 +17,7 @@ from hulansiao.core.errors import (
     UnsupportedTargetError,
 )
 from hulansiao.core.limits import MB, Limits
+from hulansiao.core.models import AuditReport, TableCellAnchor, TextSpanAnchor
 from hulansiao.core.xmlsafe import parse_xml
 from hulansiao.engines.office_text import extract_office_text
 
@@ -46,8 +48,9 @@ def test_word_paragraph_labels_and_table_order(namespace: str) -> None:
         "</w:r></w:p></w:tc></w:tr></w:tbl>",
         namespace,
     )
-    text, notices = extract_office_text(data, "試算.DOCX")
-    assert text == "[DOCX P2] 營收4,800 萬\n12 of 50 participants (60%).\n[DOCX P3] 營收\t3,900 萬"
+    text, notices, locations = extract_office_text(data, "試算.DOCX")
+    assert text == "營收4,800 萬\n12 of 50 participants (60%).\n\n營收\t3,900 萬"
+    assert [p.label for p in locations.passages] == ["DOCX P2", "DOCX P3"]
     assert "partial review" in notices[0]
     assert "Headers" in notices[0]
 
@@ -61,7 +64,7 @@ def test_word_skips_fields_deleted_hidden_and_embedded_text() -> None:
         '<w:hyperlink><w:r><w:rPr><w:vanish w:val="0"/></w:rPr>'
         "<w:t>link label</w:t></w:r></w:hyperlink></w:p>"
     )
-    assert extract_office_text(data, "word.docx")[0] == "[DOCX P1] link label"
+    assert extract_office_text(data, "word.docx")[0] == "link label"
 
 
 def test_word_rejects_entity_declarations() -> None:
@@ -97,7 +100,7 @@ def test_rejects_legacy_formats() -> None:
         Limits(zip_max_entries=1),
         Limits(zip_max_total_bytes=10),
         Limits(xml_max_bytes=10),
-        Limits(text_max_chars=10),
+        Limits(text_max_chars=5),
     ],
 )
 def test_respects_stricter_caller_limits(limits: Limits) -> None:
@@ -107,7 +110,7 @@ def test_respects_stricter_caller_limits(limits: Limits) -> None:
 
 
 def test_measures_output_in_utf8_bytes() -> None:
-    data = _document(f"<w:p><w:r><w:t>{'中' * (MB // 3)}</w:t></w:r></w:p>")
+    data = _document(f"<w:p><w:r><w:t>{'中' * (MB // 3 + 1)}</w:t></w:r></w:p>")
     with pytest.raises(LimitExceededError, match="text size"):
         extract_office_text(data, "long.docx")
 
@@ -129,8 +132,9 @@ def _workbook(*, last_cell: str = "B4") -> bytes:
 
 
 def test_excel_uses_visible_sheet_and_never_evaluates_formulas() -> None:
-    text, notices = extract_office_text(_workbook(), "data.XLSX")
-    assert text == "[測試資料!A1] 12 of 50 participants (60%).\n[測試資料!B4] 48"
+    text, notices, locations = extract_office_text(_workbook(), "data.XLSX")
+    assert text == "12 of 50 participants (60%).\n\n48"
+    assert [p.label for p in locations.passages] == ["A1", "B4"]
     assert "partial review" in notices[0]
     assert "Cached formula results" in notices[0]
 
@@ -144,8 +148,9 @@ def test_excel_retains_the_stored_value_even_when_it_disagrees_with_the_formula(
     assert value is not None
     value.text = "37"
     parts[sheet] = etree.tostring(root)
-    text, _ = extract_office_text(_archive(**parts), "cached.xlsx")
-    assert "[測試資料!A2] 37" in text
+    text, _, locations = extract_office_text(_archive(**parts), "cached.xlsx")
+    assert locations.passages[1].label == "A2"
+    assert locations.passages[1].text == "37"
     assert "SUM(" not in text
 
 
@@ -158,3 +163,45 @@ def test_excel_rejects_entities_before_reading_workbook() -> None:
     data = _archive(**{"xl/workbook.xml": b"<!DOCTYPE doc><doc/>"})
     with pytest.raises(UnsafeInputError, match="DTD"):
         extract_office_text(data, "data.xlsx")
+
+
+@pytest.mark.parametrize("suffix", ["docx", "xlsx"])
+def test_location_labels_preserve_claim_matching_and_contradiction_detection(suffix: str) -> None:
+    claims = (
+        "2024 年星雲公司營收 4,800 萬。",
+        "2024 年星雲公司營收 3,900 萬。",
+        "12 of 50 participants (60%).",
+        "3 of 10 participants (30%).",
+    )
+    if suffix == "docx":
+        data = _document("".join(f"<w:p><w:r><w:t>{s}</w:t></w:r></w:p>" for s in claims))
+    else:
+        stream = BytesIO()
+        book = Workbook()
+        sheet = book.active
+        assert sheet is not None
+        sheet.title = "測試資料"
+        for claim in claims:
+            sheet.append([claim])
+        book.save(stream)
+        data = stream.getvalue()
+
+    result = audit_pptx(data, f"example.{suffix}")
+    report = AuditReport.model_validate_json(result["json"])
+    findings = {f.detector: f for f in report.findings}
+    conflict = findings["social.internal_contradiction"]
+    fraction = findings["social.proportion"]
+    assert any(conflict.id in entry.finding_ids for entry in report.inventory.entries)
+    assert len(report.verifications) == 1
+    checks = (conflict, fraction, report.verifications[0])
+    evidence = [item for check in checks for item in check.evidence]
+    original = [a for a in evidence if isinstance(a, TextSpanAnchor) and a.document == "post"]
+    assert len(original) == 4
+    text = "\n\n".join(claims)
+    assert all(text[item.start : item.end] == item.quote for item in original)
+    if suffix == "docx":
+        labels = {a.document for a in evidence if isinstance(a, TextSpanAnchor)}
+        assert labels == {"post", "DOCX P1", "DOCX P2", "DOCX P3", "DOCX P4"}
+    else:
+        cells = [a for a in evidence if isinstance(a, TableCellAnchor)]
+        assert {a.cell for a in cells if a.sheet == "測試資料"} == {"A1", "A2", "A3", "A4"}
