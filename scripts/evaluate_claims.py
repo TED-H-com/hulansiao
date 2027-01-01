@@ -25,7 +25,7 @@ from hulansiao.engines.pptx_forensics import PptxEngine
 
 
 class Expected(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
     page: int = Field(ge=1)
     other_page: int | None = Field(default=None, ge=1)
     quote: str = Field(min_length=1)
@@ -33,7 +33,7 @@ class Expected(BaseModel):
 
 
 class Document(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
     id: str = Field(min_length=1, max_length=128)
     pages: list[str] = Field(min_length=1, max_length=400)
     category: Literal["arithmetic", "cross_page", "clean", "incomplete"]
@@ -45,10 +45,19 @@ class Document(BaseModel):
         if sum(map(len, self.pages)) > 1_000_000:
             raise ValueError("page text exceeds the evaluation budget")
         for item in self.expected:
-            if item.page > len(self.pages) or self.pages[item.page - 1].count(item.quote) != 1:
+            if not any(c.isalnum() for c in item.quote):
+                raise ValueError("select a claim containing text or numbers")
+            if item.page > len(self.pages) or (
+                self.pages[item.page - 1].find(item.quote) == -1
+                or self.pages[item.page - 1].find(item.quote)
+                != self.pages[item.page - 1].rfind(item.quote)
+            ):
                 raise ValueError("label requires a unique quote on the specified page")
             if item.other_page is not None and (
-                item.other_page == item.page or item.other_page > len(self.pages)
+                item.other_page == item.page
+                or item.other_page > len(self.pages)
+                or item.outcome != "discrepancy"
+                or not self.pages[item.other_page - 1].strip()
             ):
                 raise ValueError("comparison needs a distinct second page")
             if (
@@ -57,6 +66,10 @@ class Document(BaseModel):
                 and item.other_page is None
             ):
                 raise ValueError("cross-page labels must give both pages")
+        if self.category == "arithmetic" and not any(
+            x.outcome == "discrepancy" and x.other_page is None for x in self.expected
+        ):
+            raise ValueError("arithmetic requires a same-page discrepancy")
         required = {"clean": "arithmetic_match", "incomplete": "unresolved"}.get(
             self.category, "discrepancy"
         )
@@ -73,13 +86,14 @@ def _grounded(finding: Finding, pages: list[str]) -> bool:
         isinstance(a, TextSpanAnchor)
         and a.page is not None
         and a.page <= len(pages)
+        and a.end <= len(pages[a.page - 1])
         and pages[a.page - 1][a.start : a.end] == a.quote
         for a in finding.evidence
     )
 
 
 def _ratio(hits: int, total: int) -> float | None:
-    return round(hits / total, 5) if total else None
+    return hits / total if total else None
 
 
 def evaluate(data: bytes, workdir: Path) -> dict[str, object]:
@@ -109,20 +123,30 @@ def evaluate(data: bytes, workdir: Path) -> dict[str, object]:
         leads = inventory(result, result.findings)
         decisions = {f.id: f for f in (*result.findings, *result.verifications)}
         grounded = {k for k, f in decisions.items() if _grounded(f, doc.pages)}
+        counts[doc.category + "_documents"] += 1
         counts["decisions"] += len(decisions)
         counts["grounded"] += len(grounded)
         matched: set[str] = set()
         for label in doc.expected:
             counts["labels"] += 1
             group = {"arithmetic_match": "clean", "unresolved": "incomplete"}.get(
-                label.outcome, doc.category
+                label.outcome, "cross_page" if label.other_page is not None else "arithmetic"
             )
             counts[group] += 1
+            # Locate the exact selection. A repeated fragment in a neighbouring
+            # sentence cannot satisfy a label whose punctuation made it unique.
+            start = (
+                doc.pages[label.page - 1].index(label.quote)
+                + len(label.quote)
+                - len(label.quote.lstrip())
+            )
+            end = doc.pages[label.page - 1].index(label.quote) + len(
+                label.quote.rstrip("。.!！？ \t\n")
+            )
             candidates = [
                 c
                 for c in leads.entries
-                if c.passage.page == label.page
-                and label.quote.strip("。.!！？ ") in c.passage.quote
+                if c.passage.page == label.page and c.passage.start <= start < end <= c.passage.end
             ]
             counts["located"] += int(bool(candidates))
             ok = False
@@ -137,6 +161,20 @@ def evaluate(data: bytes, workdir: Path) -> dict[str, object]:
                         continue
                     f = decisions[key]
                     if (label.outcome == "discrepancy") != (f in result.findings):
+                        continue
+                    if not any(
+                        isinstance(a, TextSpanAnchor)
+                        and a.page == label.page
+                        and a.start < end
+                        and a.end > start
+                        for a in f.evidence
+                    ):
+                        continue
+                    if group == "arithmetic" and f.detector not in {
+                        "pptx.arithmetic",
+                        "pptx.proportion",
+                        "pptx.change",
+                    }:
                         continue
                     if label.other_page is not None and not any(
                         isinstance(a, TextSpanAnchor) and a.page == label.other_page
@@ -177,9 +215,21 @@ def evaluate(data: bytes, workdir: Path) -> dict[str, object]:
         "traceable": 1.0,
     }
     passed = all(metrics[k] is not None and (metrics[k] or 0) >= v for k, v in thresholds.items())
+    controls = all(counts[name + "_documents"] for name in ("clean", "incomplete"))
+    passed = (
+        passed
+        and controls
+        and counts["control_flags"] == 0
+        and counts["clean_ok"] > 0
+        and counts["incomplete_ok"] > 0
+        and counts["decisions"] == counts["grounded"]
+        and all(counts[name + "_documents"] for name in ("arithmetic", "cross_page"))
+    )
+    needs_humans = provenance != {"human"} or len(ids) < 200
     return {
         "thresholds_met": passed,
-        "requires_human_validation": provenance != {"human"} or len(ids) < 200,
+        "requires_human_validation": needs_humans,
+        "release_criteria_met": passed and not needs_humans,
         "sha256": hashlib.sha256(data).hexdigest(),
         "provenance": next(iter(provenance)),
         "documents": len(ids),
@@ -193,6 +243,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", type=Path)
     parser.add_argument("--out", type=Path)
+    parser.add_argument(
+        "--require-release",
+        action="store_true",
+        help="Exit 1 unless at least 200 human-labelled reports pass all benchmark checks.",
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         result = evaluate(args.dataset.read_bytes(), Path(tmp))
@@ -201,6 +256,8 @@ def main() -> None:
             json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
     print(json.dumps({k: v for k, v in result.items() if k != "misses"}, indent=2))
+    if args.require_release and not result["release_criteria_met"]:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

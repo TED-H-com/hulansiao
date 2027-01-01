@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -48,6 +49,13 @@ def test_scores_require_an_exact_anchored_decision(tmp_path: Path) -> None:
     "data",
     [
         b"",
+        _row("。"),
+        _row("aaa", pages=["aaaa"]),
+        _row(
+            "10%",
+            pages=["10%", "20%"],
+            expected=[{"page": 1, "other_page": 2, "quote": "10%", "outcome": "discrepancy"}],
+        ),
         _row() + b"\n" + _row(id="two"),
         _row(pages=["not the source"]),
         _row(category="cross_page"),
@@ -75,3 +83,20 @@ def test_frozen_development_challenge_retains_links_and_negative_controls(tmp_pa
     assert counts["flags"] == counts["confirmed"] == 100
     assert counts["control_flags"] == 0
     assert counts["grounded"] == counts["decisions"] == 150
+
+
+def test_strict_command_preserves_measurements_and_rejects_synthetic_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "test.jsonl"
+    source.write_bytes(_row())
+    out = tmp_path / "result.json"
+    monkeypatch.setattr(
+        sys, "argv", ["evaluate_claims", str(source), "--require-release", "--out", str(out)]
+    )
+    with pytest.raises(SystemExit) as exc:
+        evaluate_claims.main()
+    assert exc.value.code == 1
+    result = json.loads(out.read_bytes())
+    assert not result["release_criteria_met"]
+    assert result["counts"]["arithmetic_ok"] == 1

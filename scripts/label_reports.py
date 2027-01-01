@@ -273,7 +273,7 @@ _SCRIPT = r"""
     const outcome = el("outcome").value;
     const other = Number(el("other").value);
     if (!entry.category || !outcome) return message("請選擇主要類別與判讀結果。");
-    if (!quote.trim()) return message("請先在來源頁反白原文。");
+    if (!/[\p{L}\p{N}]/u.test(quote)) return message("請先在來源頁反白原文。");
     if (/[\uDC00-\uDFFF]/.test(text[start]) || /[\uDC00-\uDFFF]/.test(text[end])) {
       return message("請完整選取每個字元。");
     }
