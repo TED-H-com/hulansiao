@@ -122,18 +122,27 @@ def _local_quantity(plain: str, linked: frozenset[str]) -> bool:
 
 
 def _lines(text: str, joined: frozenset[str]) -> Iterator[tuple[int, str]]:
-    """Keep an already verified two-line PDF quotation together in the local inventory."""
+    """Keep up to three original PDF lines together only when anchored as one passage."""
     lines = iter(re.finditer(r"[^\n\r]+", text))
     for line in lines:
         stop = line.end()
-        if joined and stop < len(text) and text[stop] == "\n":
+        skip = 0
+        if joined:
             limit = min(line.start() + 300, len(text))
-            end = text.find("\n", stop + 1, limit)
-            if end < 0:
-                end = len(text)
-            if end <= limit and text[line.start() : end].strip(" .。") in joined:
-                next(lines, None)
-                stop = end
+            boundary = stop
+            for extra in (1, 2):
+                if boundary >= limit or text[boundary] != "\n":
+                    break
+                end = text.find("\n", boundary + 1, limit + 1)
+                if end < 0:
+                    end = len(text)
+                if end > limit or end == boundary + 1:
+                    break
+                if text[line.start() : end].strip(" .。") in joined:
+                    stop, skip = end, extra
+                boundary = end
+        for _ in range(skip):
+            next(lines, None)
         yield line.start(), text[line.start() : stop]
 
 

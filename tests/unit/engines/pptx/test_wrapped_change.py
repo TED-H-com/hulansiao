@@ -77,3 +77,26 @@ def test_no_growth_link_across_scope_or_sentence(
     result = PptxEngine().analyze_pdf(pdf, EngineContext(workdir=tmp_path))
     assert not result.findings
     assert not result.verifications
+
+
+def test_two_baselines_on_three_lines_share_one_inventory_passage(tmp_path: Path) -> None:
+    lines = (
+        "Net revenue was NT$120 million,",
+        "representing a 20% increase from NT$100 million in 2Q25",
+        "and a 65% increase from NT$80 million in 3Q24.",
+    )
+    text = ("Operating summary", *lines, "Expenses were $7,500 in 2024.")
+    pages = PdfPages("summary.pdf", "d" * 64, 430, (text,), 1)
+    result = PptxEngine().analyze_pdf(pages, EngineContext(workdir=tmp_path))
+    (good,) = result.verifications
+    (bad,) = result.findings
+    assert good.trace["computed"] == "20"
+    assert bad.trace["computed"] == "50"
+    first, other = inventory(result, result.findings).entries
+    assert first.passage.quote == "\n".join(lines)
+    assert first.status == "discrepancy"
+    assert set(first.finding_ids) == {good.id, bad.id}
+    assert other.passage.quote == text[-1]
+    assert other.status == "unresolved"
+    assert not other.finding_ids
+    assert all("\n" not in item.text for item in suggestions(result.material))
