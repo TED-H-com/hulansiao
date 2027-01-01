@@ -11,6 +11,11 @@ from hulansiao.engines.pdf import PdfPages
 from hulansiao.engines.pptx_forensics import PptxEngine
 
 FIRST = "Sales consisted of 180 online bookings and 30 box office bookings, for a combined total"
+TICKETS = (
+    "Final ticket sales consisted of 186 online bookings and 47 box office bookings, "
+    "for a combined total of "
+)
+SHIPMENTS = "North shipped 23 crates and South shipped 19 crates, for a combined total of 53"
 
 
 @pytest.mark.parametrize(
@@ -18,6 +23,10 @@ FIRST = "Sales consisted of 180 online bookings and 30 box office bookings, for 
     [
         (FIRST, "of 243 bookings.", "discrepancy"),
         (FIRST, "of 210 bookings.", "arithmetic_match"),
+        (TICKETS + "243", "bookings.", "discrepancy"),
+        (TICKETS + "233", "bookings.", "arithmetic_match"),
+        (SHIPMENTS, "crates.", "discrepancy"),
+        ("甲組得票21張，乙組得票39張，兩組合計60", "張。", "arithmetic_match"),
         ("共100名學員參加測驗，75人及格，及格率為", "55%。", "discrepancy"),
     ],
 )
@@ -46,6 +55,11 @@ def test_tail_remains_part_of_exact_source(
         ((FIRST,), ("of 243 bookings.",)),
         ((FIRST + "?", "of 243 bookings."),),
         ((FIRST, "of 243 boxes."),),
+        ((TICKETS + "243",), ("bookings.",)),
+        ((TICKETS + "243.", "bookings."),),
+        ((TICKETS + "243", "bookings including refunds."),),
+        ((TICKETS + "243", "seats."),),
+        ((SHIPMENTS, "boxes."),),
         ((FIRST, "of 243 bookings including refunds."),),
         ((FIRST, "Page 2", "of 243 bookings."),),
     ],

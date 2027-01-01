@@ -11,7 +11,6 @@ import re
 import time
 from collections.abc import Callable, Iterator
 from functools import partial
-from itertools import chain, pairwise
 from typing import Final
 
 from hulansiao.core.models import (
@@ -80,12 +79,16 @@ def _anchor(slide: Slide, paragraph: Paragraph, start: int, end: int) -> SlideAn
     )
 
 
-def _paragraphs(deck: Deck) -> Iterator[ProportionSource]:
+def _paragraphs(deck: Deck, *, join_results: bool = False) -> Iterator[ProportionSource]:
     for slide in deck.slides:
-        if not slide.hidden:
-            for block in slide.content_blocks:
-                for p in block.paragraphs:
-                    yield ProportionSource(p.text, partial(_anchor, slide, p))
+        if slide.hidden:
+            continue
+        if join_results and slide.part.startswith("page:"):
+            yield from _pdf_equations(slide)
+            continue
+        for block in slide.content_blocks:
+            for p in block.paragraphs:
+                yield ProportionSource(p.text, partial(_anchor, slide, p))
 
 
 def _proportions(deck: Deck) -> list[Finding]:
@@ -100,30 +103,43 @@ _RESULT_BREAK = re.compile(
 _RESULT_TAIL = re.compile(
     r"(?:of )?[$€£¥]?[0-9][0-9,.]* *(?:%|[a-z]{2,20}|[一-鿿]{1,4})?[。.]?", re.IGNORECASE
 )
+_RESULT_VALUE = re.compile(
+    r"(?:\b(?:total(?: of|ing|ling)?|average(?: of)?|mean(?: of)?) "
+    r"|(?:合計|總計|總額|平均|率)(?:為|達)? *)[0-9][0-9,.]*$",
+    re.IGNORECASE,
+)
+_UNIT_TAIL = re.compile(r"(?:[a-z]{2,24}s|kg|%|[一-鿿]{1,4})[。.]?", re.IGNORECASE)
 
 
-def _wrapped_results(deck: Deck) -> Iterator[ProportionSource]:
-    """Recover only a printed result split after its label on the same PDF page."""
-    for slide in deck.slides:
-        if not slide.part.startswith("page:"):
+def _wrapped_result(left: str, right: str) -> bool:
+    """A result may wrap after its label or just before the unit."""
+    if len(left) + len(right) >= 300 or re.search(r"[。;!?|｜]|[.](?![0-9])", left):
+        return False
+    return bool(
+        (_RESULT_BREAK.search(left) and _RESULT_TAIL.fullmatch(right))
+        or (_RESULT_VALUE.search(left) and _UNIT_TAIL.fullmatch(right))
+    )
+
+
+def _pdf_equations(slide: Slide) -> Iterator[ProportionSource]:
+    """Check each physical line once, keeping a wrapped unit with its value."""
+    footer = slide.printed_number.block if slide.printed_number else None
+    for i, block in enumerate(slide.blocks):
+        if block is footer:
             continue
-        for left, right in pairwise(slide.blocks):
-            if (
-                len(left.text) + len(right.text) >= 300
-                or not _RESULT_BREAK.search(left.text)
-                or not _RESULT_TAIL.fullmatch(right.text)
-                or re.search(r"[。;!?|｜]|[.](?![0-9])", left.text)
-            ):
-                continue
-            # Use one space for parsing only. Anchor the original line break
-            # so the PDF page offsets and verbatim quotation remain identical.
-            raw = left.text + "\n" + right.text
-            paragraph = Paragraph(raw, left.xpath)
-            yield ProportionSource(raw.replace("\n", " "), partial(_anchor, slide, paragraph))
+        raw = block.text
+        if i + 1 < len(slide.blocks):
+            following = slide.blocks[i + 1]
+            if following is not footer and _wrapped_result(raw, following.text):
+                raw += "\n" + following.text
+        # Never also check a truncated result without its printed unit. Only
+        # the parsing copy uses a space so evidence preserves the line break.
+        p = Paragraph(raw, block.xpath)
+        yield ProportionSource(raw.replace("\n", " "), partial(_anchor, slide, p))
 
 
 def _arithmetic(deck: Deck) -> list[Finding]:
-    return arithmetic_findings(chain(_paragraphs(deck), _wrapped_results(deck)))
+    return arithmetic_findings(_paragraphs(deck, join_results=True))
 
 
 def _changes(deck: Deck) -> list[Finding]:
