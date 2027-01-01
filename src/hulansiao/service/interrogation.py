@@ -10,16 +10,20 @@ An answer streams for as long as the provider writes. Its reader reads the piece
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Final
 
 from hulansiao.core.errors import InputError, NotFoundError, NotReadyError
+from hulansiao.core.models import Finding
 from hulansiao.core.ports import CancelToken, LLMClient
 from hulansiao.engines import adversarial
+from hulansiao.engines.base import AuditMaterial
 from hulansiao.net.deadline import attempt_deadline
 from hulansiao.service.audit import AuditOutcome
+from hulansiao.service.evidence_tools import EvidenceResult, call_tool
 
 MAX_QUESTION_CHARS: Final = adversarial.MAX_QUESTION_CHARS
 RUN_AGAIN: Final = "Run the audit again to ask about its findings."
@@ -39,6 +43,11 @@ def ask(outcome: AuditOutcome, finding_id: str, question: str, llm: LLMClient) -
     Raises NotFoundError for a finding the report does not have, NotReadyError when the engine
     kept no material, and InputError for an empty or over-long question.
     """
+    finding, material = _resolve(outcome, finding_id)
+    return adversarial.interrogate(finding, question, material, llm)
+
+
+def _resolve(outcome: AuditOutcome, finding_id: str) -> tuple[Finding, AuditMaterial]:
     finding = next((f for f in outcome.report.findings if f.id == finding_id), None)
     if finding is None:
         raise NotFoundError(
@@ -50,7 +59,35 @@ def ask(outcome: AuditOutcome, finding_id: str, question: str, llm: LLMClient) -
             f"the {outcome.report.engine.value} engine keeps no material to answer questions from",
             hint="Read the finding's evidence anchors instead.",
         )
-    return adversarial.interrogate(finding, question, outcome.material, llm)
+    return finding, outcome.material
+
+
+def follow_up(
+    outcome: AuditOutcome,
+    finding_id: str,
+    question: str,
+    llm: LLMClient,
+    *,
+    history: tuple[tuple[str, str], ...] = (),
+    tools: bool = False,
+) -> Iterator[str | EvidenceResult]:
+    """Validate before opening SSE. Both network calls run lazily inside the answer slot."""
+    if not tools and not history:
+        return ask(outcome, finding_id, question, llm)
+    finding, material = _resolve(outcome, finding_id)
+    asked = adversarial.checked_question(question)
+
+    def stream() -> Iterator[str | EvidenceResult]:
+        previous = [{"question": question, "answer": answer} for question, answer in history]
+        lookup = None
+        if tools:
+            result = call_tool(finding, material, asked, llm)
+            lookup = result.payload()
+            yield result
+        context = json.dumps({"previous": previous, "lookup": lookup}, ensure_ascii=False)
+        yield from adversarial.interrogate(finding, asked, material, llm, context=context)
+
+    return stream()
 
 
 @contextmanager
