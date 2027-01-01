@@ -1,6 +1,6 @@
 """Background audit jobs for the web app: bounded worker pool, event log, cancellation.
 
-Each job owns an append-only event log. Worker threads append progress events; SSE and
+Each job owns a bounded event log. Worker threads append progress events; SSE and
 WebSocket handlers read the log by sequence number, so a client that reconnects resumes
 where it left off. Finished jobs are kept (bounded) so their reports can still be fetched,
 together with the material the engine prepared, which questions about findings are answered
@@ -16,11 +16,12 @@ import secrets
 import shutil
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from enum import StrEnum
+from itertools import islice
 from pathlib import Path
 from typing import Final
 
@@ -35,6 +36,8 @@ from hulansiao.service.audit import AuditOutcome
 from hulansiao.service.byok import OwnKeyLLM
 from hulansiao.web.conversations import Conversations
 
+#: Each job keeps its latest progress and final event with their original sequence IDs.
+MAX_JOB_EVENTS: Final = 1_024
 #: Event types sent to clients; "done", "error" and "cancelled" are terminal.
 TERMINAL_EVENTS: Final = frozenset({"done", "error", "cancelled"})
 
@@ -72,7 +75,7 @@ class Job:
     outcome: AuditOutcome | None = field(default=None, repr=False)
     error: dict[str, str] | None = None
     cancel: CancelToken = field(default_factory=CancelToken)
-    events: list[JobEvent] = field(default_factory=list)
+    events: deque[JobEvent] = field(default_factory=lambda: deque(maxlen=MAX_JOB_EVENTS))
     #: The LLM client for the adversarial stage when the user brought their own key; None
     #: means the server's provider (if any). Closed and dropped when the audit ends.
     llm: OwnKeyLLM | None = field(default=None, repr=False)
@@ -81,14 +84,32 @@ class Job:
 
     def emit(self, type_: str, data: dict[str, JsonValue]) -> JobEvent:
         with self._lock:
-            event = JobEvent(seq=len(self.events), type=type_, data=data)
+            seq = self.events[-1].seq + 1 if self.events else 0
+            event = JobEvent(seq=seq, type=type_, data=data)
             self.events.append(event)
             return event
 
     def events_after(self, seq: int) -> list[JobEvent]:
-        """Events with a sequence number greater than `seq` (-1 for all)."""
+        """Return retained events newer than the cursor, including the terminal event."""
         with self._lock:
-            return self.events[seq + 1 :]
+            if not self.events or seq >= self.events[-1].seq:
+                return []
+            start = max(0, seq + 1 - self.events[0].seq)
+            return list(islice(self.events, start, None))
+
+    def replay_cursor(self, requested: int) -> int | None:
+        """None means the reader has already seen the terminal event.
+
+        An oversized cursor on a running job must not skip a future terminal event.
+        Read the last event itself, since settling the job precedes emitting it.
+        """
+        with self._lock:
+            if not self.events:
+                return -1
+            latest = self.events[-1]
+            if requested >= latest.seq and latest.type in TERMINAL_EVENTS:
+                return None
+            return min(requested, latest.seq)
 
     @property
     def finished(self) -> bool:

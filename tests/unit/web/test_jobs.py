@@ -20,7 +20,14 @@ from hulansiao.core.router import Target, route
 from hulansiao.service.audit import AuditOutcome, AuditService
 from hulansiao.service.byok import own_key_llm
 from hulansiao.service.config import load_settings
-from hulansiao.web.jobs import TERMINAL_EVENTS, Job, JobManager, JobProgress, JobStatus
+from hulansiao.web.jobs import (
+    MAX_JOB_EVENTS,
+    TERMINAL_EVENTS,
+    Job,
+    JobManager,
+    JobProgress,
+    JobStatus,
+)
 from hulansiao_testkit.decks import build_deck, numbered
 from hulansiao_testkit.llm_server import LoopbackProvider
 
@@ -272,3 +279,18 @@ def test_cancelled_queue_entries_do_not_retain_evicted_jobs() -> None:
         assert reference() is None
     finally:
         manager.shutdown()
+
+
+def test_replay_is_bounded_monotonic_and_does_not_skip_terminal_event() -> None:
+    job = Job(id="job_x", target=TEXT, display="post", created_at=0)
+    for _ in range(MAX_JOB_EVENTS + 2):
+        job.emit("progress", {})
+    assert len(job.events) == MAX_JOB_EVENTS
+    assert job.events_after(-1)[0].seq == 2
+    assert job.settle(JobStatus.DONE)
+    cursor = job.replay_cursor(100_000)
+    assert cursor == MAX_JOB_EVENTS + 1
+    done = job.emit("done", {})
+    assert job.events_after(cursor) == [done]
+    assert job.replay_cursor(done.seq) is None
+    assert len(job.events) == MAX_JOB_EVENTS

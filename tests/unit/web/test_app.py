@@ -266,6 +266,12 @@ def test_text_audit_streams_progress_to_done(report: AuditReport) -> None:
         assert [seq for seq, _, _ in resumed] == [2, 3]
         garbage = read_sse(client, job["links"]["events"], **{"last-event-id": "abc"})
         assert len(garbage) == 4
+        for invalid in ("--1", "9" * 5000):
+            assert len(read_sse(client, job["links"]["events"], **{"last-event-id": invalid})) == 4
+        for seen in ("3", "999"):
+            stopped = client.get(job["links"]["events"], headers={"last-event-id": seen})
+            assert stopped.status_code == 204
+            assert not stopped.content
         detail = client.get(job["links"]["self"]).json()
         assert detail["status"] == "done"
         assert detail["findings"] == len(report.findings)
@@ -355,6 +361,10 @@ def test_websocket_resume_and_unknown_job(report: AuditReport) -> None:
         read_sse(client, job["links"]["events"])
         with client.websocket_connect(f"{WS_BASE}{job['links']['ws']}?after=1") as socket:
             assert [socket.receive_json()["seq"] for _ in range(2)] == [2, 3]
+        with client.websocket_connect(f"{WS_BASE}{job['links']['ws']}?after=3") as socket:
+            with pytest.raises(WebSocketDisconnect) as ended:
+                socket.receive_json()
+            assert ended.value.code == 1000
         with client.websocket_connect(f"{WS_BASE}/api/audits/job_missing/ws") as socket:
             message = socket.receive_json()
             assert message["type"] == "error"

@@ -327,7 +327,7 @@ def _int_or(value: str | None, default: int) -> int:
     if value is None:
         return default
     text = value.strip()
-    return int(text) if text.lstrip("-").isdigit() else default
+    return int(text) if re.fullmatch(r"-?[0-9]{1,18}", text) else default
 
 
 def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
@@ -527,12 +527,14 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
         job_id: str,
         request: Request,
         last_event_id: Annotated[str | None, Header()] = None,
-    ) -> StreamingResponse:
+    ) -> Response:
         job = job_or_404(job_id)
-        after = _int_or(last_event_id, -1)
+        after = job.replay_cursor(_int_or(last_event_id, -1))
+        if after is None:
+            # HTTP 204 also tells EventSource not to retry a completed stream.
+            return Response(status_code=204)
 
-        async def stream() -> AsyncIterator[str]:
-            last = after
+        async def stream(last: int) -> AsyncIterator[str]:
             idle = 0.0
             yield "retry: 3000\n\n"
             while True:
@@ -551,7 +553,7 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
                     yield ": keepalive\n\n"
 
         return StreamingResponse(
-            stream(),
+            stream(after),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
@@ -577,8 +579,11 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
                 if isinstance(message, dict) and message.get("action") == "cancel":
                     jobs.cancel(job.id, "cancelled by user")
 
+        last = job.replay_cursor(_int_or(websocket.query_params.get("after"), -1))
+        if last is None:
+            await websocket.close(code=1000)
+            return
         reader_task = asyncio.create_task(reader())
-        last = _int_or(websocket.query_params.get("after"), -1)
         try:
             while not reader_task.done():
                 for event in job.events_after(last):
