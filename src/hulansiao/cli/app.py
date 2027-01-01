@@ -44,6 +44,7 @@ from hulansiao.store.audits import MAX_LIST_LIMIT, AuditStore
 
 if TYPE_CHECKING:
     from hulansiao.engines.social_guru.registry_verify import RegistryVerification
+    from hulansiao.service.audit import PdfMode
 
 #: Findings listed in the terminal summary; the report files hold all of them.
 SUMMARY_ROWS = 10
@@ -163,6 +164,16 @@ def parse_layout(value: str) -> Layout:
     raise typer.BadParameter(f"unknown card layout {value!r}; choose landscape or portrait")
 
 
+def parse_pdf_mode(value: str) -> PdfMode:
+    if value == "auto":
+        return "auto"
+    if value == "report":
+        return "report"
+    if value == "paper":
+        return "paper"
+    raise typer.BadParameter("Choose auto, report or paper.", param_hint="--pdf-mode")
+
+
 def print_summary(report: AuditReport, written: list[Path]) -> None:
     band_en, band_zh = BAND_LABELS[report.score.band]
     score = score_label(report.score.value, report.score.band, scale=True)
@@ -242,6 +253,15 @@ def check(
             "--official-data", help="Compare dated claims with public Taiwanese datasets locally."
         ),
     ] = False,
+    pdf_mode: Annotated[
+        str,
+        typer.Option(
+            "--pdf-mode",
+            metavar="auto|report|paper",
+            help="Detect PDFs automatically or choose report for deck and business checks "
+            "or paper for scholarly checks.",
+        ),
+    ] = "auto",
     require_review: Annotated[
         bool, typer.Option("--require-review", help="Require two successful keyed AI passes.")
     ] = False,
@@ -263,6 +283,7 @@ def check(
     """Audit one target and write hulan-report.{html,json,md} and hulan-card.png."""
     formats = parse_formats(fmt)
     layout = parse_layout(card)
+    mode = parse_pdf_mode(pdf_mode)
     progress = None if quiet else ConsoleProgress(err_console)
     try:
         settings = settings_from(env_file, llm=llm, model=model)
@@ -279,7 +300,8 @@ def check(
         with open_runtime(settings, history=not no_history) as runtime:
             if runtime.store_error is not None and not quiet:
                 note_store_unavailable(runtime.store_error)
-            report = runtime.service.audit(target, base_dir=Path.cwd(), progress=progress)
+            service = runtime.service if mode == "auto" else replace(runtime.service, pdf_mode=mode)
+            report = service.audit(target, base_dir=Path.cwd(), progress=progress)
             saved = not no_history and in_history(runtime.store, report.id)
     except HulansiaoError as exc:
         fail(exc)

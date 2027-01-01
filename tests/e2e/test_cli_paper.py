@@ -82,6 +82,28 @@ def test_cli_routes_pdf_pitch_deck_by_content(tmp_path: Path) -> None:
     assert any(finding.detector == "pptx.pagination" for finding in report.findings)
 
 
+@pytest.mark.parametrize(
+    ("mode", "expected"), [("report", EngineId.PPTX), ("paper", EngineId.PAPER)]
+)
+def test_cli_pdf_mode_overrides_content(tmp_path: Path, mode: str, expected: EngineId) -> None:
+    data = FIXTURE_PATH.read_bytes() if mode == "report" else pitch_deck_pdf()
+    (tmp_path / "sample.pdf").write_bytes(data)
+    result = _run("sample.pdf", "--pdf-mode", mode, "-f", "json", "-o", "out", cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    report = AuditReport.model_validate_json((tmp_path / "out" / "hulan-report.json").read_bytes())
+    assert report.engine is expected
+
+
+@pytest.mark.parametrize(
+    ("mode", "message"), [("unknown", "Choose auto, report or paper"), ("paper", "Choose a PDF")]
+)
+def test_cli_rejects_invalid_pdf_mode(tmp_path: Path, mode: str, message: str) -> None:
+    result = _run("A fictional social post.", "--pdf-mode", mode, cwd=tmp_path)
+    assert result.returncode == 2, result.stderr
+    assert message in " ".join(result.stderr.split())
+    assert not (tmp_path / "hulansiao-out").exists()
+
+
 def test_cli_identifier_offline_exits_with_a_hint(tmp_path: Path) -> None:
     result = _run(HALLUCINATED_DOI, cwd=tmp_path)
     assert result.returncode == 2
