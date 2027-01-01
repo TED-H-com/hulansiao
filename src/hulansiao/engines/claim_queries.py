@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from bisect import bisect_right
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Final
 
@@ -120,11 +121,28 @@ def _local_quantity(plain: str, linked: frozenset[str]) -> bool:
     )
 
 
+def _lines(text: str, joined: frozenset[str]) -> Iterator[tuple[int, str]]:
+    """Keep an already verified two-line PDF quotation together in the local inventory."""
+    lines = iter(re.finditer(r"[^\n\r]+", text))
+    for line in lines:
+        stop = line.end()
+        if joined and stop < len(text) and text[stop] == "\n":
+            limit = min(line.start() + 300, len(text))
+            end = text.find("\n", stop + 1, limit)
+            if end < 0:
+                end = len(text)
+            if end <= limit and text[line.start() : end].strip(" .。") in joined:
+                next(lines, None)
+                stop = end
+        yield line.start(), text[line.start() : stop]
+
+
 def _ranked(
     material: AuditMaterial, *, for_search: bool, linked: frozenset[str] = frozenset()
 ) -> list[tuple[int, int, Suggestion]]:
     ranked: list[tuple[int, int, Suggestion]] = []
     seen: set[str] = set()
+    joined = frozenset(quote for quote in linked if "\n" in quote)
     left = _MAX_CHARS
     for doc in material.documents:
         if left <= 0:
@@ -137,10 +155,11 @@ def _ranked(
             continue
         text = doc.text[:left]
         left -= len(text)
-        for line in re.finditer(r"[^\n\r]+", text):
-            if line.end() == len(text) < len(doc.text):
+        allow_join = not for_search and doc.doc_id.startswith("page-")
+        for offset, line in _lines(text, joined if allow_join else frozenset()):
+            if offset + len(line) == len(text) < len(doc.text):
                 break
-            for sentence in split_sentences(line.group()):
+            for sentence in split_sentences(line):
                 raw = sentence.text
                 if not (10 if for_search else 4) <= len(raw) <= 300:
                     continue
@@ -178,7 +197,7 @@ def _ranked(
                 query = keywords(plain) if for_search else ""
                 if for_search and not query:
                     continue
-                start = line.start() + sentence.start
+                start = offset + sentence.start
                 item = Suggestion(doc.doc_id, start, raw, query, _page(doc, start))
                 ranked.append((-rank, len(ranked), item))
     return ranked

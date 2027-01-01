@@ -11,6 +11,7 @@ import re
 import time
 from collections.abc import Callable, Iterator
 from functools import partial
+from itertools import chain, pairwise
 from typing import Final
 
 from hulansiao.core.models import (
@@ -91,8 +92,38 @@ def _proportions(deck: Deck) -> list[Finding]:
     return proportion_findings(EngineId.PPTX, _paragraphs(deck), include_verified=True)
 
 
+_RESULT_BREAK = re.compile(
+    r"(?:\b(?:total|average|mean|rate|increase|decrease)(?: of)?"
+    r"|合計|總計|總額|平均|率)(?:為|達)?$",
+    re.IGNORECASE,
+)
+_RESULT_TAIL = re.compile(
+    r"(?:of )?[$€£¥]?[0-9][0-9,.]* *(?:%|[a-z]{2,20}|[一-鿿]{1,4})?[。.]?", re.IGNORECASE
+)
+
+
+def _wrapped_results(deck: Deck) -> Iterator[ProportionSource]:
+    """Recover only a printed result split after its label on the same PDF page."""
+    for slide in deck.slides:
+        if not slide.part.startswith("page:"):
+            continue
+        for left, right in pairwise(slide.blocks):
+            if (
+                len(left.text) + len(right.text) >= 300
+                or not _RESULT_BREAK.search(left.text)
+                or not _RESULT_TAIL.fullmatch(right.text)
+                or re.search(r"[。;!?|｜]|[.](?![0-9])", left.text)
+            ):
+                continue
+            # Use one space for parsing only. Anchor the original line break
+            # so the PDF page offsets and verbatim quotation remain identical.
+            raw = left.text + "\n" + right.text
+            paragraph = Paragraph(raw, left.xpath)
+            yield ProportionSource(raw.replace("\n", " "), partial(_anchor, slide, paragraph))
+
+
 def _arithmetic(deck: Deck) -> list[Finding]:
-    return arithmetic_findings(_paragraphs(deck))
+    return arithmetic_findings(chain(_paragraphs(deck), _wrapped_results(deck)))
 
 
 def _changes(deck: Deck) -> list[Finding]:
