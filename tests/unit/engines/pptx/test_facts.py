@@ -589,3 +589,17 @@ def test_slide_names_mention_typed_page_numbers() -> None:
     assert slide_name(deck, 1) == "slide 1"
     assert slide_name(deck, 2) == "slide 2 (printed page 20)"
     assert slide_name(deck, 7) == "slide 7"
+
+
+def test_year_at_final_full_stop_without_header() -> None:
+    _, table = _read(
+        SlideSpec(
+            "Financial summary",
+            body="Wintercap Tools reported sales of $4.5 million for fiscal 2024.",
+        )
+    )
+    fact = _one(table, Metric.REVENUE)
+    assert fact.period is not None
+    assert fact.period.year == 2024
+    assert not fact.period.inherited
+    assert not facts_module.analyze("Sales of $2024.55.", ()).periods

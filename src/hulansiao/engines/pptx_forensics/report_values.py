@@ -201,6 +201,43 @@ _STOCK = re.compile(
 _ACCOUNT = re.compile(r"(營業收入|營收|銷售額|支出|收入)(?:合計|總計|為)(?=(?:新[臺台]幣)?[0-9])")
 
 
+# Both the year and company can lead the sentence. Carry the accounting basis
+# into the scope key: fiscal and calendar years need not cover the same dates.
+_FINANCIAL_YEAR = r"(?:in|for) (?P<basis>fiscal|calendar)(?: year)? (?P<year>(?:19|20)[0-9]{2})"
+_COMPANY = r"(?P<company>[a-z][a-z&.'-]{1,29}(?: [a-z&.'-]{1,30}){0,6})"
+_MEASURE = r"(?P<metric>(?:consolidated )?(?:net |gross )?(?:sales|revenue|income|profit))"
+_PRICE = (
+    rf"(?P<currency>US\$|NT\$|HK\$|\$|USD|TWD|HKD|EUR|GBP) ?(?P<price>{_NUMBER})"
+    r"(?: (?P<scale>thousand|million|billion))?"
+)
+_DECLARATION = re.compile(
+    rf"{_COMPANY} (?:reported|recorded) {_MEASURE} of {_PRICE} {_FINANCIAL_YEAR}", re.IGNORECASE
+)
+_SUMMARY = re.compile(
+    rf"{_FINANCIAL_YEAR}, {_MEASURE} (?:at|of|for) {_COMPANY} (?:totall?ed|was|were) {_PRICE}",
+    re.IGNORECASE,
+)
+
+
+def _financial(text: str, cells: tuple[SlideAnchor, ...]) -> _Reading | None:
+    match = _DECLARATION.fullmatch(text) or _SUMMARY.fullmatch(text)
+    if not match:
+        return None
+    scale = {"thousand": 1000, "million": 1_000_000, "billion": 1_000_000_000}.get(
+        (match["scale"] or "").lower(), 1
+    )
+    price = Decimal(match["price"].replace(",", ""))
+    precision = (
+        Decimal("0.5").scaleb(int(price.as_tuple().exponent))
+        if scale > 1 or "." in match["price"]
+        else Decimal(0)
+    )
+    label = f"{match['company']} {match['metric']} ({match['basis']})".casefold()
+    return _Reading(
+        label, match["year"], match["currency"].upper(), price * scale, precision * scale, cells
+    )
+
+
 def _prose(text: str, cells: tuple[SlideAnchor, ...]) -> _Reading | None:
     if len(text) > 180:
         return None
@@ -208,6 +245,8 @@ def _prose(text: str, cells: tuple[SlideAnchor, ...]) -> _Reading | None:
     if re.search(r"[0-9] [0-9]", text) or _IGNORE.search(text) or _UNCERTAIN.search(text):
         return None
     if re.search(r"[a-zA-Z]", text):
+        if financial := _financial(text, cells):
+            return financial
         if suffix := _EN_YEAR_AT_END.search(text):
             text = f"{suffix[1]}, {text[: suffix.start()]}"
         text = re.sub(r"\ba total of (?=[0-9])", "", text, flags=re.IGNORECASE)

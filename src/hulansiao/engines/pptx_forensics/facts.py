@@ -429,7 +429,7 @@ _OPENERS: Final = "(（【["
 _CLOSERS: Final = ")）】]"
 _YEAR_TOKEN: Final = re.compile(
     r"(?<![0-9A-Za-z$])(?:FY\s*(?P<fy>(?:19|20)[0-9]{2})|(?P<year>(?:19|20)[0-9]{2}))"
-    r"(?P<suffix>\s*年度|\s*年|[EFA](?![A-Za-z]))?(?![0-9/\-.:])",
+    r"(?P<suffix>\s*年度|\s*年|[EFA](?![A-Za-z]))?(?![0-9/\-:]|\.(?!\s*$))",
     re.IGNORECASE,
 )
 _EXTRA_PERIOD: Final = re.compile(

@@ -272,3 +272,38 @@ def test_dated_rewording_preserves_both_original_passages(
 def test_dated_rewording_does_not_erase_differences(tmp_path: Path, left: str, right: str) -> None:
     result = _audit(tmp_path, left, right)
     assert not (*result.findings, *result.verifications)
+
+
+def test_fiscal_year_at_sentence_end_survives_a_running_header(tmp_path: Path) -> None:
+    left = "Ashbay Tools reported consolidated net sales of $6.5 million for fiscal 2024."
+    right = "For fiscal 2024, consolidated net sales at Ashbay Tools totaled $8.2 million."
+    pages = [f"Report excerpt\n{t}\nFooter page {i}" for i, t in enumerate([left, right], 1)]
+    result = _audit(tmp_path, *pages)
+    (issue,) = result.findings
+    assert issue.detector == "pptx.cross_slide"
+    assert [(a.page, a.quote) for a in issue.evidence if isinstance(a, TextSpanAnchor)] == [
+        (1, left),
+        (2, right),
+    ]
+    assert not result.verifications
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        ("Ashbay Tools", "Stillpoint Tools"),
+        ("fiscal", "calendar"),
+        ("2024", "2023"),
+        ("net", "gross"),
+        ("consolidated net", "net"),
+        ("$8.2 million", "HK$8.2 million"),
+        ("$8.2 million", "$6,510,000"),
+    ],
+)
+def test_named_fiscal_figures_keep_scope_and_scale(
+    tmp_path: Path, replacement: tuple[str, str]
+) -> None:
+    left = "Ashbay Tools reported consolidated net sales of $6.5 million for fiscal 2024."
+    right = "For fiscal 2024, consolidated net sales at Ashbay Tools totaled $8.2 million."
+    result = _audit(tmp_path, left, right.replace(*replacement))
+    assert not (*result.findings, *result.verifications)
