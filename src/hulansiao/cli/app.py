@@ -160,11 +160,11 @@ def print_summary(report: AuditReport, written: list[Path]) -> None:
     band_en, band_zh = BAND_LABELS[report.score.band]
     score = score_label(report.score.value, report.score.band, scale=True)
     count = len(report.findings)
-    out_console.print(REVIEW_LABELS[report.review_status])
     out_console.print(
         f"[bold]{shown(report.title)}[/bold]\nHulan Score [bold]{score}[/bold]"
         f" · {band_en} ({band_zh}) · {counted(count, 'finding')}"
     )
+    out_console.print(REVIEW_LABELS[report.review_status])
     if report.verifications:
         out_console.print(f"Arithmetic checked · 算式相符 {len(report.verifications)}")
         for check in report.verifications[:SUMMARY_ROWS]:
