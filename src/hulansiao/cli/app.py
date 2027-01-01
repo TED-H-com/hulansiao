@@ -174,7 +174,14 @@ def print_summary(report: AuditReport, written: list[Path]) -> None:
     out_console.print(REVIEW_LABELS[report.review_status])
     if report.inventory.entries:
         out_console.print(shown(inventory_heading(report.inventory)))
-        remaining = [e for e in report.inventory.entries if e.status in ("unresolved", "review")]
+        remaining = sorted(
+            (
+                e
+                for e in report.inventory.entries
+                if e.sources or e.status in ("unresolved", "review")
+            ),
+            key=lambda e: not e.sources,
+        )
         for entry in remaining[:SUMMARY_ROWS]:
             out_console.print(shown(inventory_line(entry)))
     if report.verifications:

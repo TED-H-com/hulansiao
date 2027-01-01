@@ -13,6 +13,7 @@ from hulansiao.core.options import OFFICIAL_DATA
 from hulansiao.core.ports import Fetcher, FetchResult, FixedClock
 from hulansiao.engines.base import AuditDocument, AuditMaterial, EngineContext
 from hulansiao.engines.disclosures import ENDPOINT, lookup_disclosures
+from hulansiao.report.claims import inventory_line
 from hulansiao.service.audit import Adapters, AuditService
 from hulansiao.service.config import engine_options, load_settings
 from hulansiao_testkit.decks import SlideSpec, build_deck
@@ -55,6 +56,11 @@ def test_disclosure_is_local_and_unscored(tmp_path: Path, claim: str, expected: 
     report = service.audit(str(path))
     (source,) = report.inventory.entries[-1].sources
     assert source.rating == expected
+    entry = report.inventory.entries[-1]
+    assert entry.status == ("source_match" if expected == "agrees" else "source_difference")
+    assert "123456 千元" in inventory_line(entry)
+    assert "2026-12-22" in inventory_line(entry)
+    assert ENDPOINT in inventory_line(entry)
     assert source.source.retrieved_at == CLOCK.now()
     assert source.source.quote
     assert "123456 千元" in source.source.quote

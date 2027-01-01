@@ -16,6 +16,7 @@ from hulansiao.core.models import (
     Basis,
     ClaimEntry,
     ClaimInventory,
+    ClaimSource,
     ClaimStatus,
     Finding,
     SlideAnchor,
@@ -212,7 +213,7 @@ def _matches(item: Suggestion, finding: Finding) -> bool:
     return False
 
 
-def _status(items: list[Finding]) -> ClaimStatus:
+def _status(items: list[Finding], sources: tuple[ClaimSource, ...]) -> ClaimStatus:
     if any(
         f.basis is not Basis.PROBABILISTIC
         and f.verdict
@@ -224,8 +225,15 @@ def _status(items: list[Finding]) -> ClaimStatus:
         for f in items
     ):
         return "discrepancy"
+    ratings = {
+        ref.rating for ref in sources if ref.source.source in {"twse.monthly", "moi.population"}
+    }
+    if "differs" in ratings:
+        return "source_difference"
     if any(f.verdict is not Verdict.VERIFIED for f in items):
         return "review"
+    if ratings == {"agrees"}:
+        return "source_match"
     if items and all(f.trace.get("operation") == "citation_label" for f in items):
         return "citation_match"
     if items and all(f.trace.get("operation") == "cross_page" for f in items):
@@ -264,17 +272,17 @@ def inventory(result: EngineResult, findings: tuple[Finding, ...]) -> ClaimInven
             quote=item.text,
             page=item.page,
         )
+        sources = tuple(
+            source
+            for source in result.sources
+            if source.document == item.document and passage.start <= source.start < passage.end
+        )
         entries.append(
             ClaimEntry(
                 passage=passage,
-                status=_status(linked),
+                status=_status(linked, sources),
                 finding_ids=tuple(f.id for f in linked),
-                sources=tuple(
-                    source
-                    for source in result.sources
-                    if source.document == item.document
-                    and passage.start <= source.start < passage.end
-                ),
+                sources=sources,
             )
         )
     visible = [

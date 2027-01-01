@@ -402,7 +402,14 @@ class ClaimSource(Frozen):
 
 
 ClaimStatus = Literal[
-    "discrepancy", "arithmetic_match", "citation_match", "value_match", "review", "unresolved"
+    "discrepancy",
+    "arithmetic_match",
+    "citation_match",
+    "value_match",
+    "review",
+    "unresolved",
+    "source_match",
+    "source_difference",
 ]
 
 

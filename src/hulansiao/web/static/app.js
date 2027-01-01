@@ -719,7 +719,7 @@ function renderReport(view, links) {
     const toggle = el("input", { type: "checkbox" });
     const list = el("ol");
     function filter() {
-      const rows = view.inventory.filter(row => !toggle.checked || ["unresolved", "review"].includes(row.status));
+      const rows = view.inventory.filter(row => !toggle.checked || ["unresolved", "review", "source_difference"].includes(row.status));
       list.replaceChildren(...rows.map(row => el("li", { text: row.text })));
     }
     toggle.addEventListener("change", filter);
