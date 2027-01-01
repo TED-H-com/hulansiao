@@ -16,7 +16,7 @@ import pytest
 from playwright.sync_api import sync_playwright
 
 from hulansiao.browser import audit_pptx
-from hulansiao.core.models import AuditReport, SlideAnchor, TextSpanAnchor
+from hulansiao.core.models import AuditReport, EngineId, SlideAnchor, TextSpanAnchor
 from hulansiao.core.numbers import normalize_width
 from hulansiao.service.audit import AuditService
 from hulansiao_testkit.decks import SlideSpec, build_deck
@@ -30,6 +30,9 @@ else:
 _STYLE = """@page{size:360mm 205mm;margin:0}
 body{margin:0;font:17px "Noto Sans CJK TC"}
 section{padding:54px;page-break-after:always}p{white-space:pre}
+"""
+_A4 = """@page{size:A4}
+body{font:15px "Noto Sans CJK TC"}section{white-space:pre-wrap;break-after:page}
 """
 
 
@@ -97,8 +100,10 @@ def test_each_development_document_in_pptx_and_pdf() -> None:
 
 
 @pytest.mark.browser
-def test_pdf_with_running_headers_and_a_wrapped_result(tmp_path: Path) -> None:
-    """Do not let page furniture displace a period or sever a printed equation."""
+@pytest.mark.parametrize("portrait", [False, True], ids=["running-headers", "plain-a4"])
+def test_pdf_layout_and_native_routing(tmp_path: Path, portrait: bool) -> None:
+    """Check printed equations with both running headers and narrow portrait line breaks."""
+    style = _A4 if portrait else _STYLE
     corpus = Path(__file__).parents[1] / "fixtures" / "business_reports.jsonl"
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
@@ -107,12 +112,16 @@ def test_pdf_with_running_headers_and_a_wrapped_result(tmp_path: Path) -> None:
             doc: generate_challenge.Document = json.loads(row)
             sections = []
             for n, text in enumerate(doc["pages"], 1):
-                body = html.escape(text).replace("combined total of ", "combined total\nof ")
+                body = html.escape(text)
+                if portrait:
+                    sections.append(f"<section>{body}</section>")
+                    continue
+                body = body.replace("combined total of ", "combined total\nof ")
                 sections.append(
                     f"<section>Operating results<p>{body}</p>Printed copy · Page {n}</section>"
                 )
             markup = "".join(sections)
-            page.set_content(f'<html lang="zh-Hant"><style>{_STYLE}</style>{markup}</html>')
+            page.set_content(f'<html lang="zh-Hant"><style>{style}</style>{markup}</html>')
             pdf = page.pdf(prefer_css_page_size=True)
             _assert_file(pdf, "pdf", doc)
             # The native host classifies a PDF before it chooses a detector.
@@ -120,6 +129,7 @@ def test_pdf_with_running_headers_and_a_wrapped_result(tmp_path: Path) -> None:
             path = tmp_path / f"{doc['id']}.pdf"
             path.write_bytes(pdf)
             native = AuditService().audit(str(path))
+            assert native.engine == EngineId.PPTX, doc["id"]
             (label,) = doc["expected"]
             assert any(
                 entry.passage.page == label["page"]
