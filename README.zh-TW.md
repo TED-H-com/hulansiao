@@ -99,7 +99,7 @@ wrote hulansiao-out/hulan-card.png
 
 [五輪討論與驗收案例](docs/AUDIT_REVIEW.zh-TW.md)
 
-**投資簡報是 PDF 嗎？** 執行 `hulansiao check deck.pdf`、把檔案拖進 `hulansiao serve` 的網頁，或交給 MCP 工具 `audit_target`。系統會依 PDF 檔案或 `.pdf` 直連網址的內容，判斷要查核簡報或論文。報告會列出實際查核範圍，並附上 PDF 頁碼與可選取的原文。本機可安裝 OCR 套件擷取掃描頁文字供人核對。
+**查核 PDF 時怎麼選模式？** 執行 `hulansiao check report.pdf` 時，系統會依 PDF 檔案或 `.pdf` 直連網址的內容自動分類。先看結果列出的查核範圍。核對營運數字與跨頁差異時可指定 `hulansiao check report.pdf --pdf-mode report`，查論文引文則用 `--pdf-mode paper`。本機網頁可逐檔選擇。REST 表單和 MCP 工具 `audit_target` 接受 `pdf_mode`，可填 `auto`、`report` 或 `paper`。每項 PDF 發現附上頁碼與可選取的原文。本機可安裝 OCR 套件擷取掃描頁文字供人核對。
 
 發現只描述證據呈現的事實，措辭中性（「印出的頁碼從 15 跳到 20」、「截至 2026-12-30 未獲佐證」），並標記為需要人工複核，從不揣測動機。
 

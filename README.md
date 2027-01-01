@@ -130,10 +130,12 @@ The steps above install the current preview. The older v0.1.0 tag predates these
   the report skips missing-citation and overclaim checks but keeps local arithmetic and
   complete reference entries. Repeated reference numbers stay unlinked.
 
-**Checking an investor presentation in PDF.** Run `hulansiao check deck.pdf`, drop it into
-`hulansiao serve` or give it to the MCP tool `audit_target`. For files and direct `.pdf` links,
-hulansiao uses the content to choose between deck and paper checks. Check the report notices
-to see which checks ran. PDF findings point to the page and quote the selectable text.
+**Checking a PDF.** For files and direct `.pdf` links, `hulansiao check report.pdf` chooses
+between report and paper checks. Read the scope notice to see which checks ran. For an
+operations report, use `hulansiao check report.pdf --pdf-mode report` to check numbers across
+pages. Use `--pdf-mode paper` for citations. The local web app offers the same choice per file.
+The REST form and MCP tool `audit_target` accept `pdf_mode` (`auto`, `report`, or `paper`).
+The browser preview on GitHub Pages always checks reports. PDF findings quote the page text.
 The native OCR extra can recover unverified scan excerpts for manual confirmation.
 
 Findings describe what the evidence shows, in neutral words ("printed numbers skip pages

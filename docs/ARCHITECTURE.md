@@ -64,7 +64,8 @@ flowchart LR
 2. **Run the engine.** `service.audit` normally picks the engine for the target kind and calls
    `engine.analyze(target, ctx)`. For PDF files and direct `.pdf` links, the worker reads the
    pages once with `engines.pdf.read_pages`. It uses `is_pdf_deck` to check for pitch language,
-   financial metrics, page layout and scholarly headings. The selected deck or paper engine
+   financial metrics, page layout, operating figures and scholarly headings. A per-request
+   `pdf_mode` of `report` or `paper` bypasses classification. The selected deck or paper engine
    receives those same pages through `analyze_pdf(pages, ctx)`. Only papers go on to scholarly
    lookups. DOI and arXiv inputs, including arXiv PDF links, retain the paper workflow.
    The `EngineContext` carries the limits, the clock, a cancel
@@ -191,7 +192,7 @@ that terminates the process directly), git can keep running.
   "Interrogate this flaw" drawer streams a model's answer to a question about one finding, and
   a panel lists, searches and deletes saved reports.
 - **MCP server** (`mcp.server`): `audit_target`, `diff_pptx_forensics`, `verify_citations` and
-  `trace_repo_claims` over stdio. For a PDF, `audit_target` chooses the engine automatically.
+  `trace_repo_claims` over stdio. For a PDF, `audit_target` defaults to `pdf_mode="auto"`.
   The deck and citation tools reject a mismatched document before running checks.
   Each summary includes up to 25 findings with all their anchors and quotes, plus the number
   left out.

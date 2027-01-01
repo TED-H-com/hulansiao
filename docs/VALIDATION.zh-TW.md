@@ -54,8 +54,13 @@ uv run --frozen pytest -q tests/e2e/test_challenge_files.py
 | 資料不足保留待查證 | 5 / 5 | 5 / 5 |
 | 對照文件出現誤報 | 0 / 10 | 0 / 10 |
 
-兩次各有 2 / 2、15 / 15 項判讀可回到原文。修正後另將同一批資料轉為 20 份 PDF 和 20 份 PPTX，40 次測試均符合標註。對新題的效能仍須另外評估。可用以下指令重現目前版本。
+兩次各有 2 / 2、15 / 15 項判讀可回到原文。修正後另將同一批資料轉為 20 份 PDF 和 20 份 PPTX，40 次測試均符合標註。
+
+同一批 PDF 再加上頁首頁尾與換行，瀏覽器初查有 18 / 20 份符合標註。修正會計年度的句界與換行後的合計數字後，20 / 20 份符合。本機自動分類時仍只有 8 / 20 份符合，另 12 份被送去查論文。加入營運報告的版面與數量特徵後，本機也達到 20 / 20。這裡的「符合」包含正確保留待查證項目。排版變體沒有增加獨立樣本數。
+
+若 PDF 的查核範圍顯示為論文，可在本機網頁改選報告，或用 `hulansiao check report.pdf --pdf-mode report` 重新核對數字。可用以下指令重跑原文與檔案測試。
 
 ~~~sh
 uv run --frozen python scripts/evaluate_claims.py tests/fixtures/business_reports.jsonl
+uv run --frozen pytest tests/e2e/test_challenge_files.py
 ~~~

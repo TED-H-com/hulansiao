@@ -113,7 +113,7 @@
       "findings.other": "{n} findings",
 
       "try.title": "Try it in your browser",
-      "try.lead": "Get a preliminary check of a PPTX or PDF. The file stays in this tab. The checker reads selectable PDF text. Keyword lookup is optional.",
+      "try.lead": "Check PPTX slides or selectable PDF text in this tab. Files stay on your device. PDFs use report checks here. For papers, choose paper mode in the local app. Keyword lookup is optional.",
       "audit.onlyOpen": "Only show open statements",
       "audit.claims": "Candidate statements · {n} · Readable pages {read}/{total} · Select a passage to look it up",
       "audit.truncated": "List truncated",
@@ -343,7 +343,7 @@
       "findings.other": "{n} 項發現",
 
       "try.title": "在瀏覽器中試用",
-      "try.lead": "在瀏覽器初查 PPTX 或 PDF，檔案不會上傳。PDF 只檢查可選取的文字。選定關鍵字後可另行查證。",
+      "try.lead": "在瀏覽器初查 PPTX 或 PDF，檔案不會上傳。這裡一律用報告模式檢查 PDF 可選取的文字。查引文請在本機版選「論文」。選定關鍵字後可另行查證。",
       "audit.onlyOpen": "只看待複核或查證的原句",
       "audit.claims": "查核清單 {n} 項 · 可讀頁數 {read}/{total} · 點選原句帶入查證",
       "audit.truncated": "清單已截斷",
