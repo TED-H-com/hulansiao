@@ -50,7 +50,9 @@ SEEDED_AT = datetime(2025, 3, 14, 9, 0, tzinfo=UTC)
 COUNT_CHANGES = """() => {
   window.answerChanges = 0;
   new MutationObserver((records) => { window.answerChanges += records.length; })
-    .observe(document.getElementById("drawer-answer"), { childList: true, characterData: true });
+    .observe(document.getElementById("drawer-answer"), {
+      childList: true, characterData: true, subtree: true
+    });
 }"""
 
 
@@ -199,7 +201,25 @@ def interrogate_first_finding(page: Page, width: int) -> None:
     assert page.evaluate("window.answerChanges") > 1, "the answer arrived in one piece"
     expect(page.locator("#drawer-ask")).to_be_enabled()
     expect(page.locator("#drawer-stop")).to_be_disabled()
+    expect(page.locator("#drawer-question")).to_have_value("")
+    page.check("#drawer-tools")
+    page.fill("#drawer-question", "Can you cite the original figure?")
+    page.click("#drawer-ask")
+    expect(page.locator("#drawer-lookup")).to_be_visible(timeout=30_000)
+    expect(page.locator("#drawer-passages li").first).to_be_visible()
+    expect(status).to_have_text(re.compile(r"^Answered by openai"), timeout=30_000)
+    expect(page.locator("#drawer-answer")).to_be_in_viewport()
+    page.click("#drawer-history summary")
+    turns = page.locator("#drawer-turns li")
+    expect(turns).to_have_count(2)
+    expect(turns.first).to_contain_text(QUESTION)
+    expect(turns.last).to_contain_text("Can you cite the original figure?")
     assert_no_horizontal_overflow(page, width)
+    page.click("#drawer-reset")
+    expect(page.locator("#drawer-history")).to_be_hidden()
+    expect(page.locator("#drawer-lookup")).to_be_hidden()
+    expect(turns).to_have_count(0)
+    page.uncheck("#drawer-tools")
 
 
 def stop_a_slow_answer(page: Page, width: int) -> None:
@@ -213,6 +233,7 @@ def stop_a_slow_answer(page: Page, width: int) -> None:
     expect(page.locator("#drawer")).to_be_visible()
     expect(page.locator("#drawer-key")).to_be_focused()
     expect(page.locator("#llm-chip")).to_have_text("Your key: openai · mock-slow")
+    page.fill("#drawer-question", QUESTION)
     page.click("#drawer-ask")
     status = page.locator("#drawer-status")
     expect(status).to_have_text("The LLM is answering…")

@@ -50,7 +50,14 @@ const I18N = {
     save: "Save",
     interrogate: "Interrogate this flaw",
     question: "Your question",
-    question_hint: (n) => `Up to ${n} characters. The question goes to the LLM together with this finding and the audited material it points at.`,
+    question_hint: (n) => "Up to " + n + " characters. The LLM receives this finding, its source text and excerpts from up to 4 recent exchanges. Chat expires after 15 minutes of inactivity.",
+    new_chat: "New chat",
+    recent_turns: "Recent exchanges",
+    tool_lookup: "Look up evidence in this report (one extra LLM call)",
+    read_anchors: "Evidence cited for this finding",
+    find_passages: "Matching passages from this report",
+    limited_lookup: "Partial results",
+    empty_lookup: "No matches in the text checked.",
     ask: "Ask",
     stop: "Stop",
     answer_label: "LLM answer · probabilistic, needs human review",
@@ -124,7 +131,14 @@ const I18N = {
     save: "儲存",
     interrogate: "追問這個漏洞",
     question: "你的問題",
-    question_hint: (n) => `最多 ${n} 個字元。問題會連同這個發現及其指向的查核內容一起送給 LLM。`,
+    question_hint: (n) => "最多 " + n + " 字元。LLM 會收到本項發現、相關原文及最近 4 輪對話摘錄。閒置 15 分鐘後對話失效。",
+    new_chat: "新對話",
+    recent_turns: "最近的問答",
+    tool_lookup: "查閱本報告的證據（多呼叫 LLM 一次）",
+    read_anchors: "本項發現引用的證據",
+    find_passages: "本報告中符合的段落",
+    limited_lookup: "僅列出部分結果",
+    empty_lookup: "查閱的文字中沒有符合的段落。",
     ask: "提問",
     stop: "停止",
     answer_label: "LLM 回答・機率性推論，需人工複核",
@@ -353,6 +367,7 @@ function saveKey(event) {
   if (model && !MODEL_PATTERN.test(model)) return keyError(t("model_bad"));
   if (key && model.includes(key)) return keyError(t("model_has_key"));
   if (!writeByok({ provider, key, model })) return keyError(t("storage_off"));
+  if (state.drawer) resetConversation();
   closeKeyDialog();
   renderChip();
   return undefined;
@@ -360,6 +375,7 @@ function saveKey(event) {
 
 function forgetKey() {
   forgetByok();
+  if (state.drawer) resetConversation();
   $("key-model").value = "";
   closeKeyDialog();
   renderChip();
@@ -378,7 +394,10 @@ function wireKeyDialog() {
     ($("drawer").open ? $("drawer-key") : $("key-button")).focus();
   });
   window.addEventListener("storage", (event) => {
-    if (event.key === null || event.key.startsWith(BYOK)) renderChip();
+    if (event.key === null || event.key.startsWith(BYOK)) {
+      if (state.drawer) resetConversation();
+      renderChip();
+    }
   });
 }
 
@@ -657,10 +676,30 @@ function drawerError(message) {
 function setAsking(on) {
   const focused = document.activeElement;
   $("drawer-ask").disabled = on;
+  $("drawer-key").disabled = on;
+  $("drawer-reset").disabled = on;
+  $("drawer-tools").disabled = on;
+  $("drawer-question").readOnly = on;
   $("drawer-stop").disabled = !on;
   $("drawer-answer").setAttribute("aria-busy", on ? "true" : "false");
   if (on && focused === $("drawer-ask")) $("drawer-stop").focus();
   if (!on && focused === $("drawer-stop")) $("drawer-question").focus();
+}
+
+function resetConversation() {
+  stopAnswer();
+  if (state.drawer) state.drawer.continuation = "new";
+  $("drawer").classList.remove("in-dialogue");
+  $("drawer-turns").replaceChildren();
+  $("drawer-history").hidden = true;
+  $("drawer-history").open = false;
+  $("drawer-reset").hidden = true;
+  $("drawer-lookup").hidden = true;
+  $("drawer-passages").replaceChildren();
+  $("drawer-question").value = "";
+  $("drawer-answer").textContent = "";
+  $("drawer-status").textContent = "";
+  drawerError("");
 }
 
 function openDrawer(finding, link, opener) {
@@ -671,11 +710,9 @@ function openDrawer(finding, link, opener) {
   $("drawer-claim").textContent = finding.claim;
   $("drawer-evidence").replaceChildren(...evidenceItems(finding));
   $("drawer-question").maxLength = max;
-  $("drawer-question").value = "";
   $("drawer-question-hint").textContent = t("question_hint")(max);
-  $("drawer-answer").textContent = "";
-  $("drawer-status").textContent = "";
-  drawerError("");
+  $("drawer-tools").checked = false;
+  resetConversation();
   setAsking(false);
   $("drawer").showModal();
   $("drawer-finding").scrollTop = 0;
@@ -684,8 +721,8 @@ function openDrawer(finding, link, opener) {
 
 function closedDrawer() {
   const asking = state.drawer;
+  resetConversation();
   state.drawer = null;
-  if (asking && asking.controller) asking.controller.abort();
   setAsking(false);
   const back = asking && asking.opener;
   if (back && back.isConnected) back.focus();
@@ -722,16 +759,37 @@ async function readEvents(body, onEvent) {
   }
 }
 
-function answerEvent(kind, data) {
+function answerEvent(kind, data, asking, question) {
+  if (kind === "evidence") {
+    const label = data.tool === "read_anchors" ? t("read_anchors") : t("find_passages");
+    $("drawer-tool-label").textContent = data.limited ? label + " · " + t("limited_lookup") : label;
+    const passages = data.passages.length ? data.passages : [t("empty_lookup")];
+    $("drawer-passages").replaceChildren(...passages.map(text => el("li", { text })));
+    $("drawer-lookup").hidden = false;
+    $("drawer-lookup").open = true;
+    return false;
+  }
   if (kind === "token") {
     const box = $("drawer-answer");
     const following = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
-    box.textContent += data.text;
+    if (box.firstChild) box.firstChild.appendData(data.text);
+    else box.append(document.createTextNode(data.text));
     if (following) box.scrollTop = box.scrollHeight;
     return false;
   }
   if (kind === "done") {
+    if (data.conversation_id) {
+      asking.continuation = data.conversation_id;
+      const turns = $("drawer-turns");
+      turns.append(el("li", {}, el("strong", { text: question }),
+        el("p", { text: $("drawer-answer").textContent })));
+      while (turns.childElementCount > 4) turns.firstElementChild.remove();
+      $("drawer-history").hidden = false;
+      $("drawer-reset").hidden = false;
+      $("drawer-question").value = "";
+    }
     $("drawer-status").textContent = t("answered")(data.provider, data.model);
+    $("drawer-answer").scrollIntoView({ block: "nearest" });
     return true;
   }
   if (kind === "error") {
@@ -747,8 +805,6 @@ async function askQuestion(event) {
   const asking = state.drawer;
   if (!asking || asking.controller) return;
   const question = $("drawer-question").value.trim();
-  $("drawer-answer").textContent = "";
-  $("drawer-status").textContent = "";
   drawerError("");
   if (!question) {
     drawerError(t("question_empty"));
@@ -759,16 +815,24 @@ async function askQuestion(event) {
     return;
   }
   const controller = new AbortController();
+  $("drawer").classList.add("in-dialogue");
+  $("drawer-answer").textContent = "";
+  $("drawer-lookup").hidden = true;
+  $("drawer-history").open = false;
   asking.controller = controller;
   setAsking(true);
   $("drawer-status").textContent = t("answering");
   // Events for a drawer that was closed (or reopened on another finding) end the reading.
-  const onEvent = (kind, data) => state.drawer !== asking || answerEvent(kind, data);
+  const onEvent = (kind, data) => state.drawer !== asking || controller.signal.aborted
+    || answerEvent(kind, data, asking, question);
   try {
     const response = await fetch(asking.link, {
       method: "POST",
       headers: { ...byokHeaders(), "Content-Type": "application/json", "X-Hulansiao": "1" },
-      body: JSON.stringify({ finding_id: asking.finding.id, question }),
+      body: JSON.stringify({
+        finding_id: asking.finding.id, question, conversation_id: asking.continuation,
+        tools: $("drawer-tools").checked,
+      }),
       credentials: "same-origin",
       signal: controller.signal,
     });
@@ -790,6 +854,10 @@ async function askQuestion(event) {
 function wireDrawer() {
   $("drawer-form").addEventListener("submit", askQuestion);
   $("drawer-stop").addEventListener("click", stopAnswer);
+  $("drawer-reset").addEventListener("click", () => {
+    resetConversation();
+    $("drawer-question").focus();
+  });
   $("drawer-close").addEventListener("click", () => $("drawer").close());
   $("drawer-key").addEventListener("click", openKeyDialog);
   $("drawer").addEventListener("close", closedDrawer);

@@ -56,14 +56,27 @@
     <label for="drawer-question" data-i18n="question">Your question</label>
     <textarea id="drawer-question" rows="3" maxlength="2000" aria-describedby="drawer-question-hint"></textarea>
     <p id="drawer-question-hint" class="muted fine hint"></p>
+    <label class="fine drawer-tool">
+      <input type="checkbox" id="drawer-tools">
+      <span data-i18n="tool_lookup">Look up evidence in this report (one extra LLM call)</span>
+    </label>
     <div class="modal-actions">
       <button type="submit" id="drawer-ask" class="primary" data-i18n="ask">Ask</button>
       <button type="button" id="drawer-stop" class="ghost" data-i18n="stop" disabled>Stop</button>
+      <button type="button" class="ghost small" id="drawer-reset" hidden data-i18n="new_chat">New chat</button>
       <span class="spacer"></span>
       <button type="button" id="drawer-key" class="ghost" aria-haspopup="dialog" aria-controls="key-dialog" data-i18n="key_button">LLM key</button>
     </div>
   </form>
   <section class="answer" aria-labelledby="drawer-answer-label">
+    <details id="drawer-history" class="drawer-context" hidden>
+      <summary data-i18n="recent_turns">Recent exchanges</summary>
+      <ol id="drawer-turns"></ol>
+    </details>
+    <details id="drawer-lookup" class="drawer-context" hidden>
+      <summary id="drawer-tool-label"></summary>
+      <ul id="drawer-passages"></ul>
+    </details>
     <h4 id="drawer-answer-label" data-i18n="answer_label">LLM answer · probabilistic, needs human review</h4>
     <p id="drawer-status" class="muted fine" role="status"></p>
     <div id="drawer-answer" class="answer-text" aria-busy="false"></div>
