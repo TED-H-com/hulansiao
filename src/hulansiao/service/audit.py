@@ -20,7 +20,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Final
+from typing import Final, Literal
 
 from hulansiao.core.assemble import assemble_report
 from hulansiao.core.errors import (
@@ -109,8 +109,18 @@ def engine_for(engine_id: EngineId) -> Engine:
 type _Analysis = Callable[[EngineContext], tuple[Target, EngineResult]]
 
 
-def _analysis_for(target: Target, required_pdf_kind: TargetKind | None) -> _Analysis:
+type PdfMode = Literal["auto", "report", "paper"]
+
+
+def _analysis_for(target: Target, required_pdf_kind: TargetKind | None, mode: PdfMode) -> _Analysis:
     """Import engines before starting the audit timer. Read files only in the audit context."""
+    if mode not in ("auto", "report", "paper"):
+        raise ConfigError("Unknown PDF mode. Choose auto, report or paper.")
+    if mode != "auto" and (not target.is_pdf or required_pdf_kind is not None):
+        raise UnsupportedTargetError(
+            "Choose a PDF file or direct PDF URL to override the audit mode.",
+            hint="Use auto for other inputs or specialized tools.",
+        )
     if not target.is_pdf:
         engine = engine_for(ENGINE_FOR_KIND[target.kind])
         return lambda ctx: (target, engine.analyze(target, ctx))
@@ -127,7 +137,9 @@ def _analysis_for(target: Target, required_pdf_kind: TargetKind | None) -> _Anal
         pages = read_pages(read_target_bytes(target, ctx), name, ctx)
         # A scan or locked file has no content to classify. Let the requested tool
         # explain how to make it readable instead of calling it the wrong kind.
-        if required_pdf_kind is TargetKind.PPTX and (
+        if mode != "auto":
+            kind = TargetKind.PPTX if mode == "report" else TargetKind.PAPER
+        elif required_pdf_kind is TargetKind.PPTX and (
             not any(pages.lines) or (pages.scan and len(pages.scan.candidates) == len(pages.lines))
         ):
             kind = TargetKind.PPTX
@@ -140,7 +152,16 @@ def _analysis_for(target: Target, required_pdf_kind: TargetKind | None) -> _Anal
                 hint="Use audit_target for automatic PDF routing.",
             )
         engine = PptxEngine() if kind is TargetKind.PPTX else PaperEngine()
-        return replace(target, kind=kind), engine.analyze_pdf(pages, ctx)
+        result = engine.analyze_pdf(pages, ctx)
+        if mode != "auto":
+            result = replace(
+                result,
+                notices=(
+                    f"PDF checks selected manually: {mode}. Automatic routing was bypassed.",
+                    *result.notices,
+                ),
+            )
+        return replace(target, kind=kind), result
 
     return analyze_pdf
 
@@ -221,6 +242,7 @@ class AuditService:
     #: Where finished reports are kept; None keeps no history.
     history: ReportArchive | None = None
     require_review: bool = False
+    pdf_mode: PdfMode = "auto"
 
     def with_llm(self, llm: LLMClient) -> AuditService:
         """A copy of this service whose adversarial stage uses `llm`; everything else is
@@ -284,7 +306,7 @@ class AuditService:
             )
         started_at = started_at or self.clock.now()
         records = list(stages or [])
-        analyze = _analysis_for(target, required_pdf_kind)
+        analyze = _analysis_for(target, required_pdf_kind, self.pdf_mode)
         token = cancel or CancelToken()
         deadline = _Deadline(token, self.timeout_s)
         try:
