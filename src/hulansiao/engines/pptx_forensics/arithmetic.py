@@ -15,11 +15,12 @@ from decimal import Decimal
 from hulansiao.core.models import EngineId, Finding
 from hulansiao.core.numbers import normalize_width
 from hulansiao.engines.equations import DECK_EQUATION_LIMIT, Equation
+from hulansiao.engines.pptx_forensics.change import change_discrepancy, half_unit
 from hulansiao.engines.proportions import TOLERANCE_POINTS, ProportionSource
 
 _SENTENCE = re.compile(r"[^。;\r\n!?]+")
 _UNCERTAIN = re.compile(
-    r"加權|校正|調整|標準化|信賴區間|估[計算]|預[計估測]|假[設如]|若|可能|目標|"
+    r"排名|排行|名次|未曾|沒有|固定匯率|同比|環比|加權|校正|調整|標準化|信賴區間|估[計算]|預[計估測]|假[設如]|若|可能|目標|"
     r"扣除|排除|剔除|不[含計是足到]|並非|是否|未達|權重|每年|年化|實質|複合|"
     r"超過|多於|少於|至少|至多|最多|以上|以下|逾|[近約](?=\s*[0-9])|第(?=\s*[0-9])|"
     r"[()<>~±≤≥/+#–—-]|[0-9]\s+[0-9]"
@@ -60,7 +61,7 @@ def _percent(match: re.Match[str]) -> Decimal | None:
 # Permit a rate only when the same outcome is attached to the count (e.g.
 # "48人及格，及格率..."). Don't match 合格 in 不合格 or a different population.
 _OUTCOME = re.compile(
-    r"(不合格|合格|及格|通過|核准|批准|錄取|出席|入住|回收|達成|成功|滿意)[率度]$"
+    r"(?<![不未無非])(不合格|不滿意|合格|及格|通過|核准|批准|錄取|出席|入住|回收|達成|成功|滿意)[率度]$"
 )
 _SHARE = re.compile(r"[占佔](?:比(?:例)?|(?:總|全體|全部|所有)(?P<noun>[^#,]{0,12}?)的?)?$")
 
@@ -77,6 +78,14 @@ def _linked_share(before: str, between: str, after: str) -> bool:
         )
     if not (share := _SHARE.search(after)):
         return False
+    # A named numerator must refer back to the stated subset, not a
+    # different group mentioned only alongside the percentage.
+    prefix = after[: share.start()].rstrip("約")
+    if "," in prefix:
+        detail, label = prefix.rsplit(",", 1)
+        label = re.sub(r"^(當晚|當日|當天|本期)", "", label).split("的", 1)[0]
+        if label and label not in between + detail:
+            return False
     if noun := share["noun"]:
         source = before + between
         if noun not in source and not (
@@ -145,6 +154,205 @@ def _proportion(text: str) -> Equation | None:
     return eq if eq.agrees or abs(computed - stated) > tolerance else None
 
 
+_PAST = r"(?P<past>去年|上年|上季|上月|上週|上期|前期|年初|月初|季初)"
+_CURRENT = r"(?P<current>今年|本年|本季|本月|本週|本期|年底|月底|季末)"
+_INTERVALS = {
+    ("去年", "今年"): "年",
+    ("上年", "本年"): "年",
+    ("上季", "本季"): "季",
+    ("上月", "本月"): "月",
+    ("上週", "本週"): "週",
+    ("上期", "本期"): "期",
+    ("前期", "本期"): "期",
+    ("年初", "年底"): "全年",
+    ("月初", "月底"): "全月",
+    ("季初", "季末"): "全季",
+}
+_UP = r"增加|成長|增長|提升|提高|上升|上漲|增|升|漲"
+_DOWN = r"減少|下降|降低|下跌|減|降|跌"
+_MOVE = rf"(?P<move>{_UP}|{_DOWN})(?:至|到|為)"
+_STATED_MOVE = rf"(?:(?P<up>{_UP})|{_DOWN})(?:率|幅)?(?:了|為|達)?"
+_POINTS = re.compile(
+    rf"[從由](?P<period>(?:去年同期|上季|上月|上期)的?)?(?P<first>{_NUMBER})%{_MOVE}"
+    rf"(?P<last>{_NUMBER})%,{_STATED_MOVE}(?P<points>{_NUMBER})個?百分點$"
+)
+_PERIOD_RATE = re.compile(rf"(?P<interval>全?[年月季週期])?{_STATED_MOVE}(?P<rate>{_NUMBER})%$")
+# '#' denotes one amount with a recognised unit. Require either an explicit
+# directional comparison or the same subject in both period clauses.
+_PERIOD_PAIR = re.compile(
+    _PAST
+    + r"(?P<subject>[^,#]{0,12})#(?P<object>[^,#]{0,12}),"
+    + _CURRENT
+    + rf"(?:(?P=subject)|{_MOVE})#(?P=object)?,"
+)
+_FROM_PERIOD = re.compile(_CURRENT + r"[^,#]{0,12}[由從]" + _PAST + rf"的?#{_MOVE}#,")
+_WITHIN_PERIOD = re.compile(r"[由從]" + _PAST + rf"的?#{_MOVE}" + _CURRENT + r"的?#,")
+_REVERSE = re.compile(_CURRENT + r"[^,#]{0,12}#[^,#]{0,12},[較比]" + _PAST + r"的?#,?")
+_DIFFERENCE = re.compile(
+    _CURRENT
+    + r"(?P<subject>[^,#]{0,12})#(?P<object>[^,#]{0,12}),"
+    + _PAST
+    + r"(?P=subject)#(?P=object)?,(?P=current)[比較](?P=past)(?P<direction>多|少)了?#$"
+)
+
+
+def _points(text: str) -> Equation | None:
+    match = _POINTS.search(text)
+    if not match:
+        return None
+    first, last, stated = (Decimal(match[k].replace(",", "")) for k in ("first", "last", "points"))
+    up = bool(match["up"])
+    if bool(re.fullmatch(_UP, match["move"])) != up or max(first, last) > 100:
+        return None
+    if (first > last if up else last > first) and not match["period"]:
+        # The simpler direction check already reports "由70%升至60%".
+        return None
+    eq = Equation(
+        "percentage_points",
+        f"{last}% − {first}%",
+        last - first,
+        stated if up else -stated,
+        " 個百分點",
+    )
+    tolerance = half_unit(first) + half_unit(last) + half_unit(stated)
+    return eq if eq.agrees or abs(eq.computed - eq.stated) > tolerance else None
+
+
+def _period_change(text: str) -> Equation | None:
+    rate = _PERIOD_RATE.search(text)
+    if rate is None:
+        return None
+    levels = text[: rate.start()]
+    amounts = [_amount(m) for m in _AMOUNT.finditer(levels)]
+    if len(amounts) != 2 or amounts[0].unit != amounts[1].unit:
+        return None
+    pattern = _AMOUNT.sub("#", levels)
+    if re.search("[0-9%]", pattern):
+        return None
+    first, last = (item.value for item in amounts)
+    up = bool(rate["up"])
+    for rule in (_PERIOD_PAIR, _FROM_PERIOD, _WITHIN_PERIOD, _REVERSE):
+        match = rule.search(pattern)
+        if not match or match.end() != len(pattern):
+            continue
+        interval = _INTERVALS.get((match["past"], match["current"]))
+        if not interval or rate["interval"] not in (interval, None):
+            return None
+        if rule is _REVERSE:
+            first, last = last, first
+        elif match["move"] and bool(re.fullmatch(_UP, match["move"])) != up:
+            return None
+        if first == 0:
+            return None
+        stated = Decimal(rate["rate"].replace(",", "")) * (1 if up else -1)
+        eq = Equation(
+            "change", f"({last} ÷ {first} − 1) × 100", (last / first - 1) * 100, stated, "%"
+        )
+        return eq if eq.agrees or change_discrepancy(first, last, up, stated) else None
+    return None
+
+
+_TOTAL = re.compile(rf",(?:(?P<count>{_ONE})[項場筆家組次種])?(?:合計|總計|總共)(?:為|達)?#$")
+_AVERAGE = re.compile(
+    rf"(?:(?<![{_HAN}百千萬兩])(?P<count>{_ONE})(?P<counter>[家間位人戶組場])|#)[^,#]{{0,12}}共[^,#]{{0,6}}"
+    r"#[^,#]{0,10},平均每(?P<unit>[家間位人戶組場])[^,#]{0,6}#$"
+)
+_UNIT_PRICE = re.compile(
+    r"每(?P<unit>[個件台張本冊杯套箱支包])#(?:的價格)?(?:採購|購買|買入|購進|買|售出|賣出)"
+    r"了?#[^,#]{0,12},[^,#]{0,10}(?:總價|總金額|總額|合計)(?:為|達)?#$"
+)
+
+
+def _aggregate(text: str) -> Equation | None:
+    if re.search(r"折[扣讓]|打折|優惠|免稅|含稅|另[計收]|運費|服務費|匯率|其中|累計|約", text):
+        return None
+    amounts = [_amount(m) for m in _AMOUNT.finditer(text)]
+    if not 2 <= len(amounts) <= 11:
+        return None
+    pattern = _AMOUNT.sub("#", text)
+    if re.search(r"[0-9%]", pattern):
+        return None
+    *inputs, result = amounts
+    if match := _AVERAGE.search(pattern):
+        if match["count"] and len(inputs) == 1 and match["unit"] == match["counter"]:
+            count = Decimal(_small(match["count"]))
+        elif not match["count"] and len(inputs) == 2 and match["unit"] == inputs[0].unit:
+            count = inputs[0].value
+        else:
+            return None
+        total = inputs[-1]
+        if count <= 0 or count != int(count) or total.unit != result.unit:
+            return None
+        return Equation(
+            "average", f"{total.value} ÷ {count}", total.value / count, result.value, result.unit
+        )
+    if len(inputs) == 2 and (match := _UNIT_PRICE.search(pattern)):
+        price, qty = inputs
+        if (
+            price.unit != result.unit
+            or not price.unit.endswith("元")
+            or match["unit"] != qty.unit
+            or qty.value != int(qty.value)
+            or qty.value == 0
+        ):
+            return None
+        return Equation(
+            "unit_price",
+            f"{price.value} × {qty.value}",
+            price.value * qty.value,
+            result.value,
+            result.unit,
+        )
+    if len(inputs) < 2 or any(a.unit != result.unit for a in inputs):
+        return None
+    if len(inputs) == 2 and (match := _DIFFERENCE.search(pattern)):
+        if (match["past"], match["current"]) not in _INTERVALS:
+            return None
+        first, second = (item.value for item in inputs)
+        if match["direction"] == "少":
+            first, second = second, first
+        eq = Equation(
+            "difference", f"{first} − {second}", first - second, result.value, result.unit
+        )
+    elif match := _TOTAL.search(pattern):
+        entries = pattern[: match.start()].split("#")[1:-1]
+        if not all(re.fullmatch(r"[^,、]*[,、][^,、]*", gap) for gap in entries):
+            return None
+        if match["count"]:
+            if _small(match["count"]) != len(inputs):
+                return None
+        elif "、" not in pattern:
+            return None
+        eq = Equation(
+            "sum",
+            " + ".join(str(a.value) for a in inputs),
+            sum((a.value for a in inputs), Decimal(0)),
+            result.value,
+            result.unit,
+        )
+    else:
+        return None
+    # Scaled currency may hide rounding. At the sum of all half-units
+    # the intervals only touch at excluded upper boundaries.
+    if result.unit.endswith("元") and result.unit not in {"元", "美元", "港元"}:
+        tolerance = sum(half_unit(a.value) for a in amounts)
+        if not eq.agrees and abs(eq.computed - result.value) < tolerance:
+            return None
+    return eq
+
+
+def _check(text: str) -> Equation | None:
+    if "百分點" in text:
+        return _points(text)
+    if text.endswith("%"):
+        return _period_change(text) or _proportion(text)
+    if ("成" in text or "分之" in text or "%" in text) and (share := _proportion(text)):
+        return share
+    if re.search("合計|總計|總共|平均|總價|總金額|總額|比|較", text):
+        return _aggregate(text)
+    return None
+
+
 def arithmetic_findings(sources: Iterable[ProportionSource]) -> list[Finding]:
     findings: list[Finding] = []
     # Different subjects can share a calculation. Collapse repeated captions only.
@@ -156,7 +364,7 @@ def arithmetic_findings(sources: Iterable[ProportionSource]) -> list[Finding]:
             if end - start > 300 or text[end : end + 1] == "?" or _UNCERTAIN.search(sentence[0]):
                 continue
             compact = "".join(sentence[0].split()).rstrip(".")
-            eq = _proportion(compact)
+            eq = _check(compact)
             if eq is None or compact in seen:
                 continue
             seen.add(compact)

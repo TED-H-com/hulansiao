@@ -37,6 +37,10 @@ class Equation:
     def agrees(self) -> bool:
         # Don't call every near miss a success merely because it is inside a detector's
         # tolerance for raising a discrepancy. The printed number must round correctly.
+        # Products of two large integers may not fit a Decimal quantized to six
+        # decimal places. A gap of at least a whole unit is already conclusive.
+        if abs(self.computed - self.stated) >= 1:
+            return False
         return self.computed.quantize(self.stated, rounding=ROUND_HALF_UP) == self.stated
 
     def trace(self) -> dict[str, JsonValue]:

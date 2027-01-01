@@ -67,6 +67,8 @@ def test_share_claims(template: str, right: str, wrong: str, computed: str) -> N
         "第200人，其中40人，占比為50%。",
         "抽驗200件，其中40件不合格，合格率為80%。",
         "共有200人，40人出席，滿意度為50%。",
+        "共有200人，其中40人滿意，不滿意度為50%。",
+        "共有200人，其中40人滿意，女性占比為50%。",
         "共200人，其中40人，占比為50%，另有20人未納入。",
         "共200人，其中40人。占比為50%。",
         "共200人，其中40人，占比為50%至70%。",
@@ -112,3 +114,94 @@ def test_only_visible_slide_content_checked(tmp_path: Path) -> None:
     assert isinstance(anchor, SlideAnchor)
     assert anchor.slide_index == 1
     assert anchor.quote == statement[:-1]
+
+
+@pytest.mark.parametrize(
+    ("template", "right", "wrong", "operation", "computed"),
+    [
+        ("上季收到400件申請，本季降至300件，季減{}%。", "25", "40", "change", "-25"),
+        ("住房率由去年同期的52%升至61%，提高了{}個百分點。", "9", "11", "percentage_points", "9"),
+        ("出席率由52.5%降至40.5%，降低了{}個百分點。", "12", "22", "percentage_points", "-12"),
+        ("今年有216個攤位，去年有117個，今年比去年多了{}個。", "99", "89", "difference", "99"),
+        ("本月售出120本，上月售出150本，本月較上月少{}本。", "30", "35", "difference", "30"),
+        ("場租為16萬元、交通費為9萬元、器材租金為5萬元，三項合計{}萬元。", "30", "32", "sum", "30"),
+        ("上午場有42人次參加，下午場有57人次參加，兩場合計{}人次。", "99", "89", "sum", "99"),
+        ("四家分店上月共售出2,400杯咖啡，平均每家售出{}杯。", "600", "500", "average", "600"),
+        ("3家分店共售出1,000杯咖啡，平均每家售出{}杯。", "333.33", "400", "average", "333.333333"),
+        (
+            "以每張580元的價格採購了12張椅子，椅子總價為{}元。",
+            "6,960",
+            "7,050",
+            "unit_price",
+            "6960",
+        ),
+        ("本季營收由上季的800萬元增至1,200萬元，季增{}%。", "50", "30", "change", "50"),
+        ("去年配送8,000件包裹，今年配送5,600件，年減{}%。", "30", "50", "change", "-30"),
+        ("付費訂戶從年初的500戶增加到年底的600戶，全年成⻑了{}%。", "20", "30", "change", "20"),
+        ("本月接獲300件客訴，較上月的500件減少{}%。", "40", "20", "change", "-40"),
+        ("本期營收300萬元，較前期的200萬元成長{}%。", "50", "40", "change", "50"),
+        ("加班時數由16,000小時降至12,000小時，減幅為{}%。", "25", "35", "change", "-25"),
+    ],
+)
+def test_period_and_total_claims(
+    tmp_path: Path, *, template: str, right: str, wrong: str, operation: str, computed: str
+) -> None:
+    lines = ((template.format(right),), (template.format(wrong),))
+    result = PptxEngine().analyze_pdf(
+        PdfPages("sample.pdf", "b" * 64, 1024, lines=lines, page_count=2), EngineContext(tmp_path)
+    )
+    (positive,) = result.verifications
+    (problem,) = result.findings
+    assert positive.verdict is Verdict.VERIFIED
+    assert problem.verdict is Verdict.INTERNAL_CONTRADICTION
+    for index, finding in enumerate((positive, problem), 1):
+        assert finding.trace["operation"] == operation
+        assert finding.trace["computed"] == computed
+        assert finding.trace["formula"]
+        (anchor,) = finding.evidence
+        assert isinstance(anchor, TextSpanAnchor)
+        assert anchor.page == index
+        assert anchor.quote == lines[index - 1][0][anchor.start : anchor.end]
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "今年營收100萬元，去年利潤80萬元，今年比去年多40萬元。",
+        "本月售出100本，上月售出120份，本月較上月少30本。",
+        "本季營收由上季的800萬元增至1,200萬元，年增30%。",
+        "本季營收由上季的800萬元增至1,200萬元，季減30%。",
+        "業績從100萬元成長至150萬元，年增10%。",
+        "上季收到400件，本季降至300件，季減24%。",
+        "去年配送800件包裹，今年配送600件，月減25%。",
+        "去年配送800件包裹，今年回收600件，年減25%。",
+        "本期營收300萬元，較前期的0萬元成長20%。",
+        "本月營收300萬元，較上月的200美元成長25%。",
+        "本月營收300萬元，較上月的200萬元年化成長25%。",
+        "本月營收300萬元，較上月的200萬元成長25%？",
+        "本月營收300萬元，較上月的200萬元成長25%（經調整）。",
+        "入住率從20%升至40%，提高了20%。",
+        "入住率由20%升至40%，提高了21個百分點。",
+        "房租10萬元、交通費5萬元，三項合計22萬元。",
+        "房租10萬元、交通費5萬元，兩項合計16萬元。",
+        "房租10萬元、交通費5美元，兩項合計22萬元。",
+        "今年訂單150件、其中國內100件，兩項合計150件。",
+        "三家分店共售出240杯，平均每人售出20杯。",
+        "三家分店共售出240杯，平均每家售出20箱。",
+        "十三家分店共售出240杯，平均每家售出20杯。",
+        "零家分店共售出240杯，平均每家售出20杯。",
+        "每張500元採購5張椅子，含稅總價為2700元。",
+        "每張500元採購5張椅子，折扣後總價為2400元。",
+        "每張500元採購5箱椅子，椅子總價為2700元。",
+        "每張500元採購5張椅子，椅子總價為2700美元。",
+    ],
+)
+def test_ignore_mismatched_periods_units_and_unrelated_totals(claim: str) -> None:
+    assert not arithmetic_findings([_source(claim)])
+
+
+def test_large_product_is_safe_to_compare_at_fine_precision() -> None:
+    source = _source("每張999999999999元採購999999999999張椅子，總價為8.000001元。")
+    (problem,) = arithmetic_findings([source])
+    assert problem.verdict is Verdict.INTERNAL_CONTRADICTION
+    assert problem.trace["computed"] == str(999_999_999_999**2)

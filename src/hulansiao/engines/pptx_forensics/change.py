@@ -59,7 +59,7 @@ _AFTER = re.compile(
     (?:
       (?:(?P<up>(?:成長|增長|增长)(?:率|幅度)?|增加|增幅|上升|漲幅
         |up{_SPACE}|an{_SPACE}increase{_SPACE}of{_SPACE})
-      |減少|减少|下降|降幅|跌幅|down{_SPACE}|a{_SPACE}decrease{_SPACE}of{_SPACE})
+      |減少|减少|下降|降幅|減幅|跌幅|down{_SPACE}|a{_SPACE}decrease{_SPACE}of{_SPACE})
       {_GAP}(?:了|為|为|達|:)?{_GAP}(?P<rate>{_RATE}){_GAP}%
       | (?:a{_SPACE})?(?P<amount>{_RATE}){_GAP}%{_SPACE}
         (?:(?P<rise>increase|growth)|decrease|decline)
@@ -79,13 +79,13 @@ _QUALIFIER = re.compile(
 )
 
 
-def _half_unit(value: Decimal) -> Decimal:
+def half_unit(value: Decimal) -> Decimal:
     """Half of one unit in the last displayed decimal place, including trailing zeros."""
     return Decimal("0.5").scaleb(int(value.as_tuple().exponent))
 
 
-def _contradiction(first: Decimal, last: Decimal, up: bool, rate: Decimal | None) -> str | None:
-    left, right = _half_unit(first), _half_unit(last)
+def change_discrepancy(first: Decimal, last: Decimal, up: bool, rate: Decimal | None) -> str | None:
+    left, right = half_unit(first), half_unit(last)
     if (first - last if up else last - first) > left + right:
         return "direction"
     if rate is None or first <= left:
@@ -94,7 +94,7 @@ def _contradiction(first: Decimal, last: Decimal, up: bool, rate: Decimal | None
     # of slack in addition to the rounding of the printed percentage.
     low = (last - right) / (first + left) * 100 - 100
     high = (last + right) / (first - left) * 100 - 100
-    slack = 1 + _half_unit(rate)
+    slack = 1 + half_unit(rate)
     if not low - slack <= rate <= high + slack:
         return "rate"
     return None
@@ -140,7 +140,7 @@ def change_findings(
             if _QUALIFIER.search(text, max(0, start - 80), end + 80):
                 continue
             end = start + len(text[start:end].rstrip())
-            reason = _contradiction(*key)
+            reason = change_discrepancy(*key)
             equation = (
                 Equation(
                     "change", f"({last} ÷ {first} − 1) × 100", (last / first - 1) * 100, rate, "%"
