@@ -371,6 +371,50 @@ def test_contradictions_carry_both_verbatim_quotes(tmp_path: Path) -> None:
     assert "contradiction without a verbatim counter-quote (1)" in outcome.notices[-1]
 
 
+@pytest.mark.parametrize("overlap", [False, True], ids=["separate-statements", "whole-excerpt"])
+def test_review_pair_requires_separate_claims_in_one_excerpt(tmp_path: Path, overlap: bool) -> None:
+    first = "風樹書店全年營收為 340 萬元。"
+    second = "同年度風樹書店全年營收為 390 萬元。"
+    text = first + second
+    material = AuditMaterial(
+        persona="investigative_journalist",
+        documents=(AuditDocument("excerpt", "Excerpt", text),),
+    )
+    response = answer(
+        item(
+            text if overlap else first,
+            "excerpt",
+            verdict="INTERNAL_CONTRADICTION",
+            counter_doc_id="excerpt",
+            counter_quote=second,
+            title="Annual revenue differs",
+            explanation="The excerpt reports two amounts for the same year.",
+        )
+    )
+    llm = FakeLLM([response, response])
+    ctx = context(tmp_path)
+    primary = review(material, (), llm, ctx, engine=EngineId.NEWS)
+    challenge = review(material, (), llm, ctx, engine=EngineId.NEWS, challenge=True)
+    for request in llm.requests:
+        assert "only the first statement in quote" in request.system
+        assert "only the second in counter_quote" in request.system
+        assert "must not overlap" in request.system
+        assert "use the same id for both" in request.system
+    pair = adversarial.consensus(primary, challenge)
+    if overlap:
+        assert not primary.complete
+        assert not challenge.complete
+        assert not pair.complete
+        assert not pair.findings
+        return
+    assert pair.complete
+    (finding,) = pair.findings
+    assert finding.evidence == (
+        TextSpanAnchor(document="excerpt", start=0, end=len(first), quote=first),
+        TextSpanAnchor(document="excerpt", start=len(first), end=len(text), quote=second),
+    )
+
+
 def test_items_already_covered_by_deterministic_findings_are_dropped(tmp_path: Path) -> None:
     existing = (deterministic(LEADING), deterministic("300%"))
     llm = FakeLLM([answer(item("the leading smart-kettle brand"), item(GROWTH))])
