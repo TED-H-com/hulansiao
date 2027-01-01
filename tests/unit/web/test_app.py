@@ -704,3 +704,66 @@ def test_official_data_requires_one_boolean_field(report: AuditReport) -> None:
             )
             assert response.status_code == status
         assert client.get("/api/audits").json()["audits"] == []
+
+
+@pytest.mark.parametrize(
+    ("amount", "rating", "status"),
+    [(490, "agrees", "source_match"), (600, "differs", "source_difference")],
+)
+def test_official_data_upload_joins_a_fixed_download_to_the_exact_local_claim(
+    monkeypatch: pytest.MonkeyPatch,
+    amount: int,
+    rating: str,
+    status: str,
+) -> None:
+    from unittest.mock import Mock
+
+    from hulansiao.core.ports import FetchResult
+    from hulansiao.engines.disclosures import ENDPOINT
+    from hulansiao.net.http import HttpFetcher
+    from hulansiao_testkit.decks import SlideSpec
+
+    claim = f"雪梧工坊（9762）2020 年 11 月單月營收為新台幣 {amount} 萬元。"
+    raw = build_deck([SlideSpec("月度收入", body=claim)])
+    rows = [
+        {
+            "公司代號": "9762",
+            "公司名稱": "雪梧工坊",
+            "資料年月": "10911",
+            "出表日期": "1091219",
+            "營業收入-當月營收": "4900",
+        }
+    ]
+    get = Mock(return_value=FetchResult(ENDPOINT, 200, {}, json.dumps(rows).encode(), AT))
+    post = Mock(side_effect=AssertionError("official checks cannot send a report"))
+    monkeypatch.setattr(HttpFetcher, "get", get)
+    monkeypatch.setattr(HttpFetcher, "post", post)
+    with client_for() as web:
+        for enabled in (False, True, False):
+            upload = web.post(
+                "/api/audits",
+                headers=CSRF,
+                files={"file": ("private-9762.pptx", raw, "application/octet-stream")},
+                data={"official_data": "true"} if enabled else {},
+            )
+            assert upload.status_code == 202
+            job = upload.json()
+            wait_status(web, job["id"], "done")
+            report = web.get(job["links"]["json"]).json()
+            entries = report["inventory"]["entries"]
+            (matched,) = [entry for entry in entries if entry["passage"]["quote"] == claim]
+            if enabled:
+                (source,) = matched["sources"]
+                assert matched["status"] == status
+                assert source["rating"] == rating
+                view = web.get(job["links"]["view"]).json()
+                (line,) = [item["text"] for item in view["inventory"] if item["status"] == status]
+                assert claim in line
+                assert ENDPOINT in line
+                assert "4900 千元" in line
+                assert source["source"]["url"] == ENDPOINT
+                assert "4900 千元" in source["source"]["quote"]
+            else:
+                assert matched["sources"] == []
+    get.assert_called_once_with(ENDPOINT, trusted=True)
+    post.assert_not_called()
