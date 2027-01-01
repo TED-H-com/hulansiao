@@ -121,8 +121,10 @@ def _ranked(material: AuditMaterial, *, for_search: bool) -> list[tuple[int, int
                 if not (10 if for_search else 4) <= len(raw) <= 300 or _PRIVATE.search(raw):
                     continue
                 plain = normalize_width(raw)
-                if not for_search and not re.search(r"\d", plain) and (
-                    len(plain) < 10 or re.fullmatch(r"[A-Za-z -]{1,22}", plain)
+                if (
+                    not for_search
+                    and not re.search(r"\d", plain)
+                    and (len(plain) < 10 or re.fullmatch(r"[A-Za-z -]{1,22}", plain))
                 ):
                     continue
                 rank = 2 * bool(CHECK_CUES.search(plain)) + bool(_MEASURE.search(plain))
@@ -204,6 +206,8 @@ def _status(items: list[Finding]) -> ClaimStatus:
         return "discrepancy"
     if any(f.verdict is not Verdict.VERIFIED for f in items):
         return "review"
+    if items and all(f.trace.get("operation") == "citation_label" for f in items):
+        return "citation_match"
     if items and all(f.trace.get("operation") == "cross_page" for f in items):
         return "value_match"
     return "arithmetic_match" if items else "unresolved"

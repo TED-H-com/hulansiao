@@ -21,6 +21,7 @@ from hulansiao.report.labels import (
     SEVERITY_LABELS,
     VERDICT_LABELS,
     score_label,
+    verification_heading,
 )
 
 #: Anywhere in a line: backslash escapes, code, emphasis and strikethrough, links and images, raw
@@ -96,7 +97,7 @@ def render_markdown(report: AuditReport) -> str:
     for number, finding in enumerate(report.findings, start=1):
         lines.extend(_finding(number, finding))
     if report.verifications:
-        lines.extend(["## Arithmetic checked · 算式相符", ""])
+        lines.extend([f"## {verification_heading(report)}", ""])
         for number, verification in enumerate(report.verifications, start=1):
             lines.extend(_finding(number, verification))
     if report.stages:

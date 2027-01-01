@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Final
 
-from hulansiao.core.models import ReviewStatus, ScoreBand, Severity, Verdict
+from hulansiao.core.models import AuditReport, ReviewStatus, ScoreBand, Severity, Verdict
 
 REVIEW_LABELS: Final = {
     ReviewStatus.PRELIMINARY: "初查 · Preliminary",
@@ -65,3 +65,11 @@ def score_label(value: float, band: ScoreBand, *, scale: bool = False) -> str:
     if band is ScoreBand.INSUFFICIENT:
         return "—"
     return f"{value:.0f}/100" if scale else f"{value:.0f}"
+
+
+def verification_heading(report: AuditReport) -> str:
+    if any(
+        v.trace.get("operation") in ("cross_page", "citation_label") for v in report.verifications
+    ):
+        return "Internal matches · 檔內比對吻合"
+    return "Arithmetic checked · 算式相符"

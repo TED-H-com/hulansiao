@@ -54,7 +54,8 @@ def test_suggestions_show_original_text_without_leaking_notes_or_scoring() -> No
     assert report["findings"] == []
     assert report["inventory"]["entries"][0]["status"] == "unresolved"
     for body in (out["html"], out["markdown"]):
-        assert "待查證" in body and "readable pages 2/2" in body
+        assert "待查證" in body
+        assert "readable pages 2/2" in body
 
 
 def test_selection_limits_location_filters_and_deduplication() -> None:

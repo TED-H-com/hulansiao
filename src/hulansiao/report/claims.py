@@ -7,6 +7,7 @@ from hulansiao.report.anchors import describe
 
 STATUS: Final[dict[ClaimStatus, str]] = {
     "arithmetic_match": "算式相符 · Arithmetic matches",
+    "citation_match": "引註編號相符 · Reference label matches",
     "value_match": "跨頁數值相符 · Values agree",
     "discrepancy": "有差異 · Discrepancy",
     "review": "待複核 · Review",

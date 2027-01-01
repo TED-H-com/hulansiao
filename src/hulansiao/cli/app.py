@@ -25,7 +25,13 @@ from hulansiao.report import files as report_files
 from hulansiao.report.anchors import short_citation
 from hulansiao.report.card import Layout
 from hulansiao.report.claims import inventory_heading, inventory_line
-from hulansiao.report.labels import BAND_LABELS, REVIEW_LABELS, SEVERITY_LABELS, score_label
+from hulansiao.report.labels import (
+    BAND_LABELS,
+    REVIEW_LABELS,
+    SEVERITY_LABELS,
+    score_label,
+    verification_heading,
+)
 from hulansiao.service.compose import open_runtime, open_store
 from hulansiao.service.config import (
     Settings,
@@ -172,7 +178,7 @@ def print_summary(report: AuditReport, written: list[Path]) -> None:
         for entry in remaining[:SUMMARY_ROWS]:
             out_console.print(shown(inventory_line(entry)))
     if report.verifications:
-        out_console.print(f"Arithmetic checked · 算式相符 {len(report.verifications)}")
+        out_console.print(f"{verification_heading(report)} {len(report.verifications)}")
         for check in report.verifications[:SUMMARY_ROWS]:
             out_console.print(shown(f"{short_citation(check.evidence[0])}  {check.explanation}"))
     if report.findings:

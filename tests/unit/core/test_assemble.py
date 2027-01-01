@@ -271,3 +271,27 @@ def test_verified_equations_count_towards_audited_mass(wrong: int, expected: int
     if errors:
         with pytest.raises(ValueError, match="verified evidence"):
             type(report).model_validate({**report.model_dump(), "verifications": errors})
+
+
+@pytest.mark.parametrize("operation", ["citation_label", "cross_page"])
+def test_structural_matches_do_not_dilute_a_discrepancy(operation: str) -> None:
+    matches = [
+        _finding(0.9, key=f"label{i}", verdict=Verdict.VERIFIED).model_copy(
+            update={"trace": {"operation": operation}}
+        )
+        for i in range(100)
+    ]
+    report = assemble_report(
+        target=route(URL),
+        engine=EngineId.SOCIAL,
+        title="Figures",
+        findings=[_finding(0.9, key="error", verdict=Verdict.INTERNAL_CONTRADICTION)],
+        verifications=matches,
+        labels=[],
+        started_at=CLOCK.now(),
+        finished_at=CLOCK.now(),
+    )
+    assert len(report.verifications) == 100
+    assert len(report.score.contributions) == 1
+    assert report.score.value == 90
+    assert any("unscored" in message for message in report.notices)

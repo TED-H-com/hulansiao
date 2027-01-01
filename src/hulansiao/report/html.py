@@ -27,6 +27,7 @@ from hulansiao.report.labels import (
     SEVERITY_LABELS,
     VERDICT_LABELS,
     score_label,
+    verification_heading,
 )
 
 CSP = (
@@ -207,7 +208,7 @@ def render_html(report: AuditReport) -> str:
     if report.verifications:
         rows = "".join(_card(f, media) for f in report.verifications)
         verified = (
-            f"<section><details><summary>Arithmetic checked · 算式相符 "
+            f"<section><details><summary>{verification_heading(report)} "
             f"({len(report.verifications)})</summary>{rows}</details></section>"
         )
     notices = "".join(f'<p class="notice">{escape(n)}</p>' for n in report.notices)

@@ -401,7 +401,9 @@ class ClaimSource(Frozen):
     source: ExternalSourceAnchor
 
 
-ClaimStatus = Literal["discrepancy", "arithmetic_match", "value_match", "review", "unresolved"]
+ClaimStatus = Literal[
+    "discrepancy", "arithmetic_match", "citation_match", "value_match", "review", "unresolved"
+]
 
 
 class ClaimEntry(Frozen):
@@ -473,7 +475,7 @@ class AuditReport(Frozen):
             v.verdict is not Verdict.VERIFIED or v.basis is not Basis.DETERMINISTIC
             for v in self.verifications
         ):
-            raise ValueError("equation verifications require deterministic, verified evidence")
+            raise ValueError("scored or unscored matches require deterministic, verified evidence")
         items = (*self.findings, *self.verifications)
         ids = [f.id for f in items]
         if len(ids) != len(set(ids)):

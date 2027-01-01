@@ -57,19 +57,32 @@ def assemble_report(
     size: int | None = None,
 ) -> AuditReport:
     label_list = list(dict.fromkeys(labels))
-    score = compute_score([*findings, *verifications], label_list)
-    if verifications:
+    # Repeated table values and citation labels check consistency alone. They cannot
+    # supply positive score mass or dilute a measured arithmetic discrepancy.
+    arithmetic = [
+        v for v in verifications if v.trace.get("operation") not in ("citation_label", "cross_page")
+    ]
+    score = compute_score([*findings, *arithmetic], label_list)
+    if len(arithmetic) != len(verifications):
         notices = [
             *notices,
             (
-                f"{len(verifications)} arithmetic checks agree with the figures as printed. "
+                "Matching citations and repeated values are unscored. "
+                "They do not establish the accuracy of the source."
+            ),
+        ]
+    if arithmetic:
+        notices = [
+            *notices,
+            (
+                f"{len(arithmetic)} arithmetic checks agree with the figures as printed. "
                 "This does not establish that the source figures are true. The score covers "
                 "recorded checks only."
             ),
         ]
     if score.band is ScoreBand.INSUFFICIENT and ReportLabel.INSUFFICIENT_EVIDENCE not in label_list:
         label_list.append(ReportLabel.INSUFFICIENT_EVIDENCE)
-    if findings and not verifications and all(f.basis is Basis.PROBABILISTIC for f in findings):
+    if findings and not arithmetic and all(f.basis is Basis.PROBABILISTIC for f in findings):
         notices = [
             *notices,
             (
