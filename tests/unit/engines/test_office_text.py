@@ -1,0 +1,160 @@
+"""Office extraction preserves verifiable locations and refuses unsafe or unreadable input."""
+
+from __future__ import annotations
+
+from io import BytesIO
+from zipfile import ZipFile
+
+import pytest
+from lxml import etree
+from openpyxl import Workbook
+
+from hulansiao.core.errors import (
+    InputError,
+    LimitExceededError,
+    UnsafeInputError,
+    UnsupportedTargetError,
+)
+from hulansiao.core.limits import MB, Limits
+from hulansiao.core.xmlsafe import parse_xml
+from hulansiao.engines.office_text import extract_office_text
+
+_WORD = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_STRICT = "http://purl.oclc.org/ooxml/wordprocessingml/main"
+
+
+def _archive(**parts: bytes) -> bytes:
+    stream = BytesIO()
+    with ZipFile(stream, "w") as archive:
+        for path, data in parts.items():
+            archive.writestr(path, data)
+    return stream.getvalue()
+
+
+def _document(body: str, namespace: str = _WORD) -> bytes:
+    xml = f'<w:document xmlns:w="{namespace}"><w:body>{body}</w:body></w:document>'
+    return _archive(**{"word/document.xml": xml.encode(), "word/header1.xml": b"header"})
+
+
+@pytest.mark.parametrize("namespace", [_WORD, _STRICT])
+def test_word_paragraph_labels_and_table_order(namespace: str) -> None:
+    data = _document(
+        "<w:p/>"
+        "<w:p><w:r><w:t>營收</w:t></w:r><w:r><w:t>4,800 萬</w:t><w:br/>"
+        "<w:t>12 of 50 participants (60%).</w:t></w:r></w:p>"
+        "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>營收</w:t><w:tab/><w:t>3,900 萬</w:t>"
+        "</w:r></w:p></w:tc></w:tr></w:tbl>",
+        namespace,
+    )
+    text, notices = extract_office_text(data, "試算.DOCX")
+    assert text == "[DOCX P2] 營收4,800 萬\n12 of 50 participants (60%).\n[DOCX P3] 營收\t3,900 萬"
+    assert "partial review" in notices[0]
+    assert "Headers" in notices[0]
+
+
+def test_word_skips_fields_deleted_hidden_and_embedded_text() -> None:
+    data = _document(
+        "<w:p><w:del><w:r><w:t>deleted</w:t></w:r></w:del>"
+        "<w:r><w:rPr><w:vanish/></w:rPr><w:t>hidden</w:t></w:r>"
+        "<w:r><w:instrText>INCLUDETEXT https://example.invalid/</w:instrText></w:r>"
+        "<w:r><w:drawing><w:p><w:r><w:t>text box</w:t></w:r></w:p></w:drawing></w:r>"
+        '<w:hyperlink><w:r><w:rPr><w:vanish w:val="0"/></w:rPr>'
+        "<w:t>link label</w:t></w:r></w:hyperlink></w:p>"
+    )
+    assert extract_office_text(data, "word.docx")[0] == "[DOCX P1] link label"
+
+
+def test_word_rejects_entity_declarations() -> None:
+    xml = '<!DOCTYPE doc [<!ENTITY phrase "demo">]><doc>&phrase;</doc>'
+    data = _archive(**{"word/document.xml": xml.encode("utf-16")})
+    with pytest.raises(UnsafeInputError, match="DTD"):
+        extract_office_text(data, "report.docx")
+
+
+@pytest.mark.parametrize(
+    ("name", "data"),
+    [
+        ("sample.docx", _document("<w:p/>")),
+        ("sample.docx", _document("<w:p><w:r><w:t>wrong namespace</w:t></w:r></w:p>", "other")),
+        ("sample.docx", b"not a zip"),
+        ("sample.xlsx", _document("<w:p/>")),
+    ],
+)
+def test_rejects_empty_and_mismatched_files(name: str, data: bytes) -> None:
+    with pytest.raises(InputError):
+        extract_office_text(data, name)
+
+
+def test_rejects_legacy_formats() -> None:
+    with pytest.raises(UnsupportedTargetError):
+        extract_office_text(b"", "report.xls")
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [
+        Limits(max_input_bytes=10),
+        Limits(zip_max_entries=1),
+        Limits(zip_max_total_bytes=10),
+        Limits(xml_max_bytes=10),
+        Limits(text_max_chars=10),
+    ],
+)
+def test_respects_stricter_caller_limits(limits: Limits) -> None:
+    data = _document("<w:p><w:r><w:t>營收 4,800 萬</w:t></w:r></w:p>")
+    with pytest.raises(LimitExceededError):
+        extract_office_text(data, "word.docx", limits=limits)
+
+
+def test_measures_output_in_utf8_bytes() -> None:
+    data = _document(f"<w:p><w:r><w:t>{'中' * (MB // 3)}</w:t></w:r></w:p>")
+    with pytest.raises(LimitExceededError, match="text size"):
+        extract_office_text(data, "long.docx")
+
+
+def _workbook(*, last_cell: str = "B4") -> bytes:
+    stream = BytesIO()
+    book = Workbook()
+    sheet = book.active
+    assert sheet is not None
+    sheet.title = "測試資料"
+    sheet["A1"] = "12 of 50 participants (60%)."
+    sheet["A2"] = "=SUM(2,3)"
+    sheet[last_cell] = 48.0
+    hidden = book.create_sheet("Hidden")
+    hidden.sheet_state = "veryHidden"
+    hidden["B3"] = "ignore"
+    book.save(stream)
+    return stream.getvalue()
+
+
+def test_excel_uses_visible_sheet_and_never_evaluates_formulas() -> None:
+    text, notices = extract_office_text(_workbook(), "data.XLSX")
+    assert text == "[測試資料!A1] 12 of 50 participants (60%).\n[測試資料!B4] 48"
+    assert "partial review" in notices[0]
+    assert "Cached formula results" in notices[0]
+
+
+def test_excel_retains_the_stored_value_even_when_it_disagrees_with_the_formula() -> None:
+    with ZipFile(BytesIO(_workbook())) as source:
+        parts = {name: source.read(name) for name in source.namelist()}
+    sheet = "xl/worksheets/sheet1.xml"
+    root = parse_xml(parts[sheet])
+    value = root.find(".//{*}c[@r='A2']/{*}v")
+    assert value is not None
+    value.text = "37"
+    parts[sheet] = etree.tostring(root)
+    text, _ = extract_office_text(_archive(**parts), "cached.xlsx")
+    assert "[測試資料!A2] 37" in text
+    assert "SUM(" not in text
+
+
+def test_excel_rejects_truncated_sheets() -> None:
+    with pytest.raises(LimitExceededError, match="worksheet"):
+        extract_office_text(_workbook(last_cell="B5001"), "data.xlsx")
+
+
+def test_excel_rejects_entities_before_reading_workbook() -> None:
+    data = _archive(**{"xl/workbook.xml": b"<!DOCTYPE doc><doc/>"})
+    with pytest.raises(UnsafeInputError, match="DTD"):
+        extract_office_text(data, "data.xlsx")
