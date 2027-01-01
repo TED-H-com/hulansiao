@@ -130,12 +130,12 @@ class DemoBudget:
             min(self.concurrent, concurrent or self.concurrent),
         )
         spent, used, client_spent, client_used, active = db.execute(
-            "SELECT count(CASE WHEN day=?1 THEN 1 END), "
-            "count(CASE WHEN day=?1 AND credited=0 THEN 1 END), "
-            "count(CASE WHEN day=?1 AND bucket=?2 THEN 1 END), "
-            "count(CASE WHEN day=?1 AND bucket=?2 AND credited=0 THEN 1 END), "
-            "count(CASE WHEN active_until>?3 THEN 1 END) FROM reservations",
-            (day, bucket, now.timestamp()),
+            "SELECT count(CASE WHEN day=:day THEN 1 END), "
+            "count(CASE WHEN day=:day AND credited=0 THEN 1 END), "
+            "count(CASE WHEN day=:day AND bucket=:bucket THEN 1 END), "
+            "count(CASE WHEN day=:day AND bucket=:bucket AND credited=0 THEN 1 END), "
+            "count(CASE WHEN active_until>:now THEN 1 END) FROM reservations",
+            {"day": day, "bucket": bucket, "now": now.timestamp()},
         ).fetchone()
         remaining = 0 if paused else max(0, min(self.daily - spent, limits.daily - used))
         peer = min(remaining, self.per_client - client_spent, limits.per_client - client_used)
