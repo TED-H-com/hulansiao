@@ -484,6 +484,20 @@ def test_native_text_uses_configured_limits_independent_of_browser_cap(tmp_path:
     assert _load(path, _ctx(tmp_path)).text == text
 
 
+def test_growing_text_is_not_audited_as_a_partial_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "growing.txt"
+    path.write_bytes(b"small")
+    target = route(str(path))
+    old_size = path.stat()
+    original = Path.stat
+    path.write_bytes(b"small then unexpectedly much larger")
+    monkeypatch.setattr(Path, "stat", lambda p: old_size if p == path else original(p))
+    with pytest.raises(InputError, match="changed size"):
+        load_local(target, _ctx(tmp_path, limits=Limits(max_input_bytes=10)))
+
+
 @pytest.mark.parametrize("data", [b"binary\x00file", b"\xff\xfeX", b"\xff\x92", b"   \n"])
 def test_malformed_native_text_fails_without_substitution(tmp_path: Path, data: bytes) -> None:
     path = tmp_path / "report.csv"

@@ -505,11 +505,17 @@ def _inside(root: Path, relative: str) -> Path:
 def _read(path: Path, limit: int) -> bytes:
     try:
         size = path.stat().st_size
+        if size > limit:
+            raise LimitExceededError(f"{path.name} is {size} bytes; the limit is {limit}")
+        # A file may change after stat. Never allocate more than the checked
+        # size plus one byte, or silently audit only a prefix after growth.
+        with path.open("rb") as stream:
+            data = stream.read(size + 1)
     except OSError as exc:
         raise InputError(f"cannot read {path.name}: {exc.strerror or exc}") from exc
-    if size > limit:
-        raise LimitExceededError(f"{path.name} is {size} bytes; the limit is {limit}")
-    return path.read_bytes()
+    if len(data) != size:
+        raise InputError(f"{path.name} changed size while being read")
+    return data
 
 
 def _is_gif(path: Path) -> bool:
