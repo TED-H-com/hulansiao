@@ -651,11 +651,12 @@ def test_excerpt_demo_is_explicit_and_rejects_ungrounded_results(
                         resolve({...body, remaining: 0});
                         return options.signal.aborted;
                     };
+                    document.getElementById("demo-quota").dataset.pendingBody = "true";
                 })};
             };
         }""")
         quota.click()
-        page.wait_for_function("typeof window.finishRefresh === 'function'")
+        expect(quota).to_have_attribute("data-pending-body", "true")
         expect(evidence).to_contain_text("🌿<b>x</b>")
         field.fill("Different claim")
         expect(evidence).to_be_empty()
