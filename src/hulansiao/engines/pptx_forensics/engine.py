@@ -8,12 +8,21 @@ compare what the file states; the facts table is also handed to the adversarial 
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Callable
+from functools import partial
 from typing import Final
 
-from hulansiao.core.models import EngineId, Finding, ReportLabel
+from hulansiao.core.models import (
+    EngineId,
+    Finding,
+    ReportLabel,
+    SlideAnchor,
+    StageRecord,
+    StageStatus,
+)
 from hulansiao.core.router import Target
-from hulansiao.core.text import fold
+from hulansiao.core.text import counted, fold
 from hulansiao.engines.base import (
     AuditDocument,
     AuditMaterial,
@@ -26,7 +35,7 @@ from hulansiao.engines.pdf import PdfPages, read_pages
 from hulansiao.engines.pptx_forensics.benchmark import benchmark_findings
 from hulansiao.engines.pptx_forensics.crops import crop_findings
 from hulansiao.engines.pptx_forensics.cross_slide import cross_slide_findings
-from hulansiao.engines.pptx_forensics.deck import Deck, read_deck
+from hulansiao.engines.pptx_forensics.deck import Deck, Paragraph, Slide, read_deck
 from hulansiao.engines.pptx_forensics.dual_track import dual_track_findings
 from hulansiao.engines.pptx_forensics.embedded import embedded_findings
 from hulansiao.engines.pptx_forensics.facts import FactTable, extract_facts
@@ -41,6 +50,7 @@ from hulansiao.engines.pptx_forensics.pdf import PdfDeck, read_pdf_deck
 from hulansiao.engines.pptx_forensics.same_store import same_store_findings
 from hulansiao.engines.pptx_forensics.status import status_findings
 from hulansiao.engines.pptx_forensics.windows import short_sample_findings, window_findings
+from hulansiao.engines.proportions import ProportionSource, proportion_findings
 
 Detector = Callable[[Deck, FactTable], list[Finding]]
 
@@ -54,6 +64,29 @@ def _deck_only(check: Callable[[Deck], list[Finding]]) -> Detector:
     return run
 
 
+def _anchor(slide: Slide, paragraph: Paragraph, start: int, end: int) -> SlideAnchor:
+    return SlideAnchor(
+        slide_index=slide.index,
+        part=slide.part,
+        xpath=paragraph.xpath,
+        quote=paragraph.text[start:end],
+        printed_number=slide.printed_number.raw if slide.printed_number else None,
+    )
+
+
+def _proportions(deck: Deck) -> list[Finding]:
+    return proportion_findings(
+        EngineId.PPTX,
+        (
+            ProportionSource(p.text, partial(_anchor, slide, p))
+            for slide in deck.slides
+            if not slide.hidden
+            for block in slide.content_blocks
+            for p in block.paragraphs
+        ),
+    )
+
+
 #: (stage id, progress message, detector) in the order they run.
 DETECTORS: Final[tuple[tuple[str, str, Detector], ...]] = (
     ("pptx.pagination", "checking typed page numbers", _deck_only(pagination_findings)),
@@ -65,6 +98,7 @@ DETECTORS: Final[tuple[tuple[str, str, Detector], ...]] = (
     ("pptx.same_store", "separating new-store growth from same-store sales", same_store_findings),
     ("pptx.benchmark", "comparing targets with cited benchmarks", benchmark_findings),
     ("pptx.cross_slide", "reconciling figures across slides", cross_slide_findings),
+    ("pptx.proportion", "checking percentages against counts", _deck_only(_proportions)),
     ("pptx.status", "checking store statuses", status_findings),
     ("pptx.metric_switch", "checking revenue and GMV labels", metric_switch_findings),
     ("pptx.embedded", "comparing charts with their embedded workbooks", embedded_findings),
@@ -81,6 +115,7 @@ _TEXT_CHECKS: Final = frozenset(
         "pptx.same_store",
         "pptx.benchmark",
         "pptx.cross_slide",
+        "pptx.proportion",
         "pptx.status",
         "pptx.metric_switch",
     }
@@ -143,15 +178,35 @@ class PptxEngine:
     def _analyze(
         self, deck: Deck, name: str, ctx: EngineContext, pdf: PdfDeck | None = None
     ) -> EngineResult:
-        checks = DETECTORS
-        if pdf is not None:
-            checks = tuple(item for item in DETECTORS if item[0] in _TEXT_CHECKS)
         ctx.step("pptx.facts", "extracting figures from the presentation", 0.2)
         facts = extract_facts(deck, today=ctx.clock.today())
         findings: list[Finding] = []
-        for position, (stage, message, detector) in enumerate(checks, start=1):
-            ctx.step(stage, message, 0.2 + 0.75 * position / len(checks))
-            findings.extend(detector(deck, facts))
+        records: list[StageRecord] = []
+        total = len(DETECTORS) if pdf is None else len(_TEXT_CHECKS)
+        position = 0
+        for stage, message, detector in DETECTORS:
+            if pdf is not None and stage not in _TEXT_CHECKS:
+                records.append(
+                    StageRecord(
+                        name=stage,
+                        status=StageStatus.SKIPPED,
+                        detail="PDF text only. Supply the original PPTX for this check.",
+                    )
+                )
+                continue
+            position += 1
+            ctx.step(stage, message, 0.2 + 0.75 * position / total)
+            tick = time.perf_counter()
+            found = dedupe(detector(deck, facts))
+            findings.extend(found)
+            records.append(
+                StageRecord(
+                    name=stage,
+                    status=StageStatus.RAN,
+                    detail=counted(len(found), "finding"),
+                    duration_ms=round((time.perf_counter() - tick) * 1000, 2),
+                )
+            )
         labels = (ReportLabel.FINANCIAL_DECK,) if is_financial(deck) else ()
         if pdf is None:
             notices = [inventory(deck), fact_summary(facts)]
@@ -176,6 +231,7 @@ class PptxEngine:
             findings=dedupe(findings),
             labels=labels,
             notices=tuple(notices),
+            stages=tuple(records),
             target_sha256=deck.sha256,
             target_size=deck.size,
             material=material(deck, facts, pdf=pdf),

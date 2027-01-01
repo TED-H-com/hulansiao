@@ -9,13 +9,15 @@ from pathlib import Path
 import pytest
 
 from hulansiao.core.errors import AuditCancelledError
-from hulansiao.core.models import EngineId, ImageRegionAnchor
+from hulansiao.core.limits import Limits
+from hulansiao.core.models import EngineId, ImageRegionAnchor, StageStatus
 from hulansiao.core.ports import CancelToken, FixedClock, ProgressEvent
 from hulansiao.core.router import route
+from hulansiao.core.text import counted
 from hulansiao.engines.base import EngineContext
 from hulansiao.engines.social_guru import SocialGuruEngine
 from hulansiao.engines.social_guru.animation import stuck_findings
-from hulansiao.engines.social_guru.engine import inventory, material, report_media, title
+from hulansiao.engines.social_guru.engine import DETECTORS, inventory, material, report_media, title
 from hulansiao.engines.social_guru.registry import load_registry
 from hulansiao.service.audit import AuditService
 from hulansiao_testkit import guru
@@ -62,6 +64,13 @@ def test_fixture_audit() -> None:
     assert stages[0] == "social.load"
     assert "social.retired tools" in stages
     assert "social.frames" in stages
+    checks = [s for s in report.stages if s.name.startswith("social.")]
+    assert [s.name for s in checks] == [stage for stage, _, _ in DETECTORS]
+    for stage in checks:
+        assert stage.status is StageStatus.RAN
+        assert stage.detail == counted(
+            sum(f.detector == stage.name for f in report.findings), "finding"
+        )
 
 
 def test_pasted_text_audit() -> None:
@@ -72,6 +81,47 @@ def test_pasted_text_audit() -> None:
     assert detectors == ["social.retired_tool", "social.zero_artifact"]
     assert report.media == ()
     assert any("no publication date" in notice for notice in report.notices)
+    assert {
+        s.name
+        for s in report.stages
+        if s.name.startswith("social.") and s.status is StageStatus.SKIPPED
+    } == {"social.stuck_animation", "social.cosmetic_progress", "social.demo_badge"}
+
+
+def test_image_only_uses_sidecar_for_visual_checks_but_skips_text() -> None:
+    report = AuditService(clock=CLOCK).audit(str(FIXTURE / guru.OFFICE_FILE))
+    stages = {s.name: s for s in report.stages}
+    assert stages["social.demo_badge"].status is StageStatus.RAN
+    assert stages["social.persona_mismatch"].status is StageStatus.RAN
+    assert stages["social.box_stuffing"].status is StageStatus.RAN
+    assert stages["social.proportion"].status is StageStatus.SKIPPED
+    assert stages["social.retired_tool"].status is StageStatus.SKIPPED
+    assert "post text" in stages["social.retired_tool"].detail
+
+
+def test_missing_ocr_skips_media_checks_and_explains_what_to_supply(tmp_path: Path) -> None:
+    for name in (guru.OFFICE_FILE, guru.CLIP_FILE):
+        (tmp_path / name).write_bytes((FIXTURE / name).read_bytes())
+    (tmp_path / "post.json").write_text(
+        '{"post":"Office tour","images":[{"file":"office.png"}],"video":{"file":"agents.gif"}}',
+        encoding="utf-8",
+    )
+    report = AuditService(clock=CLOCK).audit(str(tmp_path))
+    stages = {s.name: s for s in report.stages}
+    for stage in ("social.demo_badge", "social.stuck_animation", "social.cosmetic_progress"):
+        assert stages[stage].status is StageStatus.SKIPPED
+        assert "OCR" in stages[stage].detail
+    assert stages["social.persona_mismatch"].status is StageStatus.RAN
+    assert stages["social.proportion"].detail == "0 findings"
+
+
+def test_two_readable_frames_allow_state_checks_but_not_progress_tracking() -> None:
+    service = AuditService(clock=CLOCK, limits=Limits(video_max_frames=2))
+    report = service.audit(str(FIXTURE / guru.CLIP_FILE))
+    stages = {s.name: s for s in report.stages}
+    assert stages["social.stuck_animation"].detail == "1 finding"
+    assert stages["social.cosmetic_progress"].status is StageStatus.SKIPPED
+    assert "three frames" in stages["social.cosmetic_progress"].detail
 
 
 def test_post_reporting_the_retirement_gets_no_fabrication_floor() -> None:

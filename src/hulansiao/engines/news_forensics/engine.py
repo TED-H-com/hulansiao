@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Final
 from urllib.parse import urlsplit
@@ -43,12 +44,13 @@ from hulansiao.engines.news_forensics.article import (
 from hulansiao.engines.news_forensics.cofacts import lookup_cofacts
 from hulansiao.engines.news_forensics.consistency import contradiction_findings
 from hulansiao.engines.news_forensics.credibility import credibility_check, normalize_host
-from hulansiao.engines.news_forensics.evidence import quoted
+from hulansiao.engines.news_forensics.evidence import body_anchor, headline_anchor, quoted
 from hulansiao.engines.news_forensics.factcheck import factcheck_findings, select_claims
 from hulansiao.engines.news_forensics.facts import body_figures, headline_figures
 from hulansiao.engines.news_forensics.headline import headline_findings
 from hulansiao.engines.news_forensics.similarity import match_score
 from hulansiao.engines.news_forensics.sites import lookup_sites
+from hulansiao.engines.proportions import ProportionSource, proportion_findings
 
 ACCEPT_HTML: Final = "text/html,application/xhtml+xml;q=0.9,text/plain;q=0.5"
 _PAGE_TYPES: Final = frozenset({"text/html", "application/xhtml+xml", "text/plain", "text/xml"})
@@ -123,13 +125,43 @@ class NewsEngine:
                 detail=f"{len(article.paragraphs)} paragraphs via {article.container}",
             )
         ]
-        heads = headline_figures(article)
         body = body_figures(article)
         findings: list[Finding] = []
-        ctx.step("news.headline", "comparing the headline with the body", 0.3)
-        findings.extend(headline_findings(article, heads, body))
-        ctx.step("news.consistency", "aligning figures and dates across paragraphs", 0.45)
-        findings.extend(contradiction_findings(article, body))
+
+        def record(name: str, results: list[Finding]) -> None:
+            findings.extend(results)
+            stages.append(
+                StageRecord(
+                    name=name, status=StageStatus.RAN, detail=counted(len(results), "finding")
+                )
+            )
+
+        if article.truncated or not article.sentences or not article.headline:
+            reason = "incomplete body" if article.truncated else "no headline or readable body"
+            stages.append(
+                StageRecord(name="news.headline", status=StageStatus.SKIPPED, detail=reason)
+            )
+            notices.append(f"Headline comparison skipped ({reason}).")
+        else:
+            ctx.step("news.headline", "comparing the headline with the body", 0.3)
+            record("news.headline", headline_findings(article, headline_figures(article), body))
+        if len(article.paragraphs) >= 2:
+            ctx.step("news.consistency", "aligning figures and dates across paragraphs", 0.45)
+            record("news.consistency", contradiction_findings(article, body))
+        else:
+            stages.append(
+                StageRecord(
+                    name="news.consistency",
+                    status=StageStatus.SKIPPED,
+                    detail="fewer than two paragraphs",
+                )
+            )
+        ctx.step("news.proportion", "checking percentages against counts", 0.48)
+        sources = (
+            ProportionSource(article.body, partial(body_anchor, article)),
+            ProportionSource(article.headline, partial(headline_anchor, article)),
+        )
+        record("news.proportion", proportion_findings(EngineId.NEWS, sources))
 
         ctx.step("news.credibility", "source credibility", 0.5)
         found, said, stage = source_credibility(article, page, ctx)
@@ -152,7 +184,14 @@ class NewsEngine:
             stages=tuple(stages),
             target_sha256=page.sha256,
             target_size=page.size,
-            material=material(article),
+            material=material(article) if article.sentences and not article.truncated else None,
+            review_skip_reason=(
+                "incomplete article body"
+                if article.truncated
+                else "no readable article body"
+                if not article.sentences
+                else ""
+            ),
         )
 
 

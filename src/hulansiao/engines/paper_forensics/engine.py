@@ -29,7 +29,7 @@ from hulansiao.core.models import (
     Verdict,
 )
 from hulansiao.core.router import LocatorKind, Target
-from hulansiao.core.text import Sentence
+from hulansiao.core.text import Sentence, counted
 from hulansiao.engines.base import (
     AuditDocument,
     AuditMaterial,
@@ -77,6 +77,7 @@ from hulansiao.engines.paper_forensics.structure import (
     sentences,
 )
 from hulansiao.engines.pdf import PdfPages
+from hulansiao.engines.proportions import ProportionSource, proportion_findings
 
 #: References looked up per paper; the rest are named in a notice.
 MAX_CHECKED: Final = 150
@@ -232,6 +233,14 @@ def audit_paper(paper: PaperText, ctx: EngineContext, stages: Stages) -> EngineR
         stages.done("paper.references", "no reference list found", StageStatus.SKIPPED)
     citing = by_reference(citations)
     findings.extend(anachronism_findings(references, citing, paper, today))
+
+    ctx.step("paper.proportion", "checking percentages against counts", 0.19)
+    proportions = proportion_findings(
+        EngineId.PAPER,
+        (ProportionSource(s.text, paper.anchor, s.start) for s in parts.body),
+    )
+    findings.extend(proportions)
+    stages.done("paper.proportion", counted(len(proportions), "finding"))
 
     client = ScholarlyClient(ctx)
     pairs: list[Pair] = []

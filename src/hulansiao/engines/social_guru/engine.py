@@ -7,11 +7,20 @@ Inputs (see core.router): a post bundle (directory with post.json, or a .json fi
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
+from functools import partial
 from typing import Final
 
 from hulansiao.core.ids import sha256_hex
-from hulansiao.core.models import EngineId, Finding, ImageRegionAnchor, MediaItem
+from hulansiao.core.models import (
+    EngineId,
+    Finding,
+    ImageRegionAnchor,
+    MediaItem,
+    StageRecord,
+    StageStatus,
+)
 from hulansiao.core.router import LocatorKind, Target
 from hulansiao.core.text import counted, truncate
 from hulansiao.engines.base import (
@@ -21,17 +30,32 @@ from hulansiao.engines.base import (
     EngineResult,
     dedupe,
 )
-from hulansiao.engines.social_guru.animation import progress_findings, stuck_findings
+from hulansiao.engines.proportions import ProportionSource, proportion_findings
+from hulansiao.engines.social_guru.animation import (
+    PROGRESS_DETECTOR,
+    STUCK_DETECTOR,
+    progress_findings,
+    stuck_findings,
+)
 from hulansiao.engines.social_guru.bundle import Post, load_local
-from hulansiao.engines.social_guru.image_checks import badge_findings, box_stuffing_findings
-from hulansiao.engines.social_guru.persona import persona_findings
+from hulansiao.engines.social_guru.image_checks import (
+    BADGE_DETECTOR,
+    BOX_DETECTOR,
+    badge_findings,
+    box_stuffing_findings,
+)
+from hulansiao.engines.social_guru.persona import PERSONA_DETECTOR, persona_findings
 from hulansiao.engines.social_guru.registry import Registry, load_registry
 from hulansiao.engines.social_guru.registry_checks import (
+    CAPABILITY_DETECTOR,
+    RETIRED_DETECTOR,
     capability_findings,
     retired_tool_findings,
 )
 from hulansiao.engines.social_guru.remote import load_url
 from hulansiao.engines.social_guru.rhetoric import (
+    BAIT_DETECTOR,
+    ZERO_ARTIFACT_DETECTOR,
     engagement_bait_findings,
     zero_artifact_findings,
 )
@@ -39,17 +63,50 @@ from hulansiao.engines.social_guru.view import PostView
 
 Detector = Callable[[PostView], list[Finding]]
 
-DETECTORS: Final[tuple[tuple[str, Detector], ...]] = (
-    ("retired tools", retired_tool_findings),
-    ("tool capabilities", capability_findings),
-    ("demo badges", badge_findings),
-    ("persona", persona_findings),
-    ("box-stuffing", box_stuffing_findings),
-    ("stuck animation", stuck_findings),
-    ("cosmetic progress", progress_findings),
-    ("engagement bait", engagement_bait_findings),
-    ("zero-artifact claims", zero_artifact_findings),
+
+def _proportions(view: PostView) -> list[Finding]:
+    return proportion_findings(
+        EngineId.SOCIAL,
+        (ProportionSource(doc.text, partial(view.span, doc)) for doc in view.docs),
+    )
+
+
+DETECTORS: Final[tuple[tuple[str, str, Detector], ...]] = (
+    ("social.proportion", "proportion", _proportions),
+    (RETIRED_DETECTOR, "retired tools", retired_tool_findings),
+    (CAPABILITY_DETECTOR, "tool capabilities", capability_findings),
+    (BADGE_DETECTOR, "demo badges", badge_findings),
+    (PERSONA_DETECTOR, "persona", persona_findings),
+    (BOX_DETECTOR, "box-stuffing", box_stuffing_findings),
+    (STUCK_DETECTOR, "stuck animation", stuck_findings),
+    (PROGRESS_DETECTOR, "cosmetic progress", progress_findings),
+    (BAIT_DETECTOR, "engagement bait", engagement_bait_findings),
+    (ZERO_ARTIFACT_DETECTOR, "zero-artifact claims", zero_artifact_findings),
 )
+
+
+def _skip_reason(stage: str, view: PostView) -> str | None:
+    """Check the same input channels used by each detector, including OCR sidecars."""
+    if stage in (STUCK_DETECTOR, PROGRESS_DETECTOR):
+        if not view.post.clips:
+            return "No sampled animation or video."
+        readable = max(sum(bool(f.tokens) for f in clip.frames) for clip in view.post.clips)
+        if not readable:
+            return "No readable frame text. Supply frame OCR or enable OCR."
+        if stage == PROGRESS_DETECTOR and readable < 3:
+            return "Progress tracking needs OCR text on at least three frames of one clip."
+        return None
+    if stage == BADGE_DETECTOR:
+        if not view.post.stills:
+            return "No still images."
+        if not view.pictures:
+            return "No readable image text. Supply an OCR sidecar or enable OCR."
+        return None
+    if any(doc.text.strip() for doc in view.docs):
+        return None
+    if stage in (PERSONA_DETECTOR, BOX_DETECTOR):
+        return None if view.pictures else "No post text, captions, alt text or still-image OCR."
+    return "No post text, captions or alt text."
 
 
 class SocialGuruEngine:
@@ -63,9 +120,25 @@ class SocialGuruEngine:
         registry = load_registry()
         view = PostView(post, audit_date=ctx.clock.today(), registry=registry)
         findings: list[Finding] = []
-        for position, (label, detector) in enumerate(DETECTORS, start=1):
-            ctx.step(f"social.{label}", f"checking {label}", 0.2 + 0.75 * position / len(DETECTORS))
-            findings.extend(detector(view))
+        records: list[StageRecord] = []
+        for position, (stage, label, detector) in enumerate(DETECTORS, start=1):
+            reason = _skip_reason(stage, view)
+            action = "skipping" if reason else "checking"
+            ctx.step(f"social.{label}", f"{action} {label}", 0.2 + 0.75 * position / len(DETECTORS))
+            if reason:
+                records.append(StageRecord(name=stage, status=StageStatus.SKIPPED, detail=reason))
+                continue
+            tick = time.perf_counter()
+            found = dedupe(detector(view))
+            findings.extend(found)
+            records.append(
+                StageRecord(
+                    name=stage,
+                    status=StageStatus.RAN,
+                    detail=counted(len(found), "finding"),
+                    duration_ms=round((time.perf_counter() - tick) * 1000, 2),
+                )
+            )
         unique = dedupe(findings)
         media = report_media(post, unique)
         sha256 = post.sha256 or sha256_hex(post.text.encode("utf-8"))
@@ -75,6 +148,7 @@ class SocialGuruEngine:
             findings=unique,
             media=media,
             notices=(inventory(post, registry), *post.notices, *view.notices),
+            stages=tuple(records),
             target_sha256=sha256,
             target_size=size,
             material=material(post, media),

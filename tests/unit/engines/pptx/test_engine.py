@@ -8,9 +8,10 @@ from pathlib import Path
 import pytest
 
 from hulansiao.core.errors import AuditCancelledError
-from hulansiao.core.models import ReportLabel
+from hulansiao.core.models import ReportLabel, StageStatus
 from hulansiao.core.ports import CancelToken, FixedClock, ProgressEvent
 from hulansiao.engines.base import EngineContext
+from hulansiao.engines.pdf import PdfPages
 from hulansiao.engines.pptx_forensics import PptxEngine
 from hulansiao.engines.pptx_forensics.engine import DETECTORS
 from hulansiao_testkit.decks import SlideSpec, build_deck
@@ -46,6 +47,11 @@ def test_every_detector_is_a_progress_stage(tmp_path: Path) -> None:
     result = PptxEngine().analyze_bytes(DECK, "deck.pptx", ctx)
     stages = [e.stage for e in recorder.events]
     assert stages == ["pptx.read", "pptx.facts", *(stage for stage, _, _ in DETECTORS)]
+    assert [s.name for s in result.stages] == stages[2:]
+    assert all(s.status is StageStatus.RAN for s in result.stages)
+    details = {s.name: s.detail for s in result.stages}
+    assert details["pptx.slide_notes"] == "2 findings"
+    assert details["pptx.proportion"] == "0 findings"
     fractions = [e.fraction for e in recorder.events if e.fraction is not None]
     assert fractions == sorted(fractions)
     assert fractions[-1] == pytest.approx(0.95)
@@ -55,6 +61,27 @@ def test_every_detector_is_a_progress_stage(tmp_path: Path) -> None:
         "Slide 1 and its notes disagree on revenue: 3,800萬 vs 2,950萬",
         'Slide 1 says "零負債"; its notes record debt',
     ]
+
+
+def test_pdf_skips_package_checks_and_reports_them_in_order(tmp_path: Path) -> None:
+    recorder = Recorder()
+    ctx = EngineContext(workdir=tmp_path, clock=CLOCK, progress=recorder)
+    pages = PdfPages("pitch.pdf", "b" * 64, 450, lines=(("Investor deck",),), page_count=1)
+    result = PptxEngine().analyze_pdf(pages, ctx)
+    assert [s.name for s in result.stages] == [stage for stage, _, _ in DETECTORS]
+    skipped = [s for s in result.stages if s.status is StageStatus.SKIPPED]
+    assert {s.name for s in skipped} == {
+        "pptx.hidden",
+        "pptx.ghosts",
+        "pptx.slide_notes",
+        "pptx.embedded",
+        "pptx.crop",
+        "pptx.comments",
+    }
+    assert all("original PPTX" in s.detail for s in skipped)
+    ran = [s.name for s in result.stages if s.status is StageStatus.RAN]
+    assert [e.stage for e in recorder.events] == ["pptx.facts", *ran]
+    assert recorder.events[-1].fraction == pytest.approx(0.95)
 
 
 def test_notices_and_material_include_the_facts(tmp_path: Path) -> None:

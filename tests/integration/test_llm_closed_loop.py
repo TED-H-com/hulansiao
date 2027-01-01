@@ -22,6 +22,7 @@ import uvicorn
 from starlette.applications import Starlette
 
 from hulansiao.core.errors import AuditCancelledError
+from hulansiao.core.limits import Limits
 from hulansiao.core.models import (
     AuditReport,
     Basis,
@@ -384,3 +385,22 @@ def test_the_mock_upstream_serves_the_closed_loop_over_tcp(deck: Path, tmp_path:
     assert not thread.is_alive()
     assert stage(report).status is StageStatus.RAN
     assert any(FindingTag.LLM_FINDING in f.tags for f in report.findings)
+
+
+def test_truncated_news_cannot_trigger_a_model_or_headline_accusation(tmp_path: Path) -> None:
+    path = tmp_path / "article.html"
+    path.write_text(
+        "<article><h1>霧港新能源營收達10億元</h1><p>霧港新能源去年營收為5億元。</p>"
+        "<p>分析顯示市場規模擴大，年報將於明年公布。</p><p>霧港新能源今年營收達10億元。</p></article>",
+        encoding="utf-8",
+    )
+    service = AuditService(
+        clock=FixedClock(AT),
+        limits=Limits(text_max_chars=32),
+        adapters=Adapters(llm=mock_llm("openai", tmp_path, AsgiBridge(create_app()))),
+    )
+    report = service.audit(str(path))
+    assert report.engine is EngineId.NEWS
+    assert not report.findings
+    assert stage(report).status is StageStatus.SKIPPED
+    assert stage(report).detail == "incomplete article body"

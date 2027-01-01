@@ -98,6 +98,9 @@ def test_saved_page_offline(tmp_path: Path) -> None:
     stages = {stage.name: stage.status for stage in result.stages}
     assert stages == {
         "news.extract": StageStatus.RAN,
+        "news.headline": StageStatus.RAN,
+        "news.consistency": StageStatus.RAN,
+        "news.proportion": StageStatus.RAN,
         "news.credibility": StageStatus.SKIPPED,
         "news.cofacts": StageStatus.SKIPPED,
         "news.tfc": StageStatus.SKIPPED,
@@ -168,3 +171,15 @@ def test_page_notices(tmp_path: Path) -> None:
     text_page = Page(text=plain, sha256="0" * 64, size=1, url=None, media_type="text/plain")
     text_notices = page_notices(extract_article(plain, max_chars=10_000), text_page, _ctx(tmp_path))
     assert "The input does not look like HTML; it was read as plain text." in text_notices
+
+
+def test_truncation_keeps_visible_conflicts_but_skips_headline_comparison(tmp_path: Path) -> None:
+    article = extract_article(FIXTURE.read_text(), max_chars=10000)
+    limit = article.paragraphs[3].end
+    result = NewsEngine().analyze(
+        route(str(FIXTURE)), _ctx(tmp_path, limits=Limits(text_max_chars=limit))
+    )
+    assert {f.detector for f in result.findings} == {"news.internal_contradiction"}
+    assert any("Headline comparison skipped" in notice for notice in result.notices)
+    assert {s.name: s.status for s in result.stages}["news.headline"] is StageStatus.SKIPPED
+    assert result.material is None
