@@ -137,6 +137,10 @@ class SocialGuruEngine:
         post = (
             load_url(target, ctx) if target.locator is LocatorKind.URL else load_local(target, ctx)
         )
+        return self.analyze_post(post, target, ctx)
+
+    def analyze_post(self, post: Post, target: Target, ctx: EngineContext) -> EngineResult:
+        """Check a loaded, bounded post, including in-memory browser transcripts."""
         registry = load_registry()
         view = PostView(post, audit_date=ctx.clock.today(), registry=registry)
         findings: list[Finding] = []

@@ -1,4 +1,4 @@
-"""The in-browser facade audits a deck held in memory exactly as the audit service does."""
+"""In-memory checks use the same detectors as the audit service and stay Pyodide-safe."""
 
 from __future__ import annotations
 
@@ -6,12 +6,23 @@ import json
 import subprocess
 import sys
 from datetime import UTC, datetime
+from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
+from openpyxl import Workbook
 
-from hulansiao.browser import MAX_DECK_BYTES, RENDER_STAGE, audit_pptx
-from hulansiao.core.models import AuditReport, StageStatus
+from hulansiao.browser import MAX_DECK_BYTES, MAX_TEXT_BYTES, RENDER_STAGE, audit_pptx
+from hulansiao.core.ids import sha256_hex
+from hulansiao.core.models import (
+    AuditReport,
+    EngineId,
+    ScoreBand,
+    StageStatus,
+    TargetKind,
+    TextSpanAnchor,
+)
 from hulansiao.core.ports import FixedClock
 from hulansiao.report.html import render_html
 from hulansiao.report.markdown import render_markdown
@@ -20,9 +31,14 @@ from hulansiao_testkit.pdfs import pitch_deck_pdf
 from hulansiao_testkit.pitch_deck import FIXTURE
 
 AUDIT_TIME = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
+POST = (
+    "12 of 50 participants (60%).\r\nJules 每天自動寫程式。\r\n"
+    "本季營收為 4,800 萬元。\r\n本季營收為 3,900 萬元。\r\n"
+    "購買3張票，每張80元，總價共計225元。"
+)
 
 #: Third-party modules the project site ships to Pyodide (scripts/build_site.py): the
-#: Pyodide packages pydantic and lxml with their dependencies, and openpyxl and pypdf from PyPI.
+#: Pyodide packages pydantic, lxml and pyyaml, and openpyxl and pypdf from PyPI.
 SHIPPED_TO_BROWSER = frozenset(
     {
         "annotated_types",
@@ -34,6 +50,7 @@ SHIPPED_TO_BROWSER = frozenset(
         "pydantic_core",
         "typing_extensions",
         "typing_inspection",
+        "yaml",
     }
 )
 
@@ -161,14 +178,127 @@ def test_a_deck_over_the_browser_limit_is_refused() -> None:
     assert str(MAX_DECK_BYTES) in out["message"]
 
 
-@pytest.mark.parametrize("pdf", [False, True])
+@pytest.mark.parametrize(
+    ("suffix", "encoding"),
+    [
+        ("TXT", "utf-8"),
+        ("md", "utf-8-sig"),
+        ("markdown", "utf-16"),
+        ("csv", "big5"),
+        ("tsv", "utf-16-be"),
+    ],
+)
+def test_text_uploads_keep_native_evidence_and_original_file_identity(
+    suffix: str, encoding: str
+) -> None:
+    name = f"post.{suffix}"
+    data = POST.encode(encoding)
+    if encoding == "utf-16-be":
+        data = b"\xfe\xff" + data
+    clock = FixedClock(AUDIT_TIME)
+    expected = AuditService(clock=clock).audit(POST)
+    stages: list[str] = []
+    out = audit_pptx(data, name, clock=clock, progress=lambda stage, _: stages.append(stage))
+    assert out["status"] == "ok"
+    report = AuditReport.model_validate_json(out["json"])
+    assert report.engine is EngineId.SOCIAL
+    assert report.target.kind is TargetKind.SOCIAL
+    assert report.target.raw == report.target.display_name == name
+    assert report.target.sha256 == sha256_hex(data)
+    assert report.target.size_bytes == len(data)
+    assert report.findings == expected.findings
+    assert report.score == expected.score
+    assert {finding.detector for finding in report.findings} == {
+        "social.retired_tool",
+        "social.internal_contradiction",
+        "social.proportion",
+        "social.arithmetic",
+    }
+    for finding in report.findings:
+        for anchor in finding.evidence:
+            if isinstance(anchor, TextSpanAnchor):
+                assert POST[anchor.start : anchor.end] == anchor.quote
+    assert json.loads(out["suggestions"])[0]["document"] == "post"
+    assert report.inventory.entries[0].passage.document == "post"
+    assert report.stages[-1].status is StageStatus.SKIPPED
+    assert stages[0] == "social.load"
+    assert stages[-1] == RENDER_STAGE
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"",
+        b" \t\r\n",
+        b"binary\x00text",
+        b"%PDF-1.6",
+        b"\x89PNG\r\n\x1a\n",
+        b"\xff\xfe\x00\x00A\x00\x00\x00",
+        b"\xff\xfeX",
+        b"\xef\xbb\xbf\xff",
+        b"\xff\xfa",
+    ],
+)
+def test_text_rejects_binary_blank_and_bad_encoding(data: bytes) -> None:
+    out = audit_pptx(data, "input.txt")
+    assert out["status"] == "error"
+    assert out["code"] == "input_error"
+
+
+def test_text_byte_limit_applies_before_decoding() -> None:
+    out = audit_pptx(b"\x00" * (MAX_TEXT_BYTES + 1), "input.md")
+    assert out["code"] == "limit_exceeded"
+    assert str(MAX_TEXT_BYTES) in out["message"]
+
+
+def test_a_pasted_url_stays_local_text() -> None:
+    text = "https://example.invalid/claims"
+    out = audit_pptx(text.encode(), "paste.txt")
+    report = AuditReport.model_validate_json(out["json"])
+    assert report.title == text
+    assert report.engine is EngineId.SOCIAL
+    assert not report.findings
+    assert report.score.band is ScoreBand.INSUFFICIENT
+
+
+@pytest.mark.parametrize("suffix", ["DOCX", "xlsx"])
+def test_office_documents_reach_the_same_text_engine(suffix: str) -> None:
+    stream = BytesIO()
+    text = "12 of 50 participants (60%)."
+    if suffix == "DOCX":
+        with ZipFile(stream, "w") as archive:
+            archive.writestr(
+                "word/document.xml",
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                f"<w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>",
+            )
+    else:
+        book = Workbook()
+        sheet = book.active
+        assert sheet is not None
+        sheet["B2"] = text
+        book.save(stream)
+        book.close()
+    data = stream.getvalue()
+    out = audit_pptx(data, f"fictional.{suffix}", clock=FixedClock(AUDIT_TIME))
+    report = AuditReport.model_validate_json(out["json"])
+    assert report.target.sha256 == sha256_hex(data)
+    assert report.target.size_bytes == len(data)
+    assert [item.detector for item in report.findings] == ["social.proportion"]
+    assert any(suffix.upper() in notice for notice in report.notices)
+
+
+@pytest.mark.parametrize(("suffix", "score"), [("pptx", 80.0), ("pdf", 75.0), ("txt", 90.9)])
 def test_the_facade_needs_only_the_modules_shipped_to_the_browser(
-    tmp_path: Path, pdf: bool
+    tmp_path: Path, suffix: str, score: float
 ) -> None:
     path = FIXTURE
-    if pdf:
+    if suffix == "pdf":
         path = tmp_path / "pitch.pdf"
         path.write_bytes(pitch_deck_pdf())
+    elif suffix == "txt":
+        path = tmp_path / "post.txt"
+        path.write_bytes(POST.encode())
     result = subprocess.run(
         [
             sys.executable,
@@ -187,6 +317,6 @@ def test_the_facade_needs_only_the_modules_shipped_to_the_browser(
     assert result.returncode == 0, result.stderr
     summary = json.loads(result.stdout)
     assert summary["status"] == "ok"
-    assert summary["score"] == (75.0 if pdf else 80.0)
+    assert summary["score"] == score
     assert set(summary["third_party"]) <= SHIPPED_TO_BROWSER
     assert "PIL" not in summary["third_party"]
