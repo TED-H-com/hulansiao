@@ -12,6 +12,7 @@ from hulansiao.core.models import StageStatus
 from hulansiao.core.options import OFFICIAL_DATA
 from hulansiao.core.ports import Fetcher, FetchResult, FixedClock
 from hulansiao.engines.base import AuditDocument, AuditMaterial, EngineContext
+from hulansiao.engines.claim_queries import local_statements, suggestions
 from hulansiao.engines.disclosures import ENDPOINT, lookup_disclosures
 from hulansiao.report.claims import inventory_line
 from hulansiao.service.audit import Adapters, AuditService
@@ -42,6 +43,8 @@ def _fake(rows: object) -> Mock:
     ("claim", "expected"),
     [
         (CLAIM, "agrees"),
+        ("松霧茶園（9876）2026 年 11 月營收為 123456000 元。", "agrees"),
+        ("公司代號9876 2026 年 11 月營業收入１２３４５７０００元。", "differs"),
         ("公司代號9876 民國115年11月營收為12,345.6萬元。", "agrees"),
         ("TWSE 9876 2026年11月合併營收654,321千元。", "differs"),
     ],
@@ -132,3 +135,18 @@ def test_public_data_requires_online_opt_in() -> None:
         {**opt, "HULANSIAO_MOCK_UPSTREAM": "http://127.0.0.1:8791"},
     ):
         assert OFFICIAL_DATA not in engine_options(load_settings(env))
+
+
+def test_long_amounts_can_only_be_matched_locally() -> None:
+    amount = "松霧茶園（9876）2026 年 11 月營收為 123456000 元"
+    material = AuditMaterial(
+        "finance",
+        (
+            AuditDocument("body", "Body", amount + "。"),
+            AuditDocument("page-2", "Phone", amount + "，請洽 0123456789。"),
+            AuditDocument("page-3", "Contact", amount + "，請洽 help＠example.org。"),
+            AuditDocument("post", "Token", amount + "，密碼：保密。"),
+        ),
+    )
+    assert [x.document for x in local_statements(material)] == ["body"]
+    assert suggestions(material) == []

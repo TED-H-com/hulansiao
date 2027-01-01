@@ -78,6 +78,12 @@ _MEASURE = re.compile(
 _PRIVATE = re.compile(
     r"@|://|(?:\d[ -]?){9}|(?:api[-_ ]?key|password|密碼)\s*[:=：]", re.IGNORECASE
 )
+# Long amounts are eligible only for local checks. Exclude them from all search queries.
+_LOCAL_REVENUE = re.compile(
+    r"((?:營收|營業收入)\s*(?:為|是|達|:)?\s*(?:新台幣|新臺幣|NT\$)?\s*)"
+    r"[0-9]{9,15}(?=\s*(?:千|仟|萬|百萬|億)?元)",
+    re.IGNORECASE,
+)
 _MAX_CHARS: Final = 200_000
 _MAX_PER_SOURCE: Final = 2
 
@@ -136,7 +142,12 @@ def _ranked(
                 break
             for sentence in split_sentences(line.group()):
                 raw = sentence.text
-                if not (10 if for_search else 4) <= len(raw) <= 300 or _PRIVATE.search(raw):
+                if not (10 if for_search else 4) <= len(raw) <= 300:
+                    continue
+                normalized = unicodedata.normalize("NFKC", raw)
+                if _PRIVATE.search(normalized) and (
+                    for_search or _PRIVATE.search(_LOCAL_REVENUE.sub(r"\1", normalized))
+                ):
                     continue
                 plain = normalize_width(raw)
                 if (
