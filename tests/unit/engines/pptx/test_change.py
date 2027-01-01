@@ -22,11 +22,11 @@ from hulansiao_testkit.decks import SlideSpec, build_deck
 from hulansiao_testkit.pdfs import text_pdf
 
 
-def _check(text: str) -> list[Finding]:
+def _check(text: str, *, include_verified: bool = False) -> list[Finding]:
     def anchor(start: int, end: int) -> TextSpanAnchor:
         return TextSpanAnchor(document="deck", start=start, end=end, quote=text[start:end])
 
-    return change_findings([ProportionSource(text, anchor)])
+    return change_findings([ProportionSource(text, anchor)], include_verified=include_verified)
 
 
 @pytest.mark.parametrize(
@@ -173,3 +173,58 @@ def test_browser_pdf_page_and_offset() -> None:
     assert anchor.document == "report.pdf"
     assert anchor.page == 2
     assert "\n".join(lines)[anchor.start : anchor.end] == anchor.quote == claim
+
+
+@pytest.mark.parametrize(
+    ("claim", "computed", "expected"),
+    [
+        ("年度出貨量從 2024 年的 360 件增至 2025 年的 450 件，年增率為 20%。", "25", False),
+        ("訂單由２０２２年的１００筆減至２０２３年的８０筆，年減２０％。", "-20", True),
+        (
+            "Orders rose from 125 in 2024 to 150 in 2025, a year-over-year increase of 20%.",
+            "20",
+            True,
+        ),
+        ("Sales fell from $400 in 2020 to $300 in 2021, a YoY decline of 10%.", "-25", False),
+        ("Sales grew from 90 units in 2023 to 120 units in 2024, up 33.3%.", "33.333333", True),
+    ],
+)
+def test_year_over_year_preserves_both_periods_and_rate(
+    tmp_path: Path, claim: str, computed: str, expected: bool
+) -> None:
+    deck = build_deck([SlideSpec("Results", body=claim)])
+    result = PptxEngine().analyze_bytes(deck, "report.pptx", EngineContext(workdir=tmp_path))
+    (item,) = (*result.findings, *result.verifications)
+    assert item.detector == "pptx.change"
+    assert item.trace["computed"] == computed
+    assert (item.verdict == Verdict.VERIFIED) == expected
+    (anchor,) = item.evidence
+    assert isinstance(anchor, SlideAnchor)
+    assert claim.rstrip("。.").endswith(anchor.quote)
+    assert anchor.quote == item.claim.text
+    assert any(prefix in anchor.quote for prefix in ("從", "由", "from"))
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "從2024年的360件增至2026年的450件，年增率為20%。",
+        "從2025年的360件增至2024年的450件，年增率為20%。",
+        "從2024年的360件增至2025年的450箱，年增率為20%。",
+        "從2024年的360件增至2025年的450件，年增率為20%（調整後）。",
+        "從2024年的360件增至2025年的450件，年減率為20%。",
+        "從2024年的360件增至2025年的450件，營收年增率為20%。",
+        "Sales rose from 125 in 2021 to 150 in 2021, a YoY increase of 45%.",
+        "Sales rose from 125 in 2021 to 150 in 2023, a YoY increase of 45%.",
+        "Sales rose from 125 to 150 in 2025, a YoY increase of 45%.",
+        "Sales rose from 125 in 2021 to 150, a YoY increase of 45%.",
+        "Sales rose from 125 in 2021 to 150 in 2022, a YoY increase of 45% in orders.",
+        "Adjusted sales rose from 125 in 2021 to 150 in 2022, a YoY increase of 45%.",
+        "Sales rose from 125 in 2021 to 150 in 2022, a YoY increase of 45% (adjusted).",
+        "Sales rose from 0 in 2021 to 150 in 2022, a YoY increase of 45%.",
+        "Sales rose from $1 million in 2021 to $2 million in 2022, a YoY increase of 65%.",
+        "Sales rose from 125 in 2021 to 150 in 2022, a YoY increase of 21%.",
+    ],
+)
+def test_year_over_year_skips_uncertain_or_unlinked_rates(claim: str) -> None:
+    assert not _check(claim, include_verified=True)

@@ -23,6 +23,7 @@ _NUMBER = r"(?:[1-9][0-9]{0,2}(?:,[0-9]{3}){1,3}|0|[1-9][0-9]{0,11})(?:\.[0-9]{1
 # Bound spaces and avoid repartitioning a gap across optional unit and currency tokens.
 _GAP = r"[ ]{0,4}+"
 _SPACE = r"[ ]{1,4}+"
+_YEAR = r"(?:19|20)[0-9]{2}"
 _RATE = r"[0-9]{1,5}(?:\.[0-9]{1,6})?"
 # Require identical explicit prefixes and suffixes. A scale on just one side
 # (e.g. "from 500 to 1 million") could apply to one or both levels.
@@ -33,7 +34,7 @@ _MOVE = re.compile(
         \b(?:(?P<up>rose|grew|increased|climbed|expanded|moved{_SPACE}up)
            |fell|dropped|declined|decreased|contracted|moved{_SPACE}down)
         {_SPACE}(?:(?:by{_SPACE})?(?P<rate>{_RATE}){_GAP}%{_SPACE})?from{_SPACE}
-      | (?P<zh>[從从由自]){_GAP}
+      | (?P<zh>[從从由自]){_GAP}(?:(?P<zh_from>{_YEAR}){_GAP}年的{_GAP})?
     )
     (?P<prefix>NT\$|US\$|HK\$|USD|NTD|TWD|HKD|CNY|RMB|[$€£¥]|新台幣|台幣|人民幣|){_GAP}
     (?P<first>{_NUMBER})(?:{_SPACE})?
@@ -47,9 +48,11 @@ _MOVE = re.compile(
     (?(zh)
         {_GAP}(?:(?P<zh_up>擴增|增加|增長|增长|成長|提高|上升|上漲|增|升|漲)
         |減少|减少|下降|降低|下跌|減|降|跌)(?:至|到|為|为){_GAP}
-      | {_SPACE}to{_SPACE}
+        (?(zh_from){_GAP}(?P<zh_to>{_YEAR}){_GAP}年的{_GAP})
+      | (?:{_SPACE}in{_SPACE}(?P<en_from>{_YEAR}))?{_SPACE}to{_SPACE}
     )
     (?P=prefix){_GAP}(?P<last>{_NUMBER})(?:{_SPACE})?(?P=unit)
+    (?(en_from){_SPACE}in{_SPACE}(?P<en_to>{_YEAR}))
     (?:{_END}|(?={_SPACE}(?:in|during|over)[ ]))
     """,
     re.IGNORECASE | re.ASCII | re.VERBOSE,
@@ -68,6 +71,19 @@ _AFTER = re.compile(
       | (?:a{_SPACE})?(?P<amount>{_RATE}){_GAP}%{_SPACE}
         (?:(?P<rise>increase|growth)|decrease|decline)
     )\)?{_END}
+    """,
+    re.IGNORECASE | re.ASCII | re.VERBOSE,
+)
+# A YoY rate can be tied to the levels only when both consecutive years are explicit.
+_ANNUAL_AFTER = re.compile(
+    rf"""
+    {_GAP}(?:,|\(){_GAP}
+    (?:
+        (?:a{_SPACE})?(?:year[ -]over[ -]year|YoY){_SPACE}
+        (?:(?P<up>increase|growth)|decrease|decline){_SPACE}of{_SPACE}
+      | (?:(?P<zh_up>年增|年成長)|年減|年降)(?:率|幅)?{_GAP}(?:為|为|達|:)?{_GAP}
+    )
+    (?P<rate>{_RATE}){_GAP}%\)?{_END}
     """,
     re.IGNORECASE | re.ASCII | re.VERBOSE,
 )
@@ -115,6 +131,9 @@ def change_findings(
         text = normalize_width(source.text)
         for match in _MOVE.finditer(text):
             start, end = match.span()
+            year = match["zh_from"] or match["en_from"]
+            if year and int(match["zh_to"] or match["en_to"]) != int(year) + 1:
+                continue
             first = Decimal(match["first"].replace(",", ""))
             last = Decimal(match["last"].replace(",", ""))
             if (
@@ -128,13 +147,19 @@ def change_findings(
                 continue
             up = bool(match["up"] or match["zh_up"])
             stated = match["rate"]
-            if (
+            context_end = end
+            if year and not stated and (annual := _ANNUAL_AFTER.match(text, end)):
+                if bool(annual["up"] or annual["zh_up"]) != up:
+                    continue
+                stated = annual["rate"]
+                end = annual.end()
+            elif (
                 not stated
                 and (after := _AFTER.match(text, end))
                 and bool(after["up"] or after["rise"]) == up
             ):
                 stated = after["rate"] or after["amount"]
-                end = after.end()
+                context_end = end = after.end()
             # "10% to 20%" is +10 points or +100%. Only check its direction.
             rate = (
                 Decimal(stated) * (1 if up else -1) if stated and "%" not in match["unit"] else None
@@ -142,7 +167,10 @@ def change_findings(
             key = (first, last, up, rate)
             if key in seen:
                 continue
-            if _QUALIFIER.search(text, max(0, start - 80), end + 80):
+            # Exempt only the matched annual rate wording, never surrounding qualifiers.
+            if _QUALIFIER.search(text, max(0, start - 80), context_end) or _QUALIFIER.search(
+                text, end, end + 80
+            ):
                 continue
             end = start + len(text[start:end].rstrip())
             reason = change_discrepancy(*key)
