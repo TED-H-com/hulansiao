@@ -5,7 +5,7 @@
  * packages and the wheels to install, each wheel with its SHA-256 integrity, or says
  * {"included": false} when the site was built without the checker. A module Web
  * Worker (try-worker.mjs) loads them from this site, never from a CDN, and runs
- * hulansiao.browser.audit_pptx on the deck. The deck is handed to the worker and stays in
+ * hulansiao.browser.audit_pptx on documents or text. Input is handed to the worker and stays in
  * this tab.
  *
  * window.HulansiaoTry.info()  -> Promise<{version, maxDeckBytes, downloadBytes}>
@@ -25,6 +25,8 @@
   let manifestPromise = null;
   let worker = null;
   let nextId = 0;
+  let generation = 0;
+  const AUDIT_TIMEOUT = 180000;
   const pending = new Map();
 
   function failure(code, detail) {
@@ -93,6 +95,7 @@
       return;
     }
     pending.delete(id);
+    clearTimeout(entry.timer);
     if (error) {
       entry.reject(error);
     } else {
@@ -101,6 +104,7 @@
   }
 
   function stopWorker(error) {
+    generation += 1;
     if (worker) {
       worker.terminate();
       worker = null;
@@ -149,9 +153,11 @@
     const instance = new Worker("try-worker.mjs", { type: "module", name: "hulansiao-checker" });
     instance.addEventListener("message", onMessage);
     instance.addEventListener("error", function (event) {
+      if (instance !== worker) return;
       stopWorker(failure("runtime", event.message || "the checker could not start"));
     });
     instance.addEventListener("messageerror", function () {
+      if (instance !== worker) return;
       stopWorker(failure("internal", "a message from the checker could not be read"));
     });
     return instance;
@@ -166,7 +172,12 @@
     });
   }
 
+  function cancel() {
+    stopWorker(failure("cancelled"));
+  }
+
   async function audit(file, onProgress) {
+    const started = generation;
     const manifest = await loadManifest();
     const name = file?.name || "";
     if (/\.(?:ppt|doc|xls)$/i.test(name)) throw failure("legacy_office");
@@ -179,29 +190,28 @@
       throw failure("too_large", file.size + " bytes");
     }
     const data = await file.arrayBuffer();
+    if (started !== generation) throw failure("cancelled");
     if (!worker) {
       worker = startWorker();
     }
     const id = (nextId += 1);
     return new Promise(function (resolve, reject) {
       pending.set(id, {
+        timer: setTimeout(() => stopWorker(failure("worker_timeout")), AUDIT_TIMEOUT),
         resolve: resolve,
         reject: reject,
         onProgress: typeof onProgress === "function" ? onProgress : function () {}
       });
-      worker.postMessage(
-        {
-          type: "audit",
-          id: id,
-          name: file.name,
-          data: data,
-          pyodide: manifest.pyodide,
-          wheels: manifest.wheels
-        },
-        [data]
-      );
+      try {
+        worker.postMessage(
+          { type: "audit", id, name: file.name, data, pyodide: manifest.pyodide, wheels: manifest.wheels },
+          [data]
+        );
+      } catch (_error) {
+        stopWorker(failure("internal", "the file could not be passed to the checker"));
+      }
     });
   }
 
-  window.HulansiaoTry = Object.freeze({ info: info, audit: audit });
+  window.HulansiaoTry = Object.freeze({ info, audit, cancel });
 })();

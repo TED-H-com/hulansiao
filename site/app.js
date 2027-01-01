@@ -175,7 +175,8 @@
       "try.submit": "Check text locally",
       "try.confirm": "Confirm and check text",
       "try.clear": "Clear",
-      "try.cancel": "Cancel recognition",
+      "try.cancel": "Cancel",
+      "try.err.worker_timeout": "The check timed out. Try a shorter excerpt or smaller file.",
       "try.preview": "Image for comparison",
       "try.ocrGuide": "Compare the text with the image. Correct numbers and units before checking.",
       "try.stage.ocr": "Recognizing Chinese and English in this tab…",
@@ -426,7 +427,8 @@
       "try.submit": "在本機查核文字",
       "try.confirm": "確認文字並查核",
       "try.clear": "清除",
-      "try.cancel": "取消辨識",
+      "try.cancel": "取消",
+      "try.err.worker_timeout": "查核逾時，請縮短文字或改用較小的檔案。",
       "try.preview": "核對用原圖",
       "try.ocrGuide": "請對照原圖修正數字、單位與文字。查核只涵蓋你確認的文字。",
       "try.stage.ocr": "正在本分頁辨識繁體中文與英文…",
@@ -528,7 +530,7 @@
   /* Error codes from try.js (and the engine) that have their own message. */
   const TRY_ERRORS = new Set([
     "unsupported_target",
-    "legacy_office", "text_limit", "ocr_invalid", "ocr_limit", "ocr_failed", "ocr_timeout",
+    "worker_timeout", "legacy_office", "text_limit", "ocr_invalid", "ocr_limit", "ocr_failed", "ocr_timeout",
     "too_large",
     "unavailable",
     "runtime",
@@ -1451,13 +1453,13 @@
     }
     const runId = tryState.runId;
     tryState.busy = true;
+    byId("try-cancel").hidden = false;
     setTryEnabled(false);
     tryState.progress = { stage: "file", fraction: null };
     renderTryStatus();
     try {
       if (/\.(?:jpe?g|png|webp)$/i.test(file.name)) {
         if (!window.hulansiaoOCR) return failTry("ocr_failed");
-        byId("try-cancel").hidden = false;
         const preview = byId("try-image").cloneNode(false);
         const text = await window.hulansiaoOCR.recognize(file, (fraction) => {
           if (runId !== tryState.runId) return;
@@ -1536,6 +1538,7 @@
       text.focus();
     });
     byId("try-cancel").addEventListener("click", function () {
+      if (tryState.progress?.stage !== "ocr") window.HulansiaoTry.cancel();
       resetTry(false, true);
       text.focus();
     });

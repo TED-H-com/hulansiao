@@ -780,3 +780,66 @@ def test_in_browser_ocr_requires_confirmation(visit: Callable[..., Visit]) -> No
         expect(page.locator("#try-result")).to_be_hidden()
         assert not foreign(seen.requests, base_url)
         assert not seen.problems
+
+
+def test_stalled_check_can_be_cancelled_and_times_out_with_the_draft_intact(
+    visit: Callable[..., Visit], base_url: str
+) -> None:
+    def stalled(page: Page) -> None:
+        page.route(
+            "**/try.json",
+            lambda route: route.fulfill(
+                json={
+                    "version": __version__,
+                    "included": True,
+                    "max_deck_bytes": MB,
+                    "download_bytes": MB,
+                    "pyodide": {"version": "314.0.8", "url": "pyodide/", "packages": ["micropip"]},
+                    "wheels": [
+                        {
+                            "name": "x.whl",
+                            "url": "wheels/x.whl",
+                            "bytes": 1,
+                            "integrity": "sha256-AA==",
+                        }
+                    ],
+                }
+            ),
+        )
+
+    seen = visit(base_url, before=stalled)
+    page = seen.page
+    # Instrument the main page only. The report iframe intentionally forbids scripts.
+    page.evaluate("""() => {
+        const schedule = window.setTimeout.bind(window);
+        window.setTimeout = function (callback, delay, ...args) {
+            if (delay === 180000) window.expireAudit = callback;
+            return schedule(callback, delay, ...args);
+        };
+        window.stops = 0;
+        window.Worker = class extends EventTarget {
+            postMessage({id}) {
+                this.dispatchEvent(new MessageEvent("message", {
+                    data: {id, type: "progress", stage: "social.load"}
+                }));
+            }
+            terminate() { window.stops++ }
+        };
+    }""")
+    editor, submit = page.locator("#try-text"), page.locator("#try-submit")
+    editor.fill("Review this draft")
+    submit.click()
+    expect(page.locator("#try-status")).to_contain_text("Running local checks")
+    page.locator("#try-cancel").click()
+    expect(submit).to_be_enabled()
+    expect(editor).to_have_value("Review this draft")
+    assert page.evaluate("window.stops") == 1
+    submit.click()
+    expect(page.locator("#try-status")).to_contain_text("Running local checks")
+    page.evaluate("window.expireAudit()")
+    expect(page.locator("#try-error")).to_contain_text("timed out")
+    expect(page.locator("#try-cancel")).to_be_hidden()
+    expect(submit).to_be_enabled()
+    expect(editor).to_have_value("Review this draft")
+    assert page.evaluate("window.stops") == 2
+    assert not seen.problems
