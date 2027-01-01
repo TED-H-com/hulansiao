@@ -336,3 +336,40 @@ def test_growth_guardrails(tmp_path: Path, claim: str) -> None:
         EngineContext(tmp_path),
     )
     assert not (*result.findings, *result.verifications)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("收到 90 件申請，其中 45 件獲准參展，核准率為 50%。", Verdict.VERIFIED),
+        ("收到 90 件申請，其中 45 件獲准參展，錄取率為 80%。", Verdict.INTERNAL_CONTRADICTION),
+        (
+            "Of the 80 trainees enrolled in the course, 40 completed it, a completion rate of 50%.",
+            Verdict.VERIFIED,
+        ),
+        (
+            "Among 150 candidates, 60 were accepted, an acceptance rate of 65%.",
+            Verdict.INTERNAL_CONTRADICTION,
+        ),
+    ],
+)
+def test_rate_matches_cohort_outcome(text: str, expected: Verdict) -> None:
+    (finding,) = arithmetic_findings([_source(text)])
+    assert finding.verdict is expected
+    assert finding.trace["operation"] == "proportion"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "收到 90 件申請，其中 45 件未獲准參展，錄取率為 80%。",
+        "收到 90 件申請，其中 45 件獲准參展，入場率為 80%。",
+        "收到 90 件申請，其中 45 件獲准補件，錄取率為 80%。",
+        "Among 150 candidates, 60 were rejected, an acceptance rate of 65%.",
+        "Of the 80 trainees, 40 completed it, a weighted completion rate of 80%.",
+        "Of the 80 trainees, 40 completed it, a pass rate of 80%.",
+        "Of the 80 trainees, 40 completed it, a completion rate of 50% last year.",
+    ],
+)
+def test_separate_events_do_not_inherit_the_denominator(text: str) -> None:
+    assert not arithmetic_findings([_source(text)])

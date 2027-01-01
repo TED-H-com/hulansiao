@@ -70,6 +70,17 @@ _SHARE = re.compile(r"[占佔](?:比(?:例)?|(?:總|全體|全部|所有)(?P<nou
 def _linked_share(before: str, between: str, after: str) -> bool:
     if outcome := _OUTCOME.search(after):
         label = outcome[1]
+        # In an application pool, approval can be described by a verb
+        # while the percentage uses the noun for acceptance or admission.
+        if (
+            label in {"錄取", "核准", "批准"}
+            and re.fullmatch(r"[^,]{0,8}(?:申請|報名)(?:書|表|案|資料)?,其中(?:有)?", between)
+            and re.fullmatch(
+                r"(?:獲准|獲批|獲得核准|獲錄取)(?:設攤|參加|入選|入學|入場|參展)?,",
+                after[: outcome.start()],
+            )
+        ):
+            return True
         subset = between.rsplit(",", maxsplit=1)[-1] + after.split(",", maxsplit=1)[0]
         return (
             "," in after
@@ -181,12 +192,30 @@ _EN_AMONG = re.compile(
 )
 
 
+# A leading cohort reverses the two operands. Tie the verb to the printed
+# rate and decline clauses that change the outcome or restrict the population.
+_EN_COHORT = re.compile(
+    rf"(?:of|among) (?:the )?# (?:{_EN_COUNT}|volunteers|trainees|candidates|delegates)"
+    r"(?: (?:enrolled|registered|participating|taking part|invited|selected)"
+    r"(?: (?:in|for|at|to) (?:the |a |an )?(?:[a-z]+ ){0,4}(?:course|workshop|trial|"
+    r"training|program(?:me)?|class|survey|study|event|session|project))?)?, "
+    r"# (?:were )?(?P<action>[a-z]+)(?: it| the (?:course|workshop|training|"
+    r"program(?:me)?|survey|trial|class|session|project))?, "
+    r"(?:for |with |giving |yielding )?(?:an? )?(?P<rate>[a-z]+) rate of #%"
+)
+
+
 def _english_share(pattern: str, numbers: list[Decimal]) -> Equation | None:
     if re.search(
         r"\b(?:grew|growth|rose|fell|increase|decrease|last|this year|previous|change)\b", pattern
     ):
         return None
-    if match := _EN_PART.search(pattern):
+    if match := _EN_COHORT.fullmatch(pattern):
+        event = _EN_EVENT.get(match["rate"])
+        if not event or not re.fullmatch(event, match["action"]):
+            return None
+        numbers = [numbers[1], numbers[0], numbers[2]]
+    elif match := _EN_PART.search(pattern):
         if match["kind"] and match["kind"] != match["group"]:
             return None
         if (event := match["event"]) and not re.search(
