@@ -121,6 +121,13 @@ class Job:
             self.status = status
             return True
 
+    def take_resources(self) -> tuple[Path | None, OwnKeyLLM | None]:
+        """Exactly one of cancellation, completion and shutdown takes ownership."""
+        with self._lock:
+            directory, client = self.upload_dir, self.llm
+            self.upload_dir, self.llm = None, None
+            return directory, client
+
     def summary(self) -> dict[str, JsonValue]:
         data: dict[str, JsonValue] = {
             "id": self.id,
@@ -211,10 +218,14 @@ class JobManager:
                 llm=llm,
                 require_review=require_review,
             )
-            self._jobs[job.id] = job
-            self._evict_locked()
             job.emit("queued", {"display": display, "kind": job.kind})
-            self._futures[job.id] = self._executor.submit(self._run, job)
+            # A cancelled work item can remain queued behind a slow worker even after
+            # eviction. It must not retain the job, its pasted text or any user data.
+            # The worker resolves the ID under this lock once submission succeeds.
+            future = self._executor.submit(self._run, job.id)
+            self._jobs[job.id] = job
+            self._futures[job.id] = future
+            self._evict_locked()
         return job
 
     def get(self, job_id: str) -> Job | None:
@@ -280,7 +291,10 @@ class JobManager:
 
     # ------------------------------------------------------------------ internals
 
-    def _run(self, job: Job) -> None:
+    def _run(self, job_id: str) -> None:
+        job = self.get(job_id)
+        if job is None:
+            return
         try:
             if job.cancel.cancelled or not job.begin():
                 reason = job.cancel.reason or "cancelled"
@@ -336,11 +350,13 @@ class JobManager:
         return {name: own.scrub(text) for name, text in error.items()}
 
     def _cleanup(self, job: Job) -> None:
-        if job.upload_dir is not None:
-            shutil.rmtree(job.upload_dir, ignore_errors=True)
-        own, job.llm = job.llm, None
-        if own is not None:
-            own.close()
+        directory, own = job.take_resources()
+        try:
+            if directory is not None:
+                shutil.rmtree(directory, ignore_errors=True)
+        finally:
+            if own is not None:
+                own.close()
 
     def _evict_locked(self) -> None:
         while len(self._jobs) > self._max_jobs:

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import gc
 import logging
 import threading
 import time
+import weakref
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -237,3 +239,36 @@ def test_settle_and_begin_happen_once() -> None:
     assert not job.settle(JobStatus.FAILED)
     assert job.status is JobStatus.DONE
     assert job.finished
+
+
+def test_shutdown_does_not_delete_a_reused_upload_path(tmp_path: Path, report: AuditReport) -> None:
+    directory = tmp_path / "upload"
+    directory.mkdir()
+    manager = JobManager(lambda job: report)
+    try:
+        job = manager.submit(TEXT, display="first", upload_dir=directory)
+        assert terminal(job) == "done"
+        wait_until(lambda: not directory.exists())
+        assert job.upload_dir is None
+        directory.mkdir()
+        (directory / "different.txt").write_text("new owner")
+    finally:
+        manager.shutdown()
+    assert (directory / "different.txt").read_text() == "new owner"
+
+
+def test_cancelled_queue_entries_do_not_retain_evicted_jobs() -> None:
+    started = threading.Event()
+    manager = JobManager(blocking(started), max_workers=1, max_jobs=2)
+    try:
+        manager.submit(TEXT, display="active")
+        assert started.wait(5)
+        job = manager.submit(TEXT, display="queued")
+        reference = weakref.ref(job)
+        assert manager.cancel(job.id)
+        manager.submit(TEXT, display="replace")
+        del job
+        gc.collect()
+        assert reference() is None
+    finally:
+        manager.shutdown()
