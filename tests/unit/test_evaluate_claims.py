@@ -56,5 +56,5 @@ def test_scores_require_an_exact_anchored_decision(tmp_path: Path) -> None:
     ],
 )
 def test_invalid_datasets_fail_closed(data: bytes, tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="dataset|duplicate|validation error"):
+    with pytest.raises(ValueError, match=r"dataset|duplicate|validation error"):
         evaluate_claims.evaluate(data, tmp_path)
