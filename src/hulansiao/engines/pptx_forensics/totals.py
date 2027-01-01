@@ -1,4 +1,4 @@
-"""Read bounded two-input totals, means and products with explicit units.
+"""Read bounded totals, means and products with explicit units.
 
 Only a single sentence is eligible. No implied periods, exchange rates, weighted
 means, part-of amounts or forecasts. Enforce shared measure and aggregation cues.
@@ -130,8 +130,50 @@ def _product(prefix: str, mid: str, tail: str, suffix: str, units: tuple[str, st
     )
 
 
+_ENUMERATION = re.compile(r"\b(?:consist(?:s|ed)? of|comprised(?: of)?|made up of) #")
+_PARTS = re.compile(
+    r"# (?P<left>(?:[a-z]+ ){0,3})(?P<unit>[a-z]{2,24}s) and "
+    r"# (?P<right>(?:[a-z]+ ){0,3})(?P=unit),? (?:for )?(?:a )?"
+    r"(?:combined )?total(?: of|ing|ling)? # (?P=unit)$"
+)
+_GROUP_TOTAL = re.compile(
+    r"(?P<n>[三四五六七八九])(?P<group>[站廠店校區隊組班])(?:合計|總計|共計)(?:為)?"
+    r"#(?P<unit>公斤|公噸|人次|[件盒台張冊箱瓶包筆人名戶輛組位份個支本])"
+)
+_GROUP_ITEM = re.compile(
+    r"(?P<name>[一-鿿]{1,5}?)(?P<group>[站廠店校區隊組班])"
+    r"(?P<action>收回|回收|收集|收到|售出|出貨|送達|捐出|售票|完成|生產|購買|接待)"
+    r"#(?P<unit>公斤|公噸|人次|[件盒台張冊箱瓶包筆人名戶輛組位份個支本])(?P<item>[一-鿿]{0,8})"
+)
+
+
+def _group_unit(pattern: str) -> str:
+    """All named groups must perform the same action in a single period."""
+    groups = re.sub(r"^(?:本月|本期|本季|今年|今日)", "", "".join(pattern.split()))
+    fields = groups.split(",")
+    result = _GROUP_TOTAL.fullmatch(fields[-1])
+    if not result or len(fields) - 1 != "零一二三四五六七八九".index(result["n"]):
+        return ""
+    if re.search(r"[本上去下前昨今明][期季年月週日天]|各|累積|至少|另", groups):
+        return ""
+    names: set[str] = set()
+    actions: set[str] = set()
+    items: set[str] = set()
+    for clause in fields[:-1]:
+        part = _GROUP_ITEM.fullmatch(clause)
+        if not part or part["group"] != result["group"] or part["unit"] != result["unit"]:
+            return ""
+        names.add(part["name"])
+        actions.add(part["action"])
+        if part["item"]:
+            items.add(part["item"])
+    if len(names) != len(fields) - 1 or len(actions) != 1 or len(items) > 1:
+        return ""
+    return str(result["unit"])
+
+
 def combined_amount(raw: str) -> Equation | None:
-    """Require three numbers and an explicit relation between the same measured units."""
+    """Require an explicit relation between the same measured units."""
     text = raw.lower().strip().rstrip(".")
     if len(text) > 300 or _HEDGE.search(text) or re.search(r"[%;!?。/±<>=]|\.\s|\d\s*年", text):
         return None
@@ -142,8 +184,24 @@ def combined_amount(raw: str) -> Equation | None:
         else re.sub(r"(?<=[\u3400-\u9fff])(?=\$?\d)", " ", text)
     )
     values = list(_QUANTITY.finditer(text))
-    if len(values) != 3 or re.search(r"\d", _QUANTITY.sub("", text)):
+    if not 3 <= len(values) <= 10:
         return None
+    pattern = _QUANTITY.sub("#", text)
+    if re.search(r"\d", pattern):
+        return None
+    enumeration = _ENUMERATION.search(pattern)
+    if len(values) > 3 or enumeration:
+        if any(m["money"] for m in values):
+            return None
+        if enumeration:
+            parts = _PARTS.fullmatch(pattern, enumeration.end() - 1)
+            if not parts or parts["left"] == parts["right"]:
+                return None
+            unit = str(parts["unit"])
+        elif not (unit := _group_unit(pattern)):
+            return None
+        *inputs, result = (Decimal(m["num"].replace(",", "")) for m in values)
+        return Equation("sum", " + ".join(map(str, inputs)), sum(inputs, Decimal(0)), result, unit)
     x, y, z = values
     prefix = text[: x.start()]
     middle = text[x.end() : y.start()]

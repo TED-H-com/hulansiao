@@ -84,3 +84,42 @@ def test_unit_prices_in_both_orders(line: str, computed: str, matches: bool) -> 
 )
 def test_ambiguous_rates_are_unscored(line: str) -> None:
     assert not list(arithmetic_equations(line))
+
+
+@pytest.mark.parametrize(
+    ("line", "computed", "agreement"),
+    [
+        ("本月北站收回35台廢電器，南站收回17台，東站收回14台，三站合計66台。", "66", True),
+        ("甲店售出20冊書，乙店售出12冊書，丙店售出18冊書，三店總計52冊。", "50", False),
+        (
+            (
+                "Orders consisted of 73 mobile orders and 22 in store orders, "
+                "for a combined total of 107 orders."
+            ),
+            "95",
+            False,
+        ),
+        ("Sales comprised 2 bulk tickets and 5 online tickets, a total of 7 tickets.", "7", True),
+    ],
+)
+def test_same_measure_components(line: str, computed: str, agreement: bool) -> None:
+    (row,) = list(arithmetic_equations(line))
+    assert row[-1].trace()["computed"] == computed
+    assert row[-1].agrees is agreement
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "北站收回35台，南站收回17台，東站收回14台，四站合計100台。",
+        "北站收回35台，南站收回17箱，東站收回14台，三站合計100台。",
+        "北站收回35台，南站收回17台，東站售出14台，三站合計100台。",
+        "本月北站收回35台，上月南站收回17台，東站收回14台，三站合計100台。",
+        "北站收回35台，北站收回17台，東站收回14台，三站合計100台。",
+        "Sales comprised 2 bulk tickets and 5 online packages, a total of 10 tickets.",
+        "Sales comprised 2 bulk tickets and 5 online tickets, a total of 10 units.",
+        "Sales comprised 2 bulk tickets and about 5 online tickets, a total of 10 tickets.",
+    ],
+)
+def test_separate_scope_or_missing_component(line: str) -> None:
+    assert not list(arithmetic_equations(line))
