@@ -637,3 +637,19 @@ def test_the_pinned_release_has_what_the_worker_loads() -> None:
     for url in (release.tarball, release.cdn):
         assert url.startswith("https://")
         assert release.version in url
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "http://example.org",
+        "https://someone@example.org",
+        "https://demo.invalid/?key=secret",
+        "https://demo.invalid/path",
+        "https://demo.invalid; script-src *",
+        "https://demo.example:8443",
+    ],
+)
+def test_demo_rejects_non_origin_and_secrets(origin: str, tmp_path: Path) -> None:
+    with pytest.raises(build_site.BuildError, match="HTTPS origin"):
+        build_site.configure_demo(tmp_path, origin)

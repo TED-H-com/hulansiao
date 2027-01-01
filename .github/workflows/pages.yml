@@ -47,6 +47,8 @@ jobs:
         run: uv sync --frozen
 
       - name: Build the site
+        env:
+          HULANSIAO_DEMO_GATEWAY: ${{ vars.HULANSIAO_DEMO_GATEWAY }}
         run: uv run --frozen python scripts/build_site.py --out _site
 
       - name: Check the built PPTX and PDF reader in Chromium

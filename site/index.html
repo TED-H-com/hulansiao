@@ -5,6 +5,7 @@
   <!-- Everything comes from this site. 'wasm-unsafe-eval' lets Pyodide compile WebAssembly in
        browsers that apply this policy to the checker's worker; inline styles and data: images
        are what the report preview needs, because its srcdoc frame inherits this policy. -->
+  <meta name="hulansiao-demo" content="">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' https://tfc-taiwan.org.tw/wp-json/wp/v2/fact-check-reports; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>唬爛洨 hulansiao — Open-source bullshit, hype &amp; forensics auditor</title>
@@ -313,6 +314,7 @@
         <div id="try-result" class="try-result" hidden>
           <div class="try-result-bar">
             <div class="try-result-summary">
+              <strong data-i18n="audit.local">Preliminary · local rules</strong>
               <span id="try-result-title" class="try-result-title"></span>
               <span id="try-result-badge" class="score-badge"></span>
               <span id="try-result-findings" class="demo-findings"></span>
@@ -330,6 +332,10 @@
 
           <div class="card try-findings-card">
             <h3 id="try-findings-heading" class="try-findings-heading" data-i18n="try.findingsTitle">Findings</h3>
+            <details id="try-verified" hidden>
+              <summary id="try-verified-title"></summary>
+              <ol id="try-equations"></ol>
+            </details>
             <ol id="try-findings" class="finding-list" aria-labelledby="try-findings-heading"></ol>
             <p id="try-findings-empty" class="try-findings-empty" data-i18n="try.noFindings" hidden>The local rules found no reportable discrepancy. Claims in this document still need independent verification. Start with a statement below.</p>
             <div class="try-downloads">
@@ -358,6 +364,22 @@
           <p id="check-status" role="status"></p>
           <ol id="check-records"></ol>
           <button type="button" id="check-fallback" class="btn btn-secondary" data-i18n="check.fallback" hidden>Search on the TFC website ↗</button>
+        </section>
+
+        <section class="card check-panel" aria-labelledby="demo-heading">
+          <h3 id="demo-heading" data-i18n="audit.title">Demo · Two AI reviews of one excerpt</h3>
+          <p id="demo-note" data-i18n="audit.note">Only the excerpt you send goes to the Demo service and Gemini Flash-Lite. Remove sensitive data. The local file, score and downloads stay unchanged.</p>
+          <div hidden id="demo-controls">
+            <label for="demo-text" data-i18n="audit.label">Excerpt to send (4–1,000 characters)</label>
+            <textarea rows="4" id="demo-text" autocomplete="off" spellcheck="false" aria-describedby="demo-note"></textarea>
+            <div class="try-result-actions">
+              <button type="button" class="btn btn-secondary" id="demo-quota" data-i18n="audit.quota">Check availability</button>
+              <button type="button" class="btn btn-primary" id="demo-review" data-i18n="audit.send" disabled>Send excerpt for two reviews</button>
+              <button type="button" class="btn btn-secondary" id="demo-clear" data-i18n="audit.reset">Cancel and clear</button>
+            </div>
+          </div>
+          <p id="demo-status" aria-live="polite"></p>
+          <ol id="demo-evidence"></ol>
         </section>
 
         <iframe id="try-iframe" hidden class="report-frame" sandbox="" referrerpolicy="no-referrer" title="Audit report preview" data-i18n-attr="title:try.iframeTitle"></iframe>

@@ -114,6 +114,27 @@
 
       "try.title": "Try it in your browser",
       "try.lead": "Check a PPTX or PDF report locally. The file stays in this tab. Only selectable PDF text is checked. You can also look up keywords below without a file.",
+      "audit.local": "Preliminary · local rules",
+      "audit.verified": "Arithmetic matches · {n}. Source figures remain unverified.",
+      "audit.title": "Demo · Two AI reviews of one excerpt",
+      "audit.note": "Only the excerpt you send goes to the Demo service and Gemini Flash-Lite. Remove sensitive data. The local file, score and downloads stay unchanged.",
+      "audit.label": "Excerpt to send (4–1,000 characters)",
+      "audit.quota": "Check availability",
+      "audit.send": "Send excerpt for two reviews",
+      "audit.reset": "Cancel and clear",
+      "audit.off": "AI Demo unavailable. Local checks and manual lookups are available.",
+      "audit.idle": "Select a suggested passage or paste an excerpt. Nothing has been sent.",
+      "audit.wait": "Contacting the Demo service…",
+      "audit.error": "Review incomplete. Check availability and try again later.",
+      "audit.limit": "Busy or daily allowance reached. Check availability before retrying.",
+      "audit.mock": "Simulation only · no live AI review.",
+      "audit.live": "Demo · {model}.",
+      "audit.remaining": "{n} left. Resets at {time}.",
+      "audit.done": "Two passes agreed on {n} items for review and differed on {d}. This does not establish truth.",
+      "audit.long": "Maximum 1,000 characters. Shorten the excerpt before sending.",
+      "audit.CHERRY_PICKED": "Check the baseline and sample",
+      "audit.UNVERIFIED_BOAST": "Check the original source",
+      "audit.INTERNAL_CONTRADICTION": "Compare the scope and period",
       "check.title": "Look up a claim",
       "check.scope": "Local checks run · {ran}　Skipped · {skipped}　External sources are separate.",
       "check.suggested": "Select a passage to fill in keywords. These are review suggestions and do not affect the score.",
@@ -312,6 +333,27 @@
 
       "try.title": "在瀏覽器中試用",
       "try.lead": "在本機檢查 PPTX 或 PDF 報告，檔案不會上傳。PDF 只檢查可選取的文字。也可以直接在下方輸入關鍵字查證。",
+      "audit.local": "初查 · 僅檔內規則",
+      "audit.verified": "算式吻合 {n} 項，原始數字仍待查證。",
+      "audit.title": "Demo · AI 摘錄雙審",
+      "audit.note": "只有按下送出才會把下方摘錄交給 Demo 服務與 Gemini Flash-Lite 輕量模型。請先移除敏感資料。原檔不會上傳，檔內評分與下載報告不變。",
+      "audit.label": "即將送出的摘錄（4 至 1,000 字）",
+      "audit.quota": "查看可用額度",
+      "audit.send": "送出摘錄進行雙審",
+      "audit.reset": "取消並清除",
+      "audit.off": "AI Demo 未啟用。仍可使用檔內初查和手動搜尋。",
+      "audit.idle": "可選取上方原句或貼上摘錄。目前尚未傳送。",
+      "audit.wait": "正在連線至 Demo 服務…",
+      "audit.error": "雙審未完成。請檢查額度或稍後再試。",
+      "audit.limit": "服務忙碌或已達每日上限。請先查看可用額度。",
+      "audit.mock": "模擬模式，未使用真實 AI。",
+      "audit.live": "輕量模型 Demo · {model}。",
+      "audit.remaining": "剩餘 {n} 次，於 {time} 重置。",
+      "audit.done": "兩輪一致建議複核 {n} 項，意見不同 {d} 項。尚未證實內容真偽。",
+      "audit.long": "摘錄超過 1,000 字，請縮短後再送出。",
+      "audit.CHERRY_PICKED": "請核對基準與樣本",
+      "audit.UNVERIFIED_BOAST": "請核對原始資料",
+      "audit.INTERNAL_CONTRADICTION": "請核對口徑與期間",
       "check.title": "查證報告中的說法",
       "check.scope": "檔內檢查已執行 {ran} 項，略過 {skipped} 項。外部資料需另行查詢。",
       "check.suggested": "點選原句可帶入建議關鍵字。這些是待查證的內容，不列入評分。",
@@ -954,6 +996,7 @@
     lookup.state = "idle";
     if (item !== undefined) {
       lookup.selected = item;
+      clearDemo(item ? item.text : "");
       byId("check-query").value = item ? item.query.slice(0, 160) : "";
       renderLookup();
     } else {
@@ -1038,7 +1081,96 @@
     }
   }
 
+  const gateway = document.querySelector('meta[name="hulansiao-demo"]').content;
+  const demo = { state: "idle", controller: null, result: null };
+
+  function clearDemo(value) {
+    if (demo.controller) demo.controller.abort();
+    demo.controller = demo.result = null;
+    demo.state = "idle";
+    if (value !== undefined) byId("demo-text").value = value;
+    renderDemo();
+  }
+
+  function renderDemo() {
+    const count = Array.from(byId("demo-text").value.trim()).length;
+    const r = demo.result;
+    byId("demo-controls").hidden = !gateway;
+    byId("demo-note").hidden = !gateway;
+    byId("demo-review").disabled = !!demo.controller || count < 4 || count > 1000 ||
+      !!(r && (!r.remaining || r.mode === "unavailable"));
+    byId("demo-quota").disabled = !!demo.controller;
+    const status = byId("demo-status");
+    const evidence = byId("demo-evidence");
+    evidence.replaceChildren();
+    if (!gateway || (r && r.mode === "unavailable")) {
+      status.textContent = t("audit.off");
+    } else if (!r) {
+      status.textContent = t("audit." + (count > 1000 ? "long" : demo.state));
+    } else {
+      status.textContent = t("audit." + r.mode, { model: r.model }) + " " + t("audit.remaining",
+        { n: r.remaining, time: new Date(r.resets_at).toLocaleString(currentLang) });
+      if (!r.findings) return;
+      status.textContent += " " + t("audit.done", { n: r.findings.length, d: r.disagreements });
+      for (const f of r.findings) {
+        const parts = [el("strong", null, t("audit." + f.verdict)), el("div", null, f.quote)];
+        if (f.counter_quote) parts.push(el("div", null, f.counter_quote));
+        evidence.append(el("li", null, parts));
+      }
+    }
+  }
+
+  async function requestDemo(send) {
+    if (!gateway || demo.controller || (send && byId("demo-review").disabled)) return;
+    const text = byId("demo-text").value.trim();
+    const controller = new AbortController();
+    demo.controller = controller;
+    demo.state = "wait";
+    demo.result = null;
+    renderDemo();
+    const timer = setTimeout(() => controller.abort(), 65000);
+    try {
+      const response = await fetch(gateway + "/v1/demo/" + (send ? "review" : "status"), {
+        method: send ? "POST" : "GET", credentials: "omit", cache: "no-store",
+        referrerPolicy: "no-referrer", redirect: "error", signal: controller.signal,
+        headers: send ? { "Content-Type": "application/json" } : {},
+        body: send ? JSON.stringify({ text }) : undefined
+      });
+      if (demo.controller !== controller) return;
+      if (!response.ok) {
+        demo.state = response.status === 429 ? "limit" : "error";
+        return;
+      }
+      const r = await response.json();
+      if (demo.controller !== controller) return;
+      const points = Array.from(text);
+      if (r.demo !== true || !["live", "mock", "unavailable"].includes(r.mode) ||
+          r.model !== "gemini-3.5-flash-lite" || !Number.isSafeInteger(r.remaining) || r.remaining < 0 ||
+          !Number.isFinite(Date.parse(r.resets_at))) throw new Error();
+      if (send && (r.reviews !== 2 || r.basis !== "PROBABILISTIC" || !Array.isArray(r.findings) ||
+          !Number.isSafeInteger(r.disagreements) || r.disagreements < 0 ||
+          r.findings.some(f => !["CHERRY_PICKED", "UNVERIFIED_BOAST", "INTERNAL_CONTRADICTION"].includes(f.verdict) ||
+            !Number.isInteger(f.start) || !Number.isInteger(f.end) || f.start < 0 || f.end > points.length ||
+            !f.quote || f.quote !== points.slice(f.start, f.end).join("") ||
+            (f.verdict === "INTERNAL_CONTRADICTION" && !f.counter_quote) ||
+            (f.counter_quote && !text.includes(f.counter_quote))))) throw new Error();
+      demo.result = send ? r : { ...r, findings: null };
+    } catch {
+      if (demo.controller === controller) demo.state = "error";
+    } finally {
+      clearTimeout(timer);
+      if (demo.controller === controller) {
+        demo.controller = null;
+        renderDemo();
+      }
+    }
+  }
+
   function setupLookup() {
+    byId("demo-quota").addEventListener("click", () => requestDemo(false));
+    byId("demo-review").addEventListener("click", () => requestDemo(true));
+    byId("demo-clear").addEventListener("click", () => clearDemo(""));
+    byId("demo-text").addEventListener("input", () => clearDemo());
     const input = byId("check-query");
     input.addEventListener("input", () => resetLookup());
     byId("check-tfc").addEventListener("click", searchTfc);
@@ -1055,6 +1187,7 @@
 
   function renderTryResult() {
     renderLookup();
+    renderDemo();
     byId("try-iframe").hidden = !tryState.result;
     const wrap = byId("try-result");
     const result = tryState.result;
@@ -1090,6 +1223,14 @@
         ])
       );
     }
+    const verified = report.verifications || [];
+    byId("try-verified").hidden = verified.length === 0;
+    byId("try-verified-title").textContent = t("audit.verified", { n: verified.length });
+    byId("try-equations").replaceChildren(...verified.map(function (v) {
+      const a = v.evidence[0];
+      const where = a.page ? t("check.page", { n: a.page }) : t("check.slide", { n: a.slide_index });
+      return el("li", null, [el("strong", null, where + " · " + v.title), el("div", null, a.quote)]);
+    }));
     byId("try-findings").replaceChildren(...items);
     byId("try-findings").hidden = items.length === 0;
     byId("try-findings-empty").hidden = items.length > 0;

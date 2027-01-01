@@ -1260,7 +1260,7 @@ pre code {
 #check-choices:empty, #check-records:empty {
   display: none;
 }
-#check-choices button, #check-query {
+#check-choices button, #check-query, #demo-text {
   color: var(--text);
   background: var(--bg);
   padding: 0.6rem 0.8rem;
@@ -1283,3 +1283,8 @@ pre code {
 #check-status, #check-privacy, #check-records span { color: var(--muted); font-size: 0.94rem; }
 .check-panel .btn:disabled { opacity: 0.6; cursor: default; }
 #check-fallback { justify-self: start; }
+
+#demo-text { display: block; width: 100%; resize: vertical; }
+#demo-evidence, #try-equations { overflow-wrap: anywhere; max-height: 20rem; overflow-y: auto; }
+#demo-evidence li + li, #try-equations li + li { margin-top: 0.5rem; }
+#demo-controls:not([hidden]) { display: grid; gap: 0.65rem; min-width: 0; }

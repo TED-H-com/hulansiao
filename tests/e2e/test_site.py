@@ -148,6 +148,7 @@ def visit(browser: Browser) -> Iterator[Callable[..., Visit]]:
         height: int = 900,
         *,
         before: Callable[[Page], None] | None = None,
+        allowed_post: str | None = None,
     ) -> Visit:
         context = browser.new_context(viewport={"width": width, "height": height}, locale="en-US")
         contexts.append(context)
@@ -160,7 +161,7 @@ def visit(browser: Browser) -> Iterator[Callable[..., Visit]]:
 
         def request(sent: Request) -> None:
             seen.requests.append(sent.url)
-            if sent.method != "GET":
+            if sent.method != "GET" and not (sent.method == "POST" and sent.url == allowed_post):
                 seen.problems.append(f"unexpected {sent.method} to {sent.url}")
 
         page.on("console", console)
@@ -511,3 +512,73 @@ def test_manual_fact_check_search_requires_click_and_limits_results(
     expect(page.locator("#check-status")).to_contain_text("unavailable")
     assert len(requests) == 3
     assert seen.problems == []
+
+
+def test_excerpt_demo_is_explicit_and_rejects_ungrounded_results(
+    site: Path, tmp_path: Path, visit: Callable[..., Visit]
+) -> None:
+    out = tmp_path / "demo"
+    shutil.copytree(site, out)
+    gateway = "https://demo.example.org"
+    build_site.configure_demo(out, gateway)
+    calls: list[dict[str, str]] = []
+
+    def mock(route: Route) -> None:
+        request = route.request
+        headers = {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Headers": "content-type",
+        }
+        if request.method == "OPTIONS":
+            route.fulfill(status=204, headers=headers)
+            return
+        response: dict[str, Any] = {
+            "demo": True,
+            "mode": "mock",
+            "remaining": 1,
+            "model": "gemini-3.5-flash-lite",
+            "resets_at": "2027-01-01T00:00:00Z",
+        }
+        if request.method == "POST":
+            calls.append(request.post_data_json)
+            quote = "🌿<b>x</b>" if len(calls) == 1 else "fabricated"
+            response.update(
+                reviews=2,
+                basis="PROBABILISTIC",
+                disagreements=0,
+                findings=[
+                    {"quote": quote, "start": 0, "end": len(quote), "verdict": "UNVERIFIED_BOAST"}
+                ],
+            )
+        route.fulfill(json=response, headers=headers)
+
+    with serve(out) as url:
+        seen = visit(
+            url,
+            width=390,
+            height=844,
+            allowed_post=gateway + "/v1/demo/review",
+            before=lambda page: page.route(gateway + "/**", mock),
+        )
+        page = seen.page
+        field = page.locator("#demo-text")
+        field.fill("🌿<b>x</b>")
+        assert not foreign(seen.requests, url)
+        page.locator("#demo-quota").click()
+        status = page.locator("#demo-status")
+        expect(status).to_contain_text("Simulation only")
+        assert not calls
+        send = page.locator("#demo-review")
+        send.click()
+        expect(page.locator("#demo-evidence")).to_contain_text("🌿<b>x</b>")
+        assert page.locator("#demo-evidence b").count() == 0
+        assert calls == [{"text": "🌿<b>x</b>"}]
+        send.click()
+        expect(status).to_contain_text("incomplete")
+        expect(page.locator("#demo-evidence")).to_be_empty()
+        field.fill("x" * 1001)
+        expect(send).to_be_disabled()
+        page.locator("#demo-clear").click()
+        expect(field).to_have_value("")
+        assert_fits(page)
+        assert not seen.problems

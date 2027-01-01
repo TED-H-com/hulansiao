@@ -29,6 +29,7 @@ import base64
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -561,6 +562,26 @@ def check_privacy(out: Path) -> None:
                     raise BuildError(f"{path.relative_to(out)} contains the local path {needle}")
 
 
+def configure_demo(out: Path, origin: str) -> None:
+    """Pin the public excerpt service to one origin. No arbitrary URLs in Pages."""
+    if not origin:
+        return
+    if len(origin) > 260 or not re.fullmatch(
+        r"(?:https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"
+        r"|http://127\.0\.0\.1:8792)",
+        origin,
+    ):
+        raise BuildError("Demo gateway must be an HTTPS origin or the loopback test server")
+    page = out / "index.html"
+    html = page.read_text(encoding="utf-8")
+    key = 'name="hulansiao-demo" content=""'
+    csp = "connect-src 'self'"
+    if html.count(key) != 1 or html.count(csp) != 1:
+        raise BuildError("Cannot locate the demo configuration and CSP")
+    html = html.replace(key, f'name="hulansiao-demo" content="{origin}"')
+    page.write_text(html.replace(csp, f"{csp} {origin}/v1/demo/"), encoding="utf-8")
+
+
 def build(
     out: Path,
     *,
@@ -569,8 +590,10 @@ def build(
     bench_runs: int = 10,
     bench_warmup: int = 2,
     browser_checker: bool = True,
+    demo_origin: str = "",
 ) -> Path:
     out = prepare_out(out)
+    configure_demo(out, demo_origin)
     write_demos(out)
     if bench_runs:
         write_perf(out, runs=bench_runs, warmup=bench_warmup)
@@ -587,6 +610,7 @@ def build(
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("--demo-origin", default=os.environ.get("HULANSIAO_DEMO_GATEWAY", ""))
     parser.add_argument("--out", type=Path, default=ROOT / "_site", help="output directory")
     parser.add_argument(
         "--pyodide-dir",
@@ -621,6 +645,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             bench_runs=args.bench_runs,
             bench_warmup=args.bench_warmup,
             browser_checker=not args.no_browser_checker,
+            demo_origin=args.demo_origin,
         )
     except BuildError as error:
         print(f"build_site: {error}", file=sys.stderr)
