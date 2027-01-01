@@ -1027,6 +1027,34 @@ def test_cancelled_token_stops_before_any_request() -> None:
     assert rig.resolver.calls == []
 
 
+def test_single_attempt_view_never_retries_another_address_or_saves_a_response() -> None:
+    rig = make(
+        script(httpx.ConnectError("refused"), Reply(200), Reply(503), Reply(200)),
+        cache=MemoryCache(),
+        resolver=FakeResolver({"news.example.org": [[NEWS_IP, SPARE_IP]]}),
+    )
+    url = "https://news.example.org/check"
+    view = rig.fetcher.single_attempt()
+    with pytest.raises(NetworkError, match="after 1 attempt"):
+        view.get(url)
+    assert rig.upstream.hosts == [str(NEWS_IP)]
+    assert view.get(url, cache_ttl_s=3600).status == 200
+    # The parent retains its ordinary retry policy and sees no cached response.
+    assert rig.fetcher.get(url, cache_ttl_s=3600).status == 200
+    assert len(rig.upstream.requests) == 4
+    assert rig.sleeps == [0.5]
+
+
+def test_single_attempt_view_honours_parent_cancellation() -> None:
+    token = CancelToken()
+    rig = make(script(Reply(200)))
+    view = rig.fetcher.with_cancel(token).single_attempt()
+    token.cancel()
+    with pytest.raises(AuditCancelledError):
+        view.post("https://news.example.org/check", json_body={})
+    assert not rig.upstream.requests
+
+
 def test_cancel_while_the_body_streams() -> None:
     token = CancelToken()
 

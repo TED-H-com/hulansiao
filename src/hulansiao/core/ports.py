@@ -144,6 +144,13 @@ class Fetcher(Protocol):
 
 
 @runtime_checkable
+class SingleAttemptFetcher(Fetcher, Protocol):
+    """A fetcher that can disable retries, redirects and caching for a sensitive request."""
+
+    def single_attempt(self) -> Fetcher: ...
+
+
+@runtime_checkable
 class CancellableFetcher(Fetcher, Protocol):
     """A Fetcher that hands out per-audit views which stop retrying and downloading once that
     audit's token is cancelled. The service uses a view when the adapter offers one."""

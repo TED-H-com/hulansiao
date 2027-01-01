@@ -195,6 +195,7 @@ class HttpFetcher:
         self._clock: Clock = clock or SystemClock()
         self._guard = guard or DestinationGuard()
         self._retry = retry or RetryPolicy()
+        self._max_addresses = _MAX_ADDRESSES
         self._sleep = sleep
         self._uniform = uniform or random.SystemRandom().uniform
         self._cancel = cancel
@@ -211,8 +212,18 @@ class HttpFetcher:
         view._owns_transports = False
         return view
 
+    def single_attempt(self) -> HttpFetcher:
+        """A view for sensitive calls. Keep cancellation and guards but never replay a request."""
+        view = copy.copy(self)
+        view._retry = replace(self._retry, max_attempts=1)
+        view._max_addresses = 1
+        view._limits = replace(self._limits, http_max_redirects=0)
+        view._cache = None
+        view._owns_transports = False
+        return view
+
     def close(self) -> None:
-        """Close pooled connections; views made by with_cancel leave that to their parent."""
+        """Close pooled connections. Views leave that to their parent."""
         if self._owns_transports:
             self._transports.close()
 
@@ -422,7 +433,7 @@ class HttpFetcher:
         if destination is None:
             request = self._request(method, url, headers, body, pin=None)
             return self._send(self._transports.pooled, request, url, deadline)
-        *others, last = destination.addresses[:_MAX_ADDRESSES]
+        *others, last = destination.addresses[: self._max_addresses]
         for address in others:
             request = self._request(method, url, headers, body, pin=address)
             try:
