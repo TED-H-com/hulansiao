@@ -302,10 +302,19 @@ class PptxEngine:
                 )
             )
         labels = (ReportLabel.FINANCIAL_DECK,) if is_financial(deck) else ()
+        skip_reason = "incomplete PDF text" if incomplete_pdf else ""
         if pdf is None:
+            # Notes, dates and printed numbers cannot stand in for text inside an image.
+            image_only = [
+                slide.index
+                for slide in deck.slides
+                if slide.pictures and not any(b.text.strip() for b in slide.content_blocks)
+            ]
+            if image_only:
+                skip_reason = "image-only slides require visual confirmation"
             notices = [inventory(deck), fact_summary(facts)]
             notices.extend(metadata_notices(deck, ctx.clock.today()))
-            notices.extend(_coverage(deck))
+            notices.extend(_coverage(deck, image_only))
             notices.extend(_axis_notices(deck))
         else:
             findings = [pdf.locate(f) for f in findings]
@@ -332,7 +341,7 @@ class PptxEngine:
             target_sha256=deck.sha256,
             target_size=deck.size,
             material=material(deck, facts, pdf=pdf),
-            review_skip_reason="incomplete PDF text" if incomplete_pdf else "",
+            review_skip_reason=skip_reason,
         )
 
 
@@ -457,13 +466,12 @@ def _axis_notices(deck: Deck) -> list[str]:
     return notices
 
 
-def _coverage(deck: Deck) -> list[str]:
+def _coverage(deck: Deck, image_only: list[int]) -> list[str]:
     notices = []
-    sparse = [s.index for s in deck.slides if not s.text.strip() and s.pictures]
-    if sparse:
+    if image_only:
         notices.append(
             "Image-only slides "
-            + ", ".join(map(str, sparse[:20]))
+            + ", ".join(map(str, image_only[:20]))
             + " have no readable slide text. Use OCR before relying on the results."
         )
     jumps = []

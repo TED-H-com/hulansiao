@@ -12,6 +12,7 @@ from hulansiao.core.models import AuditReport, ReviewStatus, StageStatus
 from hulansiao.engines.adversarial import CHALLENGE_STAGE, STAGE
 from hulansiao.service.compose import open_runtime
 from hulansiao.service.config import load_settings
+from hulansiao_testkit.decks import SlideSpec, build_deck
 from hulansiao_testkit.pdfs import text_pdf
 
 
@@ -56,6 +57,24 @@ def test_incomplete_pdf_deck_keeps_local_findings_only(
     first = "Investor presentation. 12 of 50 participants (60%). Pilot programme details."
     path.write_bytes(text_pdf([[first], [second]]))
     report = _partial(path, Limits(text_max_chars=limit), "incomplete PDF text")
+    assert any(f.detector == "pptx.proportion" for f in report.findings)
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        SlideSpec("", cropped_picture=True),
+        SlideSpec("", cropped_picture=True, printed="2", notes="Mention the updated forecast."),
+        SlideSpec("", cropped_picture=True, slidenum_field="2"),
+    ],
+    ids=["image-only", "page-number-and-notes", "number-field"],
+)
+def test_image_only_slide_prevents_double_review(tmp_path: Path, image: SlideSpec) -> None:
+    path = tmp_path / "figures.pptx"
+    first = SlideSpec("Pilot results", body="12 of 50 participants (60%).")
+    path.write_bytes(build_deck([first, image]))
+    report = _partial(path, Limits(), "image-only slides require visual confirmation")
+    assert any("Image-only slides 2" in notice for notice in report.notices)
     assert any(f.detector == "pptx.proportion" for f in report.findings)
 
 
