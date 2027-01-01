@@ -17,6 +17,7 @@ from playwright.sync_api import Browser, ConsoleMessage, Page, expect, sync_play
 
 from hulansiao.service.config import load_settings
 from hulansiao_testkit.decks import build_deck, numbered
+from hulansiao_testkit.pdfs import pitch_deck_pdf
 from hulansiao_testkit.server import RunningServer, running_server
 
 pytestmark = [pytest.mark.browser, pytest.mark.sockets]
@@ -264,6 +265,7 @@ def test_official_data_opt_in_is_per_audit_and_separate_from_ai(
         note = page.locator("#official-hint")
         expect(box).to_be_enabled()
         expect(box).not_to_be_checked()
+        expect(page.locator("#pdf-hint")).to_contain_text("scholarly indexes")
         expect(note).to_contain_text("without sending the file or quoted statements")
         box.check()
         page.click("#lang-toggle")
@@ -308,6 +310,40 @@ def test_server_official_data_mode_is_visible_and_locked(
                 expect(note).to_contain_text("Enabled by this server")
                 expect(box).to_be_checked()
             expect(box).to_be_disabled()
+            assert not problems
+        finally:
+            page.close()
+
+
+def test_manual_pdf_checks_use_the_selected_engine(browser: Browser, tmp_path: Path) -> None:
+    path = tmp_path / "bakery.pdf"
+    path.write_bytes(pitch_deck_pdf())
+    with running_server(tmp_path, env={"HULANSIAO_OFFLINE": "1"}) as running:
+        page, problems = open_page(browser, f"{running.base_url}/", 390, 844)
+        try:
+            mode = page.locator("#pdf-mode")
+            expect(mode).to_have_value("auto")
+            expect(page.locator("#pdf-hint")).to_contain_text("scholarly lookups are disabled")
+            page.set_input_files("#file", str(path))
+            mode.select_option("paper")
+            page.click("#lang-toggle")
+            expect(mode).to_have_value("paper")
+            expect(mode.locator("option:checked")).to_contain_text("論文")
+            expect(page.locator("#pdf-hint")).to_contain_text("學術資料庫查詢已停用")
+            assert_no_horizontal_overflow(page, 390)
+            for requested, engine in (("paper", "paper_forensics"), ("auto", "pptx_forensics")):
+                with page.expect_response(
+                    lambda response: (
+                        response.url.endswith("/api/audits") and response.request.method == "POST"
+                    )
+                ) as started:
+                    page.click("#submit")
+                job = started.value.json()
+                assert job["pdf_mode"] == requested
+                expect(mode).to_have_value("auto")
+                expect(page.locator("#submit")).to_be_enabled(timeout=30_000)
+                view = page.request.get(running.base_url + job["links"]["view"]).json()
+                assert view["engine"] == engine
             assert not problems
         finally:
             page.close()

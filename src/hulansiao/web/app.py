@@ -56,7 +56,7 @@ from hulansiao.report.html import render_html
 from hulansiao.report.labels import BAND_LABELS
 from hulansiao.report.markdown import render_markdown
 from hulansiao.service.adapters import keyed_provider
-from hulansiao.service.audit import AuditOutcome
+from hulansiao.service.audit import AuditOutcome, PdfMode
 from hulansiao.service.byok import LLMNotAllowedError, OwnKeyLLM, own_key_llm
 from hulansiao.service.compose import Runtime, open_runtime
 from hulansiao.service.config import LLM_PROVIDERS, PROVIDER_ENDPOINTS, Settings
@@ -250,7 +250,10 @@ class ServiceRunner:
         else:
             options.pop(OFFICIAL_DATA, None)
         service = replace(
-            service, options=options, require_review=job.require_review or service.require_review
+            service,
+            options=options,
+            require_review=job.require_review or service.require_review,
+            pdf_mode=job.pdf_mode,
         )
         return service.audit_outcome(job.target, progress=JobProgress(job), cancel=job.cancel)
 
@@ -471,6 +474,11 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
             "require_review": settings.require_review,
             "server_keyed": server_keyed,
             "review_available": online,
+            "scholarly_lookups": online
+            and any(
+                settings.services.get(name)
+                for name in ("crossref", "openalex", "semantic_scholar", "arxiv")
+            ),
             "official_data": server_official,
             "official_data_available": online,
             "providers": [
@@ -494,6 +502,7 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
         *,
         require_review: bool,
         official_data: bool,
+        pdf_mode: PdfMode,
     ) -> Job:
         if require_review and not (server_keyed if own is None else own.keyed_review):
             hint = (
@@ -515,6 +524,7 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
                     llm=own,
                     require_review=require_review,
                     official_data=official_data,
+                    pdf_mode=pdf_mode,
                 )
             except BaseException:
                 # Until a job owns the upload, any failure (not only a clean HulansiaoError)
@@ -529,6 +539,7 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
                 llm=own,
                 require_review=require_review,
                 official_data=official_data,
+                pdf_mode=pdf_mode,
             )
         raise InputError(
             "nothing to audit", hint="Paste a URL, DOI, arXiv id or text, or drop a file."
@@ -541,11 +552,14 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
         file: Annotated[UploadFile | None, File()] = None,
         require_review: Annotated[bool, Form()] = False,
         official_data: Annotated[bool, Form()] = False,
+        pdf_mode: Annotated[PdfMode, Form()] = "auto",
     ) -> JSONResponse:
         form = await request.form()
-        for name in ("require_review", "official_data"):
+        for name in ("require_review", "official_data", "pdf_mode"):
             if len(form.getlist(name)) > 1:
                 raise InputError(f"Send only one {name} value.")
+        if form.get("pdf_mode") == "":
+            raise InputError("Choose auto, report or paper for pdf_mode.")
         if official_data and not online:
             raise NotReadyError(
                 "Taiwan official data checks are unavailable in offline or mock mode.",
@@ -559,6 +573,7 @@ def create_app(config: WebConfig, *, runner: Runner | None = None) -> FastAPI:
                 own,
                 require_review=config.settings.require_review or require_review,
                 official_data=server_official or official_data,
+                pdf_mode=pdf_mode,
             )
         except BaseException:
             if own is not None:

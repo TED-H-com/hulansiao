@@ -34,7 +34,7 @@ from hulansiao.web.app import (
 )
 from hulansiao.web.jobs import Job, JobProgress, JobStatus, Runner
 from hulansiao_testkit.decks import build_deck, numbered
-from hulansiao_testkit.pdfs import pitch_deck_pdf
+from hulansiao_testkit.pdfs import citation_fixture_paper, pitch_deck_pdf
 
 AT = datetime(2026, 12, 30, 9, 0, tzinfo=UTC)
 BASE = "http://127.0.0.1:8790"
@@ -437,6 +437,53 @@ def test_pdf_upload_progress_and_report_use_the_final_deck_kind() -> None:
         assert view["engine"] == "pptx_forensics"
         gap = next(f for f in view["findings"] if f["detector"] == "pptx.pagination")
         assert "report.pdf, page 3" in gap["evidence"][0]["where"]
+
+
+def test_pdf_mode_override_is_scoped_to_one_upload(data_home: Path) -> None:
+    settings = load_settings(env={"HULANSIAO_HOME": str(data_home), "HULANSIAO_OFFLINE": "1"})
+    app = create_app(WebConfig(settings=settings))
+    paper = citation_fixture_paper()
+    with TestClient(app, base_url=BASE) as client:
+        assert not client.get("/api/config").json()["scholarly_lookups"]
+        for mode, expected in (("report", "pptx_forensics"), ("auto", "paper_forensics")):
+            response = client.post(
+                "/api/audits",
+                files={"file": ("study.pdf", paper, "application/pdf")},
+                data={"pdf_mode": mode},
+                headers=CSRF,
+            )
+            assert response.status_code == 202
+            links = response.json()["links"]
+            assert read_sse(client, links["events"])[-1][1] == "done"
+            assert client.get(links["self"]).json()["pdf_mode"] == mode
+            assert client.get(links["view"]).json()["engine"] == expected
+
+
+def test_pdf_mode_rejects_non_pdf_text_without_falling_back() -> None:
+    with client_for() as client:
+        response = client.post(
+            "/api/audits", data={"target": POST_TEXT, "pdf_mode": "report"}, headers=CSRF
+        )
+        assert response.status_code == 202
+        job = response.json()
+        assert job["pdf_mode"] == "report"
+        _, event, error = read_sse(client, job["links"]["events"])[-1]
+        assert event == "error"
+        assert error["code"] == "unsupported_target"
+
+
+def test_pdf_mode_validation_before_scheduling(uploads: Path) -> None:
+    with client_for() as client:
+        for value, status in ((["paper", "report"], 400), ("", 400), ("slides", 422)):
+            response = client.post(
+                "/api/audits",
+                files={"file": ("deck.pdf", pitch_deck_pdf(), "application/pdf")},
+                data={"pdf_mode": value},
+                headers=CSRF,
+            )
+            assert response.status_code == status
+        assert client.get("/api/audits").json()["audits"] == []
+        assert not upload_dirs(uploads)
 
 
 @pytest.mark.parametrize(

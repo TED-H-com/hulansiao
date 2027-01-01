@@ -37,6 +37,8 @@ textarea:focus, input:focus-visible, select:focus-visible, button:focus-visible,
 input[type="text"], input[type="password"], input[type="search"], select { width: 100%; font: inherit;
   border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--bg);
   color: var(--fg); }
+.pdf-option label { display: block; font-weight: 600; margin: .8rem 0 .25rem; }
+.pdf-option p { margin: .2rem 0; }
 .review-option { margin-top: .8rem; }
 .review-option label { display: flex; align-items: baseline; gap: .4rem; font-weight: 600; }
 .review-option input { accent-color: var(--focus); }

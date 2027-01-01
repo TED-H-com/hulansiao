@@ -32,7 +32,7 @@ from hulansiao.core.models import AuditReport
 from hulansiao.core.ports import CancelToken, ProgressEvent
 from hulansiao.core.router import Target
 from hulansiao.report.labels import BAND_LABELS
-from hulansiao.service.audit import AuditOutcome
+from hulansiao.service.audit import AuditOutcome, PdfMode
 from hulansiao.service.byok import OwnKeyLLM
 from hulansiao.web.conversations import Conversations
 
@@ -72,6 +72,7 @@ class Job:
     upload_dir: Path | None = None
     require_review: bool = False
     official_data: bool = False
+    pdf_mode: PdfMode = "auto"
     status: JobStatus = JobStatus.QUEUED
     outcome: AuditOutcome | None = field(default=None, repr=False)
     error: dict[str, str] | None = None
@@ -159,6 +160,7 @@ class Job:
             "created_at": self.created_at,
             "require_review": self.require_review,
             "official_data": self.official_data,
+            "pdf_mode": self.pdf_mode,
         }
         if self.report is not None:
             data["report_id"] = self.report.id
@@ -221,6 +223,7 @@ class JobManager:
         llm: OwnKeyLLM | None = None,
         require_review: bool = False,
         official_data: bool = False,
+        pdf_mode: PdfMode = "auto",
     ) -> Job:
         """Queue an audit. The job takes over `upload_dir` and `llm` and releases both when
         the audit ends; when this raises, they are still the caller's to release."""
@@ -242,6 +245,7 @@ class JobManager:
                 llm=llm,
                 require_review=require_review,
                 official_data=official_data,
+                pdf_mode=pdf_mode,
             )
             job.emit("queued", {"display": display, "kind": job.kind})
             # A cancelled work item can remain queued behind a slow worker even after

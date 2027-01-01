@@ -4,7 +4,7 @@
 const I18N = {
   en: {
     headline: "Drop anything. Get evidence, not vibes.",
-    lead: "Audit pitch decks (.pptx or PDF), guru posts, repositories, papers and news articles. PDF content determines whether we check slides or citations.",
+    lead: "Audit pitch decks (.pptx or PDF), guru posts, repositories, papers and news articles. Choose PDF checks or let us select them automatically.",
     input_label: "Target to audit",
     placeholder: "Paste a URL, DOI, arXiv id or the post text — or drop a .pptx / .pdf / image / video here, or paste a screenshot.",
     choose_file: "Choose file",
@@ -15,6 +15,14 @@ const I18N = {
     official_server: "Enabled by this server.",
     official_unavailable: "Offline and mock servers cannot retrieve official data.",
     official_unknown: "Official data checks are disabled until server settings load.",
+    pdf_mode: "PDF checks for this audit",
+    pdf_auto: "Auto · use PDF content",
+    pdf_report: "Report · figures and slides",
+    pdf_paper: "Paper · claims and citations",
+    pdf_scope: "For PDF uploads and direct PDF links. Leave Auto selected for other inputs.",
+    pdf_online: "Paper checks may send reference titles and identifiers to scholarly indexes.",
+    pdf_offline: "External scholarly lookups are disabled.",
+    pdf_unknown: "Scholarly lookup settings are unavailable.",
     require_review: "Require both AI reviews before saving a report",
     review_optional: "A preliminary report is allowed if full review is unavailable.",
     review_forced: "Required by this server.",
@@ -98,7 +106,7 @@ const I18N = {
   },
   zh: {
     headline: "丟進來就好。給你證據，不給感覺。",
-    lead: "查核投資簡報（.pptx 或 PDF）、大師貼文、程式碼庫、論文與新聞。系統會依 PDF 內容判斷要查核簡報或論文引文。",
+    lead: "查核投資簡報（.pptx 或 PDF）、大師貼文、程式碼庫、論文與新聞。可自選 PDF 查核方式，也可由系統自動判斷。",
     input_label: "要查核的目標",
     placeholder: "貼上網址、DOI、arXiv 編號或貼文內容，或把 .pptx / .pdf / 圖片 / 影片拖進來，也可以直接貼上截圖。",
     choose_file: "選擇檔案",
@@ -109,6 +117,14 @@ const I18N = {
     official_server: "伺服器已啟用。",
     official_unavailable: "離線及本機模擬模式無法下載官方資料。",
     official_unknown: "載入伺服器設定後才能使用官方資料查核。",
+    pdf_mode: "這次的 PDF 查核方式",
+    pdf_auto: "自動 · 依 PDF 內容判斷",
+    pdf_report: "報告 · 檢查數字與簡報",
+    pdf_paper: "論文 · 檢查主張與引文",
+    pdf_scope: "適用於 PDF 上傳與 PDF 直連網址。其他輸入請保留「自動」。",
+    pdf_online: "查核論文時，可能將參考文獻標題與識別碼送至學術資料庫查詢。",
+    pdf_offline: "外部學術資料庫查詢已停用。",
+    pdf_unknown: "尚未取得學術資料庫查詢設定。",
     require_review: "兩輪 AI 複核都完成後才產生報告",
     review_optional: "若無法完成兩輪複核，仍可取得初查報告。",
     review_forced: "伺服器已強制啟用雙審。",
@@ -323,6 +339,9 @@ function renderChip() {
   chip.title = text;
   renderReview();
   renderOfficialData();
+  const lookup = state.config?.scholarly_lookups;
+  $("pdf-hint").textContent = t("pdf_scope") + " " +
+    t(lookup == null ? "pdf_unknown" : lookup ? "pdf_online" : "pdf_offline");
 }
 
 function renderOfficialData() {
@@ -533,12 +552,14 @@ async function submit(event) {
   const form = new FormData();
   if ($("require-review").checked) form.append("require_review", "true");
   if ($("official-data").checked) form.append("official_data", "true");
+  if ($("pdf-mode").value !== "auto") form.append("pdf_mode", $("pdf-mode").value);
   if (state.file) form.append("file", state.file, state.file.name);
   else form.append("target", text);
   $("submit").disabled = true;
   try {
     const job = await api("/api/audits", { method: "POST", body: form, headers: byokHeaders() });
     if (!state.config?.official_data) $("official-data").checked = false;
+    $("pdf-mode").value = "auto";
     startProgress(job);
   } catch (error) {
     showError(error.message);
