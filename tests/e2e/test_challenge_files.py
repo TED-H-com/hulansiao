@@ -18,6 +18,7 @@ from playwright.sync_api import sync_playwright
 from hulansiao.browser import audit_pptx
 from hulansiao.core.models import AuditReport, SlideAnchor, TextSpanAnchor
 from hulansiao.core.numbers import normalize_width
+from hulansiao.service.audit import AuditService
 from hulansiao_testkit.decks import SlideSpec, build_deck
 from hulansiao_testkit.scripts import load_script
 
@@ -96,7 +97,7 @@ def test_each_development_document_in_pptx_and_pdf() -> None:
 
 
 @pytest.mark.browser
-def test_pdf_with_running_headers_and_a_wrapped_result() -> None:
+def test_pdf_with_running_headers_and_a_wrapped_result(tmp_path: Path) -> None:
     """Do not let page furniture displace a period or sever a printed equation."""
     corpus = Path(__file__).parents[1] / "fixtures" / "business_reports.jsonl"
     with sync_playwright() as playwright:
@@ -112,5 +113,18 @@ def test_pdf_with_running_headers_and_a_wrapped_result() -> None:
                 )
             markup = "".join(sections)
             page.set_content(f'<html lang="zh-Hant"><style>{_STYLE}</style>{markup}</html>')
-            _assert_file(page.pdf(prefer_css_page_size=True), "pdf", doc)
+            pdf = page.pdf(prefer_css_page_size=True)
+            _assert_file(pdf, "pdf", doc)
+            # The native host classifies a PDF before it chooses a detector.
+            # An always-report browser test alone cannot catch a routing miss.
+            path = tmp_path / f"{doc['id']}.pdf"
+            path.write_bytes(pdf)
+            native = AuditService().audit(str(path))
+            (label,) = doc["expected"]
+            assert any(
+                entry.passage.page == label["page"]
+                and _visible(label["quote"]) in _visible(entry.passage.quote)
+                and entry.status == label["outcome"]
+                for entry in native.inventory.entries
+            ), (doc["id"], native.engine)
         browser.close()
