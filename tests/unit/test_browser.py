@@ -178,6 +178,19 @@ def test_a_deck_over_the_browser_limit_is_refused() -> None:
     assert str(MAX_DECK_BYTES) in out["message"]
 
 
+def _assert_native_file_parity(report: AuditReport, data: bytes, tmp_path: Path) -> None:
+    path = tmp_path / report.target.display_name
+    path.write_bytes(data)
+    native = AuditService(clock=FixedClock(AUDIT_TIME)).audit(str(path))
+    assert report.target.sha256 == native.target.sha256 == sha256_hex(data)
+    assert report.target.size_bytes == native.target.size_bytes == len(data)
+    assert report.title == native.title
+    assert report.findings == native.findings
+    assert report.verifications == native.verifications
+    assert report.inventory == native.inventory
+    assert report.score == native.score
+
+
 @pytest.mark.parametrize(
     ("suffix", "encoding"),
     [
@@ -189,7 +202,7 @@ def test_a_deck_over_the_browser_limit_is_refused() -> None:
     ],
 )
 def test_text_uploads_keep_native_evidence_and_original_file_identity(
-    suffix: str, encoding: str
+    suffix: str, encoding: str, tmp_path: Path
 ) -> None:
     name = f"post.{suffix}"
     data = POST.encode(encoding)
@@ -204,8 +217,7 @@ def test_text_uploads_keep_native_evidence_and_original_file_identity(
     assert report.engine is EngineId.SOCIAL
     assert report.target.kind is TargetKind.SOCIAL
     assert report.target.raw == report.target.display_name == name
-    assert report.target.sha256 == sha256_hex(data)
-    assert report.target.size_bytes == len(data)
+    _assert_native_file_parity(report, data, tmp_path)
     assert report.findings == expected.findings
     assert report.score == expected.score
     assert {finding.detector for finding in report.findings} == {
@@ -262,7 +274,7 @@ def test_a_pasted_url_stays_local_text() -> None:
 
 
 @pytest.mark.parametrize("suffix", ["DOCX", "xlsx"])
-def test_office_documents_reach_the_same_text_engine(suffix: str) -> None:
+def test_office_documents_reach_the_same_text_engine(suffix: str, tmp_path: Path) -> None:
     stream = BytesIO()
     text = "12 of 50 participants (60%)."
     if suffix == "DOCX":
@@ -282,8 +294,8 @@ def test_office_documents_reach_the_same_text_engine(suffix: str) -> None:
     data = stream.getvalue()
     out = audit_pptx(data, f"fictional.{suffix}", clock=FixedClock(AUDIT_TIME))
     report = AuditReport.model_validate_json(out["json"])
-    assert report.target.sha256 == sha256_hex(data)
-    assert report.target.size_bytes == len(data)
+    _assert_native_file_parity(report, data, tmp_path)
+    assert report.title.startswith(f"{suffix.upper()} extracted")
     assert [item.detector for item in report.findings] == ["social.proportion"]
     assert any(suffix.upper() in notice for notice in report.notices)
 

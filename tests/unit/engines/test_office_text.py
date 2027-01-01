@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from io import BytesIO
+from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
@@ -18,8 +19,11 @@ from hulansiao.core.errors import (
 )
 from hulansiao.core.limits import MB, Limits
 from hulansiao.core.models import AuditReport, TableCellAnchor, TextSpanAnchor
+from hulansiao.core.router import route
 from hulansiao.core.xmlsafe import parse_xml
+from hulansiao.engines.base import EngineContext
 from hulansiao.engines.office_text import extract_office_text
+from hulansiao.engines.social_guru import SocialGuruEngine
 
 _WORD = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _STRICT = "http://purl.oclc.org/ooxml/wordprocessingml/main"
@@ -137,6 +141,40 @@ def test_excel_uses_visible_sheet_and_never_evaluates_formulas() -> None:
     assert [p.label for p in locations.passages] == ["A1", "B4"]
     assert "partial review" in notices[0]
     assert "Cached formula results" in notices[0]
+
+
+@pytest.mark.parametrize(
+    ("name", "scope"),
+    [
+        ("body.docx", "DOCX extracted body text only"),
+        ("cells.xlsx", "XLSX extracted cell values only"),
+    ],
+)
+def test_native_review_scopes_the_material_and_respects_user_limits(
+    name: str, scope: str, tmp_path: Path
+) -> None:
+    path = tmp_path / name
+    data = (
+        _document("<w:p><w:r><w:t>section</w:t></w:r></w:p>")
+        if name.endswith(".docx")
+        else _workbook()
+    )
+    path.write_bytes(data)
+    target = route(str(path))
+    engine = SocialGuruEngine()
+    result = engine.analyze(target, EngineContext(workdir=tmp_path))
+    assert result.title.startswith(scope)
+    assert result.material is not None
+    assert result.material.focus.startswith(scope)
+    (doc,) = result.material.documents
+    assert doc.title == scope
+    assert "SUM(" not in doc.text
+    assert "ignore" not in doc.text
+    assert any(scope in notice for notice in result.notices)
+    assert not result.review_skip_reason
+    for limit in (Limits(max_input_bytes=len(data) - 1), Limits(text_max_chars=3)):
+        with pytest.raises(LimitExceededError):
+            engine.analyze(target, EngineContext(workdir=tmp_path, limits=limit))
 
 
 def test_excel_retains_the_stored_value_even_when_it_disagrees_with_the_formula() -> None:

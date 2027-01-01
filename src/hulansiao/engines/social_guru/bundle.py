@@ -43,8 +43,9 @@ from hulansiao.core.errors import (
 from hulansiao.core.ids import sha256_hex
 from hulansiao.core.models import MediaItem
 from hulansiao.core.ports import OcrToken
-from hulansiao.core.router import LocatorKind, Target
+from hulansiao.core.router import OFFICE_SUFFIXES, LocatorKind, Target
 from hulansiao.engines.base import EngineContext
+from hulansiao.engines.office_text import MAX_OFFICE_BYTES, OfficeLocations, extract_office_text
 from hulansiao.engines.social_guru.media import (
     FRAME_PREVIEW_EDGE,
     STILL_PREVIEW_EDGE,
@@ -58,6 +59,7 @@ from hulansiao.engines.social_guru.media import (
     read_json,
     signature,
 )
+from hulansiao.engines.social_guru.text_files import decode_text
 
 if TYPE_CHECKING:
     from PIL import Image
@@ -145,6 +147,7 @@ class Post:
     size: int | None = None
     notices: tuple[str, ...] = ()
     review_skip_reason: str = ""
+    office: OfficeLocations | None = None
 
 
 class _Digest:
@@ -171,6 +174,32 @@ class _Digest:
         return self._hasher.hexdigest()
 
 
+def load_document(
+    data: bytes, name: str, ctx: EngineContext, *, allow_console_logs: bool = False
+) -> Post:
+    """Load the same bounded text and Office documents from native files and browser bytes.
+
+    The contents never go back through routing, even if the first line is a path or URL.
+    """
+    if len(data) > ctx.limits.max_input_bytes:
+        raise LimitExceededError(
+            f"{name} is {len(data)} bytes; the limit is {ctx.limits.max_input_bytes}"
+        )
+    office = None
+    if Path(name).suffix.lower() in OFFICE_SUFFIXES:
+        text, notices, office = extract_office_text(data, name, limits=ctx.limits)
+    else:
+        text, notices = decode_text(data, allow_console_logs=allow_console_logs)
+    return Post(
+        text=_bounded_text(text, ctx),
+        source=f"text file {name}",
+        sha256=sha256_hex(data),
+        size=len(data),
+        notices=notices,
+        office=office,
+    )
+
+
 def load_local(target: Target, ctx: EngineContext) -> Post:
     """Every non-URL social target: bundle directory, post JSON, text file, image, clip, text."""
     if target.locator is LocatorKind.INLINE_TEXT and target.text is not None:
@@ -182,15 +211,14 @@ def load_local(target: Target, ctx: EngineContext) -> Post:
     media_type = target.media_type or ""
     if media_type == "application/json":
         return _Loader(ctx, target.path.parent).bundle(target.path)
-    if media_type == "text/plain":
-        data = _read(target.path, ctx.limits.max_input_bytes)
-        text = data.decode("utf-8", errors="replace")
-        return Post(
-            text=_bounded_text(text, ctx),
-            source=f"text file {target.path.name}",
-            sha256=sha256_hex(data),
-            size=len(data),
+    if media_type == "text/plain" or media_type in OFFICE_SUFFIXES.values():
+        # Even a UTF-8 file with BOM and only four-byte code points cannot be
+        # longer than this if it fits the configured decoded-character limit.
+        limit = (
+            4 * ctx.limits.text_max_chars + 3 if media_type == "text/plain" else MAX_OFFICE_BYTES
         )
+        data = _read(target.path, min(ctx.limits.max_input_bytes, limit))
+        return load_document(data, target.display_name, ctx, allow_console_logs=True)
     if media_type.startswith(("image/", "video/")):
         return _Loader(ctx, target.path.parent).single_media(target.path, media_type)
     raise InputError(f"{target.display_name} is not a post bundle, text, image or video")

@@ -1,4 +1,4 @@
-"""Bounded, labelled plain text from DOCX and XLSX for preliminary browser checks."""
+"""Bounded DOCX and XLSX text for native and in-browser checks."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from hulansiao.engines.pptx_forensics.workbook import (
     read_workbook,
 )
 
+MAX_OFFICE_BYTES = 50 * MB
 _DOCUMENT = "word/document.xml"
 _WORD_NAMESPACES = (
     "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
@@ -55,6 +56,8 @@ class OfficeLocations:
     name: str
     starts: tuple[int, ...]
     passages: tuple[_Passage, ...]
+    scope: str
+    needs_visual_review: bool
 
     def _locations(self, anchor: EvidenceAnchor) -> Iterator[EvidenceAnchor]:
         if not isinstance(anchor, TextSpanAnchor) or anchor.document != "post":
@@ -85,9 +88,25 @@ class OfficeLocations:
         return finding.model_copy(update={"evidence": (*finding.evidence, *additions)})
 
     def annotate(self, result: EngineResult) -> EngineResult:
-        """Retain original offsets for claim matching, adding the corresponding Office locations."""
+        """Keep original offsets and scope any second review to the extracted text."""
+        material = result.material
+        if material:
+            material = replace(
+                material,
+                focus=(
+                    f"{self.scope}. Check the supplied statements and numerical claims. "
+                    "No original file, layout, charts or formula logic are available."
+                ),
+                documents=tuple(replace(doc, title=self.scope) for doc in material.documents),
+            )
+        skip_reason = result.review_skip_reason
+        if self.needs_visual_review:
+            skip_reason = "Office drawings or embedded objects require visual confirmation"
         return replace(
             result,
+            title=f"{self.scope} · {result.title}",
+            material=material,
+            review_skip_reason=skip_reason,
             findings=tuple(map(self._annotated, result.findings)),
             verifications=tuple(map(self._annotated, result.verifications)),
         )
@@ -126,7 +145,7 @@ def _paragraphs(body: etree._Element, w: str) -> Iterator[_Passage]:
                 pieces.append(breaks[tag])
 
 
-def _docx(data: bytes, name: str, limits: Limits) -> Iterator[_Passage]:
+def _docx(data: bytes, name: str, limits: Limits) -> tuple[Iterator[_Passage], bool]:
     with SafeZip(data, limits=limits, label=name) as archive:
         root = parse_xml(archive.read(_DOCUMENT), part=_DOCUMENT, max_bytes=limits.xml_max_bytes)
     for namespace in _WORD_NAMESPACES:
@@ -134,8 +153,8 @@ def _docx(data: bytes, name: str, limits: Limits) -> Iterator[_Passage]:
         if root.tag == w + "document":
             body = root.find(w + "body")
             if body is not None:
-                yield from _paragraphs(body, w)
-                return
+                visual = next(body.iter(w + "drawing", w + "pict", w + "object"), None)
+                return _paragraphs(body, w), visual is not None
     raise InputError("DOCX has no Word document body")
 
 
@@ -159,14 +178,21 @@ def extract_office_text(
     """Return plain text, a mandatory scope notice and the index of source locations."""
     limits = replace(
         limits,
-        max_input_bytes=min(limits.max_input_bytes, 50 * MB),
+        max_input_bytes=min(limits.max_input_bytes, MAX_OFFICE_BYTES),
         zip_max_member_bytes=min(limits.zip_max_member_bytes, limits.xml_max_bytes, 16 * MB),
         zip_max_total_bytes=min(limits.zip_max_total_bytes, 64 * MB),
     )
     if name.lower().endswith(".docx"):
-        lines, scope = _docx(data, name, limits), _DOCX_SCOPE
+        lines, needs_visual_review = _docx(data, name, limits)
+        scope, notice = "DOCX extracted body text only", _DOCX_SCOPE
     elif name.lower().endswith(".xlsx"):
-        lines, scope = _xlsx(data, name, limits), _XLSX_SCOPE
+        with SafeZip(data, limits=limits, label=name) as archive:
+            needs_visual_review = any(
+                part.startswith(("xl/charts/", "xl/drawings/", "xl/embeddings/", "xl/media/"))
+                for part in archive.names
+            )
+        lines = _xlsx(data, name, limits)
+        scope, notice = "XLSX extracted cell values only", _XLSX_SCOPE
     else:
         raise UnsupportedTargetError("Office text extraction supports DOCX and XLSX only")
 
@@ -186,4 +212,10 @@ def extract_office_text(
     if not parts:
         raise InputError("No readable body paragraphs or visible worksheet values were found")
     text = "\n\n".join(part.text for part in parts)
-    return text, (scope,), OfficeLocations(name, tuple(starts), tuple(parts))
+    review = (
+        "Drawings or embedded objects require visual confirmation. AI review is unavailable."
+        if needs_visual_review
+        else f"Any AI review covers {scope}."
+    )
+    locations = OfficeLocations(name, tuple(starts), tuple(parts), scope, needs_visual_review)
+    return text, (notice, review), locations

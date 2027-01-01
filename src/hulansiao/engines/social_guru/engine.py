@@ -41,7 +41,7 @@ from hulansiao.engines.social_guru.animation import (
     progress_findings,
     stuck_findings,
 )
-from hulansiao.engines.social_guru.bundle import Post, load_local
+from hulansiao.engines.social_guru.bundle import Post, load_document, load_local
 from hulansiao.engines.social_guru.consistency import post_conflicts
 from hulansiao.engines.social_guru.image_checks import (
     BADGE_DETECTOR,
@@ -132,14 +132,21 @@ def _skip_reason(stage: str, view: PostView) -> str | None:
 class SocialGuruEngine:
     engine_id = EngineId.SOCIAL
 
-    def analyze(self, target: Target, ctx: EngineContext) -> EngineResult:
+    def analyze(
+        self, target: Target, ctx: EngineContext, *, data: bytes | None = None
+    ) -> EngineResult:
+        """Run the same checks on routed sources and in-memory document uploads."""
         ctx.step("social.load", f"loading {target.display_name}", 0.05)
-        post = (
-            load_url(target, ctx) if target.locator is LocatorKind.URL else load_local(target, ctx)
-        )
-        return self.analyze_post(post, target, ctx)
+        if data is not None:
+            post = load_document(data, target.display_name, ctx)
+        elif target.locator is LocatorKind.URL:
+            post = load_url(target, ctx)
+        else:
+            post = load_local(target, ctx)
+        result = self._analyze_post(post, target, ctx)
+        return post.office.annotate(result) if post.office else result
 
-    def analyze_post(self, post: Post, target: Target, ctx: EngineContext) -> EngineResult:
+    def _analyze_post(self, post: Post, target: Target, ctx: EngineContext) -> EngineResult:
         """Check a loaded, bounded post, including in-memory browser transcripts."""
         registry = load_registry()
         view = PostView(post, audit_date=ctx.clock.today(), registry=registry)

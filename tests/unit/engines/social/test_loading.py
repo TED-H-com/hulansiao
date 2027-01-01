@@ -462,6 +462,36 @@ def test_text_limit(tmp_path: Path) -> None:
         )
 
 
+def test_local_byte_and_character_limits_preserve_exact_boundaries(tmp_path: Path) -> None:
+    path = tmp_path / "claims.tsv"
+    text = "營收\t三萬\r\n"
+    data = text.encode("utf-16")
+    path.write_bytes(data)
+    limits = Limits(max_input_bytes=len(data), text_max_chars=len(text))
+    assert _load(path, _ctx(tmp_path, limits=limits)).text == text
+    for lower in (
+        replace(limits, max_input_bytes=len(data) - 1),
+        replace(limits, text_max_chars=len(text) - 1),
+    ):
+        with pytest.raises(LimitExceededError):
+            _load(path, _ctx(tmp_path, limits=lower))
+
+
+def test_native_text_uses_configured_limits_independent_of_browser_cap(tmp_path: Path) -> None:
+    path = tmp_path / "report.md"
+    text = "中" * 350_000
+    path.write_text(text, encoding="utf-8")
+    assert _load(path, _ctx(tmp_path)).text == text
+
+
+@pytest.mark.parametrize("data", [b"binary\x00file", b"\xff\xfeX", b"\xff\x92", b"   \n"])
+def test_malformed_native_text_fails_without_substitution(tmp_path: Path, data: bytes) -> None:
+    path = tmp_path / "report.csv"
+    path.write_bytes(data)
+    with pytest.raises(InputError):
+        _load(path, _ctx(tmp_path))
+
+
 def test_image_with_a_sidecar_needs_no_ocr_engine(tmp_path: Path) -> None:
     path = tmp_path / "shot.png"
     data = _image_bytes((200, 100))
