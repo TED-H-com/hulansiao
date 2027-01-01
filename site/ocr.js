@@ -181,7 +181,7 @@
       onProgress(0);
       const image = await Promise.race([raster(file, signal, previewCanvas), stopped]);
       signal.throwIfAborted();
-      worker = new Worker(new URL("worker.min.js", assets));
+      worker = new Worker(new URL("runner.js", assets));
       const text = await Promise.race([read(worker, image, onProgress), stopped]);
       onProgress(1);
       return text;
