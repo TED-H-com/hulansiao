@@ -113,9 +113,28 @@
       "findings.other": "{n} findings",
 
       "try.title": "Try it in your browser",
-      "try.lead": "Check a PowerPoint or PDF pitch deck in this tab. The file stays in your browser. For PDFs, the checker reads selectable text. Use the original PowerPoint to check speaker notes and embedded workbooks.",
+      "try.lead": "Check a PPTX or PDF report locally. The file stays in this tab. Only selectable PDF text is checked. You can also look up keywords below without a file.",
+      "check.title": "Look up a claim",
+      "check.scope": "Local checks run · {ran}　Skipped · {skipped}　External sources are separate.",
+      "check.suggested": "Select a passage to fill in keywords. These are review suggestions and do not affect the score.",
+      "check.none": "No suitable passages were selected. You can enter keywords from the report below.",
+      "check.page": "Page {n}",
+      "check.slide": "Slide {n}",
+      "check.label": "Keywords to send",
+      "check.placeholder": "Enter a subject or a short phrase",
+      "check.privacy": "Review the text first. Clicking a search sends only the keywords above to that site. Open vTaiwan and paste text yourself. Searches do not change the local score or downloads.",
+      "check.tfc": "Search TFC",
+      "check.google": "Google Fact Check Explorer ↗",
+      "check.cofacts": "Cofacts search ↗",
+      "check.vtaiwan": "Open vTaiwan ↗",
+      "check.idle": "No TFC search yet.",
+      "check.wait": "Searching TFC…",
+      "check.failed": "TFC search was unavailable. Try again or use the site search.",
+      "check.empty": "TFC returned no reports for these terms. Try fewer keywords. A missing match does not confirm a claim.",
+      "check.results": "Related TFC reports · {n}. Compare the original claim, date and context before applying any rating.",
+      "check.fallback": "Search on the TFC website ↗",
       "try.size": "The first check downloads about {mb} MB (the Python runtime, its packages and hulansiao), so it takes a moment; later checks in this tab reuse them.",
-      "try.dropTitle": "Drop a PPTX or PDF deck here, or click to choose",
+      "try.dropTitle": "Drop a PPTX or PDF report here, or click to choose",
       "try.dropHint": "For scanned pages, run OCR first.",
       "try.limit": "Up to {mb} MB.",
       "try.unavailable": "The in-browser checker is not available here. Use the command line instead.",
@@ -140,7 +159,7 @@
       "try.err.detail": "Details: {detail}",
       "try.coverage": "Coverage and limitations",
       "try.findingsTitle": "Findings",
-      "try.noFindings": "No issues were flagged in the content the checker could read. Review the coverage notes above for missing text or unsupported content.",
+      "try.noFindings": "The local rules found no reportable discrepancy. Claims in this document still need independent verification. Start with a statement below.",
       "try.downloadLabel": "Download the report:",
       "try.downloadHtml": "HTML",
       "try.downloadJson": "JSON",
@@ -292,9 +311,28 @@
       "findings.other": "{n} 項發現",
 
       "try.title": "在瀏覽器中試用",
-      "try.lead": "在此分頁檢驗 PowerPoint 或 PDF 投資簡報，檔案不會上傳。PDF 僅讀取可選取的文字。如需檢查講者備忘稿或內嵌試算表，請使用 PowerPoint 原檔。",
+      "try.lead": "在本機檢查 PPTX 或 PDF 報告，檔案不會上傳。PDF 只檢查可選取的文字。也可以直接在下方輸入關鍵字查證。",
+      "check.title": "查證報告中的說法",
+      "check.scope": "檔內檢查已執行 {ran} 項，略過 {skipped} 項。外部資料需另行查詢。",
+      "check.suggested": "點選原句可帶入建議關鍵字。這些是待查證的內容，不列入評分。",
+      "check.none": "沒有選出適合查證的原句。可以自行輸入報告中的關鍵字。",
+      "check.page": "第 {n} 頁",
+      "check.slide": "投影片 {n}",
+      "check.label": "即將送出的關鍵字",
+      "check.placeholder": "輸入對象、事件或短語",
+      "check.privacy": "請先移除個資。點選搜尋才會將上方關鍵字送至該站。vTaiwan 由你開啟後自行貼上文字。外部搜尋不會改動檔內評分或下載報告。",
+      "check.tfc": "搜尋台灣事實查核中心",
+      "check.google": "Google 事實查核探索工具 ↗",
+      "check.cofacts": "Cofacts 真的假的 ↗",
+      "check.vtaiwan": "開啟 vTaiwan 查核 ↗",
+      "check.idle": "尚未查詢台灣事實查核中心。",
+      "check.wait": "正在搜尋台灣事實查核中心…",
+      "check.failed": "這次無法取得查核結果。請稍後重試，或開啟官網站內搜尋。",
+      "check.empty": "這組關鍵字沒有找到 TFC 報告，可以減少關鍵字再試。查無相符資料不代表說法正確。",
+      "check.results": "找到 {n} 篇 TFC 相關報告。請核對原始說法、時間與適用範圍。標籤是原報告的判定。",
+      "check.fallback": "前往 TFC 官網搜尋 ↗",
       "try.size": "第一次檢驗會下載約 {mb} MB（Python 執行環境、相關套件與 hulansiao），需要一點時間；同一分頁之後的檢驗會直接沿用。",
-      "try.dropTitle": "將 PPTX 或 PDF 簡報拖放到此處，或點擊選擇檔案",
+      "try.dropTitle": "拖放 PPTX 或 PDF 報告，或點擊選擇檔案",
       "try.dropHint": "掃描頁面請先做文字辨識（OCR）。",
       "try.limit": "上限 {mb} MB。",
       "try.unavailable": "這裡無法使用瀏覽器內建檢驗器，請改用命令列工具。",
@@ -319,7 +357,7 @@
       "try.err.detail": "詳細訊息：{detail}",
       "try.coverage": "檢驗範圍與限制",
       "try.findingsTitle": "發現",
-      "try.noFindings": "在可讀取的內容中未發現問題。請查看上方的檢驗範圍，確認是否有無法讀取的文字或不支援的內容。",
+      "try.noFindings": "檔內規則沒有找到足以列入報告的矛盾，文件中的說法仍待查證。你可以從下方挑選原句或自行輸入關鍵字。",
       "try.downloadLabel": "下載報告：",
       "try.downloadHtml": "HTML",
       "try.downloadJson": "JSON",
@@ -868,7 +906,156 @@
     box.hidden = false;
   }
 
+  // Suggestions stay in memory. Only a button click may send the editable query.
+  const lookup = { controller: null, state: "idle", records: [], selected: null };
+  const tfcOrigin = "https://tfc-taiwan.org.tw";
+  const tfcLabels = new Map([
+    ["incorrect", "錯誤"], ["partially-incorrect", "部分錯誤"], ["correct", "正確"],
+    ["fact-clarification", "事實釐清"], ["evidence-insufficient", "證據不足"]
+  ]);
+
+  function renderLookup() {
+    const input = byId("check-query");
+    const choices = tryState.result ? tryState.result.suggestions : [];
+    byId("check-guide").hidden = !tryState.result;
+    byId("check-guide").textContent = t(choices.length ? "check.suggested" : "check.none");
+    byId("check-choices").replaceChildren(...choices.map(function (item) {
+      const place = item.page ? t("check.page", { n: item.page }) : t("check.slide", { n: item.document.slice(6) });
+      const button = el("button", { type: "button", "aria-pressed": String(lookup.selected === item) },
+        [el("strong", null, place), item.text]);
+      button.addEventListener("click", function () {
+        resetLookup(item);
+        input.focus({ preventScroll: true });
+      });
+      return button;
+    }));
+    renderLookupStatus();
+  }
+
+  function renderLookupStatus() {
+    const empty = !byId("check-query").value.trim();
+    byId("check-tfc").disabled = empty || lookup.state === "wait";
+    byId("check-google").disabled = empty;
+    byId("check-cofacts").disabled = empty;
+    byId("check-status").textContent = t("check." + lookup.state, { n: lookup.records.length });
+    byId("check-fallback").hidden = lookup.state !== "failed" && lookup.state !== "empty";
+    byId("check-records").replaceChildren(...lookup.records.map(function (record) {
+      return el("li", null, [
+        el("a", { href: record.url, target: "_blank", rel: "noopener noreferrer" }, record.title),
+        el("span", null, ["台灣事實查核中心", record.date, record.label].filter(Boolean).join(" · "))
+      ]);
+    }));
+  }
+
+  function resetLookup(item) {
+    if (lookup.controller) lookup.controller.abort();
+    lookup.controller = null;
+    lookup.records = [];
+    lookup.state = "idle";
+    if (item !== undefined) {
+      lookup.selected = item;
+      byId("check-query").value = item ? item.query.slice(0, 160) : "";
+      renderLookup();
+    } else {
+      renderLookupStatus();
+    }
+  }
+
+  // WordPress titles contain entities. Keep them plain text throughout, including on errors.
+  function tfcRecord(row) {
+    if (!row || typeof row.link !== "string" || !row.title || typeof row.title.rendered !== "string") return null;
+    let url;
+    try {
+      url = new URL(row.link);
+    } catch (_err) {
+      return null;
+    }
+    if (url.origin !== tfcOrigin || url.username || url.password || !/^\/fact-check-reports\/[^/]+\/?$/.test(url.pathname)) return null;
+    const title = row.title.rendered.slice(0, 600).replace(/<[^>]*>/g, "").replace(
+      /&(#x[\da-f]+|#\d+|amp|quot|lt|gt|apos|nbsp);/gi, function (match, entity) {
+        if (!entity.startsWith("#")) return { amp: "&", quot: '"', lt: "<", gt: ">", apos: "'", nbsp: " " }[entity.toLowerCase()];
+        const code = Number(entity.slice(1).replace(/^x/i, "0x"));
+        return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+      }).trim();
+    if (!title) return null;
+    const prefix = "fact-check-report-classification-";
+    const tag = Array.isArray(row.class_list) && row.class_list.find(value => typeof value === "string" && value.startsWith(prefix));
+    const date = typeof row.date === "string" && /^\d{4}-\d\d-\d\dT/.test(row.date) ? row.date.slice(0, 10) : "";
+    return { url: url.origin + url.pathname, title, date, label: tag && tfcLabels.get(tag.slice(prefix.length)) };
+  }
+
+  async function readTfc(response) {
+    if (!response.ok || !response.body) throw new Error("Search unavailable");
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let size = 0;
+    let text = "";
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.length;
+      if (size > 256 * 1024) {
+        await reader.cancel();
+        throw new Error("Oversize search response");
+      }
+      text += decoder.decode(part.value, { stream: true });
+    }
+    const rows = JSON.parse(text + decoder.decode());
+    if (!Array.isArray(rows)) throw new Error("Invalid search response");
+    const records = rows.slice(0, 5).map(tfcRecord).filter(Boolean);
+    if (rows.length && !records.length) throw new Error("Unusable search results");
+    return records;
+  }
+
+  async function searchTfc() {
+    const query = byId("check-query").value.trim();
+    if (!query || lookup.controller) return;
+    const url = new URL("/wp-json/wp/v2/fact-check-reports", tfcOrigin);
+    url.search = new URLSearchParams({ search: query, per_page: "5", _fields: "date,link,title,class_list" });
+    const controller = new AbortController();
+    lookup.controller = controller;
+    lookup.state = "wait";
+    lookup.records = [];
+    renderLookupStatus();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const response = await fetch(url, {
+        credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
+        signal: controller.signal
+      });
+      const records = await readTfc(response);
+      if (lookup.controller !== controller) return;
+      lookup.records = records;
+      lookup.state = records.length ? "results" : "empty";
+    } catch (_err) {
+      if (lookup.controller === controller) lookup.state = "failed";
+    } finally {
+      clearTimeout(timer);
+      if (lookup.controller === controller) {
+        lookup.controller = null;
+        renderLookupStatus();
+      }
+    }
+  }
+
+  function setupLookup() {
+    const input = byId("check-query");
+    input.addEventListener("input", () => resetLookup());
+    byId("check-tfc").addEventListener("click", searchTfc);
+    function external(id, destination) {
+      byId(id).addEventListener("click", function () {
+        const query = input.value.trim();
+        if (query) window.open(destination(encodeURIComponent(query)), "_blank", "noopener,noreferrer");
+      });
+    }
+    external("check-google", q => "https://toolbox.google.com/factcheck/explorer/search/" + q + "?hl=" + currentLang);
+    external("check-cofacts", q => "https://cofacts.tw/search?type=messages&q=" + q);
+    external("check-fallback", q => tfcOrigin + "/?s=" + q);
+  }
+
   function renderTryResult() {
+    renderLookup();
+    byId("try-iframe").hidden = !tryState.result;
     const wrap = byId("try-result");
     const result = tryState.result;
     if (!result) {
@@ -884,6 +1071,11 @@
     badge.textContent = formatBadgeText(score.value, score.band);
     byId("try-result-findings").textContent = formatFindings(findings.length);
 
+    const checks = (report.stages || []).filter(stage => stage.name.startsWith("pptx."));
+    byId("check-scope").textContent = t("check.scope", {
+      ran: checks.filter(stage => stage.status === "RAN").length,
+      skipped: checks.filter(stage => stage.status === "SKIPPED").length
+    });
     const notices = Array.isArray(report.notices) ? report.notices : [];
     byId("try-notices").replaceChildren(...notices.map((text) => el("li", null, text)));
     byId("try-coverage").hidden = notices.length === 0;
@@ -922,7 +1114,7 @@
       link.download = downloadName(fileName, item.suffix);
     }
     byId("try-iframe").srcdoc = result.html;
-    tryState.result = { fileName: fileName, report: result.report };
+    tryState.result = { fileName: fileName, report: result.report, suggestions: result.suggestions || [] };
     renderTryResult();
   }
 
@@ -933,6 +1125,7 @@
     tryState.statusKey = null;
     tryState.error = null;
     tryState.result = null;
+    resetLookup(null);
     revokeBlobUrls();
     for (const item of DOWNLOADS) {
       byId(item.id).removeAttribute("href");
@@ -1010,6 +1203,7 @@
   }
 
   function setupTrySection() {
+    setupLookup();
     const input = byId("try-file-input");
     const dropzone = byId("try-dropzone");
 

@@ -26,6 +26,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from playwright.sync_api import (
@@ -34,6 +35,7 @@ from playwright.sync_api import (
     ConsoleMessage,
     Page,
     Request,
+    Route,
     expect,
     sync_playwright,
 )
@@ -377,6 +379,26 @@ def test_in_browser_audit_matches_the_native_facade(
         expect(page.locator("#try-coverage-heading")).to_have_text("檢驗範圍與限制")
         assert_fits(page)
 
+        # A consistent report still offers local leads. Selecting one never sends anything.
+        page.locator("#try-reset").click()
+        statement = "The city government announced a subsidy for 900 people."
+        page.locator("#try-file-input").set_input_files(
+            {
+                "name": "city.pdf",
+                "mimeType": "application/pdf",
+                "buffer": text_pdf([["Annual report"], ["Summary", statement]]),
+            }
+        )
+        expect(page.locator("#try-findings-empty")).to_be_visible(timeout=30_000)
+        choice = page.locator("#check-choices button")
+        expect(choice).to_contain_text("第 2 頁")
+        expect(choice).to_contain_text(statement)
+        choice.click()
+        expect(page.locator("#check-tfc")).to_be_enabled()
+        assert page.locator("#check-query").input_value()
+        expect(page.locator("#check-status")).to_contain_text("尚未查詢")
+        assert_fits(page)
+
         # A partly readable PDF needs a coverage warning, even when nothing was flagged.
         page.locator("#try-reset").click()
         page.locator("#try-file-input").set_input_files(
@@ -388,6 +410,8 @@ def test_in_browser_audit_matches_the_native_facade(
         )
         expect(page.locator("#try-findings-empty")).to_be_visible(timeout=30_000)
         expect(page.locator("#try-result-badge")).to_have_text("證據不足")
+        expect(page.locator("#check-query")).to_have_value("")
+        expect(page.locator("#check-choices button")).to_have_count(0)
         expect(page.locator("#try-coverage")).to_be_visible()
         expect(page.locator("#try-notices")).to_contain_text("OCR")
 
@@ -428,3 +452,62 @@ def assert_deck_report(page: Page, path: Path) -> None:
     assert download.value.suggested_filename == f"{path.stem}-hulan-report.json"
     for key in ("target", "title", "score", "findings", "labels", "notices"):
         assert browser_report[key] == native[key], key
+
+
+def test_manual_fact_check_search_requires_click_and_limits_results(
+    visit: Callable[..., Visit], base_url: str
+) -> None:
+    seen = visit(base_url, 390, 844)
+    page = seen.page
+    page.locator("#lang-toggle").click()
+    tfc = "https://tfc-taiwan.org.tw"
+    requests: list[Request] = []
+
+    def search(route: Route) -> None:
+        requests.append(route.request)
+        rows: object = [
+            {
+                "title": {"rendered": "霧港補助 &amp; 申請資格"},
+                "link": tfc + "/fact-check-reports/fog/?tracking=text",
+                "class_list": ["fact-check-report-classification-incorrect"],
+                "date": "2026-10-03T12:00:00",
+            },
+            {
+                "title": {"rendered": "Invalid"},
+                "link": "https://bad.example/fact-check-reports/invalid/",
+            },
+            {"title": {"rendered": "Invalid"}, "link": "javascript:void(0)"},
+        ]
+        if len(requests) == 2:
+            rows = []
+        if len(requests) == 3:
+            rows = {"error": "private response"}
+        route.fulfill(json=rows, headers={"access-control-allow-origin": "*"})
+
+    page.route(tfc + "/**", search)
+    field = page.locator("#check-query")
+    submit = page.locator("#check-tfc")
+    expect(submit).to_be_disabled()
+    field.fill("霧港 補助")
+    assert not requests
+    submit.click()
+    expect(page.locator("#check-records li")).to_have_count(1)
+    expect(page.locator("#check-records a")).to_have_attribute(
+        "href", tfc + "/fact-check-reports/fog/"
+    )
+    expect(page.locator("#check-records a")).to_have_text("霧港補助 & 申請資格")
+    expect(page.locator("#check-records")).to_contain_text("2026-10-03 · 錯誤")
+    assert "referer" not in requests[0].headers
+    assert parse_qs(urlsplit(requests[0].url).query)["search"] == ["霧港 補助"]
+    assert_fits(page)
+    field.fill("虛構城市")
+    expect(page.locator("#check-records li")).to_have_count(0)
+    submit.click()
+    expect(page.locator("#check-status")).to_contain_text("沒有找到")
+    submit.click()
+    expect(page.locator("#check-status")).to_contain_text("無法取得")
+    expect(page.locator("#check-fallback")).to_be_visible()
+    page.locator("#lang-toggle").click()
+    expect(page.locator("#check-status")).to_contain_text("unavailable")
+    assert len(requests) == 3
+    assert seen.problems == []

@@ -120,15 +120,17 @@
       const fraction = typeof message.fraction === "number" ? message.fraction : null;
       entry.onProgress({ stage: coarseStage(message.stage), fraction: fraction });
     } else if (message.type === "result") {
-      let report;
+      let report, suggestions;
       try {
         report = JSON.parse(message.json);
+        suggestions = JSON.parse(message.suggestions || "[]");
       } catch (_err) {
         settle(message.id, failure("internal", "the report JSON could not be parsed"));
         return;
       }
       settle(message.id, null, {
         report: report,
+        suggestions: suggestions,
         html: message.html,
         json: message.json,
         markdown: message.markdown

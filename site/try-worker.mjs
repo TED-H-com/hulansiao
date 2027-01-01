@@ -81,7 +81,7 @@ function audit(checker, request, progress) {
     });
     const out = result.toJs({ dict_converter: Object.fromEntries });
     if (out.status === "ok") {
-      post({ type: "result", id: request.id, json: out.json, html: out.html, markdown: out.markdown });
+      post({ type: "result", id: request.id, json: out.json, suggestions: out.suggestions, html: out.html, markdown: out.markdown });
     } else {
       const hint = out.hint ? " " + out.hint : "";
       post({ type: "error", id: request.id, code: out.code, message: out.message + hint });

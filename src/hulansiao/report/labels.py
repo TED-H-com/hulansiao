@@ -6,7 +6,10 @@ from typing import Final
 
 from hulansiao.core.models import ScoreBand, Severity, Verdict
 
-NO_FINDINGS: Final = "No issues were flagged. Review the notices to see which checks could run."
+NO_FINDINGS: Final = (
+    "These checks produced no findings. The claims remain unverified. "
+    "Review the notices for coverage and limitations."
+)
 
 BAND_LABELS: Final[dict[ScoreBand, tuple[str, str]]] = {
     ScoreBand.INSUFFICIENT: ("Insufficient evidence", "證據不足"),

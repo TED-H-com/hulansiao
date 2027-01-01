@@ -5,7 +5,7 @@
   <!-- Everything comes from this site. 'wasm-unsafe-eval' lets Pyodide compile WebAssembly in
        browsers that apply this policy to the checker's worker; inline styles and data: images
        are what the report preview needs, because its srcdoc frame inherits this policy. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' https://tfc-taiwan.org.tw/wp-json/wp/v2/fact-check-reports; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>唬爛洨 hulansiao — Open-source bullshit, hype &amp; forensics auditor</title>
   <meta name="description" content="Open-source universal bullshit, hype &amp; forensics auditor for pitch decks, guru posts, repositories, papers and news articles.">
@@ -281,7 +281,7 @@
       <div class="container">
         <div class="section-header">
           <h2 id="try-heading" class="section-title" data-i18n="try.title">Try it in your browser</h2>
-          <p class="section-lead" data-i18n="try.lead">Check a PowerPoint or PDF pitch deck in this tab. The file stays in your browser. For PDFs, the checker reads selectable text. Use the original PowerPoint to check speaker notes and embedded workbooks.</p>
+          <p class="section-lead" data-i18n="try.lead">Check a PPTX or PDF report locally. The file stays in this tab. Only selectable PDF text is checked. You can also look up keywords below without a file.</p>
           <p id="try-size" class="section-lead try-size" data-i18n="try.size" hidden>The first check downloads the Python runtime, its packages and hulansiao, so it takes a moment; later checks in this tab reuse them.</p>
         </div>
 
@@ -296,7 +296,7 @@
               <line x1="12" y1="18" x2="12" y2="12"/>
               <polyline points="9 15 12 12 15 15"/>
             </svg>
-            <span class="dropzone-title" data-i18n="try.dropTitle">Drop a PPTX or PDF deck here, or click to choose</span>
+            <span class="dropzone-title" data-i18n="try.dropTitle">Drop a PPTX or PDF report here, or click to choose</span>
             <span class="dropzone-hint"><span data-i18n="try.dropHint">For scanned pages, run OCR first.</span> <span id="try-limit" data-i18n="try.limit" hidden>Up to the size limit of the checker.</span></span>
           </label>
         </div>
@@ -324,13 +324,14 @@
 
           <section id="try-coverage" class="neutral-notice" aria-labelledby="try-coverage-heading" hidden>
             <h3 id="try-coverage-heading" data-i18n="try.coverage">Coverage and limitations</h3>
+            <p id="check-scope"></p>
             <ul id="try-notices"></ul>
           </section>
 
           <div class="card try-findings-card">
             <h3 id="try-findings-heading" class="try-findings-heading" data-i18n="try.findingsTitle">Findings</h3>
             <ol id="try-findings" class="finding-list" aria-labelledby="try-findings-heading"></ol>
-            <p id="try-findings-empty" class="try-findings-empty" data-i18n="try.noFindings" hidden>No issues were flagged in the content the checker could read. Review the coverage notes above for missing text or unsupported content.</p>
+            <p id="try-findings-empty" class="try-findings-empty" data-i18n="try.noFindings" hidden>The local rules found no reportable discrepancy. Claims in this document still need independent verification. Start with a statement below.</p>
             <div class="try-downloads">
               <span class="try-downloads-label" data-i18n="try.downloadLabel">Download the report:</span>
               <a id="try-download-html" class="btn btn-primary" data-i18n="try.downloadHtml">HTML</a>
@@ -339,8 +340,27 @@
             </div>
           </div>
 
-          <iframe id="try-iframe" class="report-frame" sandbox="" referrerpolicy="no-referrer" title="Audit report preview" data-i18n-attr="title:try.iframeTitle"></iframe>
         </div>
+
+        <section id="check-panel" class="card check-panel" aria-labelledby="check-title">
+          <h3 id="check-title" data-i18n="check.title">Look up a claim</h3>
+          <p id="check-guide" hidden></p>
+          <div id="check-choices"></div>
+          <label for="check-query" data-i18n="check.label">Keywords to send</label>
+          <input id="check-query" type="search" maxlength="160" autocomplete="off" spellcheck="false" aria-describedby="check-privacy" data-i18n-attr="placeholder:check.placeholder">
+          <p id="check-privacy" data-i18n="check.privacy">Review the text first. Clicking a search sends only the keywords above to that site. Open vTaiwan and paste text yourself. Searches do not change the local score or downloads.</p>
+          <div class="try-result-actions">
+            <button type="button" id="check-tfc" class="btn btn-primary" data-i18n="check.tfc" disabled>Search TFC</button>
+            <button type="button" id="check-google" class="btn btn-secondary" data-i18n="check.google" disabled>Google Fact Check Explorer ↗</button>
+            <button type="button" id="check-cofacts" class="btn btn-secondary" data-i18n="check.cofacts" disabled>Cofacts search ↗</button>
+            <a class="btn btn-secondary" href="https://check.vtaiwan.tw/" target="_blank" rel="noopener noreferrer" data-i18n="check.vtaiwan">Open vTaiwan ↗</a>
+          </div>
+          <p id="check-status" role="status"></p>
+          <ol id="check-records"></ol>
+          <button type="button" id="check-fallback" class="btn btn-secondary" data-i18n="check.fallback" hidden>Search on the TFC website ↗</button>
+        </section>
+
+        <iframe id="try-iframe" hidden class="report-frame" sandbox="" referrerpolicy="no-referrer" title="Audit report preview" data-i18n-attr="title:try.iframeTitle"></iframe>
       </div>
     </section>
 
