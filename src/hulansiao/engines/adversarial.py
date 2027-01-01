@@ -910,25 +910,26 @@ def _take(run: _Run, item: Mapping[str, object], model: str, request: int) -> No
     if located is None:
         run.dropped["quote not found verbatim in the material"] += 1
         return
-    if claimed_doc != located.document.doc_id:
-        run.misplaced_quote = True
+    misplaced = claimed_doc != located.document.doc_id
     who = f"{run.llm.provider} {model}, {run.persona.name}"
-    if kind == "challenge":
-        _challenge(run, item, located, explanation, who)
-        return
     verdict = next(
         (v for v in VERDICTS if v.value == _text(item, "verdict")), Verdict.UNVERIFIED_BOAST
     )
-    evidence: list[EvidenceAnchor] = [anchor_for(located, run.parts)]
     counter: Located | None = None
     if verdict is Verdict.INTERNAL_CONTRADICTION:
         counter = run.corpus.locate(_text(item, "counter_quote"), _text(item, "counter_doc_id"))
         if counter is None or located.overlaps(counter):
             run.dropped["contradiction without a verbatim counter-quote"] += 1
             return
-        if _text(item, "counter_doc_id") != counter.document.doc_id:
-            run.misplaced_quote = True
-        evidence.append(anchor_for(counter, run.parts))
+        misplaced |= _text(item, "counter_doc_id") != counter.document.doc_id
+    run.misplaced_quote |= misplaced
+    cited = (located, counter) if counter is not None else (located,)
+    if kind == "challenge":
+        # A challenge is a notice even if the review fails. Never display one
+        # based on a passage found only in a different document.
+        if not misplaced:
+            _challenge(run, item, cited, explanation, who)
+        return
     if covered(located.quote, run.quoted):
         run.dropped["already covered by a deterministic finding"] += 1
         return
@@ -954,6 +955,7 @@ def _take(run: _Run, item: Mapping[str, object], model: str, request: int) -> No
     if counter is not None:
         trace["counter_doc_id"] = counter.document.doc_id
     note = _REVIEW_NOTE.format(who=who)
+    evidence = [anchor_for(passage, run.parts) for passage in cited]
     finding = make_finding(
         engine=run.engine,
         detector=f"llm.{run.persona.name}",
@@ -974,7 +976,7 @@ def _take(run: _Run, item: Mapping[str, object], model: str, request: int) -> No
 
 
 def _challenge(
-    run: _Run, item: Mapping[str, object], located: Located, explanation: str, who: str
+    run: _Run, item: Mapping[str, object], cited: tuple[Located, ...], explanation: str, who: str
 ) -> None:
     target = _text(item, "target_finding_id")
     finding = next((f for f in run.existing if f.id == target), None)
@@ -985,10 +987,12 @@ def _challenge(
         run.dropped["repeat of another LLM item"] += 1
         return
     reason = truncate(explanation, 400) if explanation else "No reason was given."
+    references = " and ".join(
+        f'{passage.document.doc_id}: "{truncate(passage.quote, 200)}"' for passage in cited
+    )
     run.challenges[finding.id] = (
         f"LLM review ({who}) questions finding {finding.id} ({truncate(finding.title, 80)}): "
-        f"{reason} It cites {located.document.doc_id}: "
-        f'"{truncate(located.quote, 200)}". The deterministic finding stands; a '
+        f"{reason} It cites {references}. The deterministic finding stands; a "
         "human reviewer should check it."
     )
 

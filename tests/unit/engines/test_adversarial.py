@@ -446,6 +446,39 @@ def test_challenges_of_deterministic_findings_become_notices(tmp_path: Path) -> 
     assert "repeat of another LLM item (1)" in outcome.notices[-1]
 
 
+@pytest.mark.parametrize(
+    ("counter_doc", "counter_quote", "valid"),
+    [
+        ("slide-2", GROWTH, True),
+        ("slide-2", "the date was never given", False),
+        ("notes-2", "March to April", False),
+        ("comments", GROWTH, False),
+    ],
+)
+def test_challenge_requires_two_located_passages_for_a_contradiction(
+    tmp_path: Path, counter_doc: str, counter_quote: str, valid: bool
+) -> None:
+    existing = deterministic(LEADING)
+    challenge = item(
+        WINDOW,
+        "notes-2",
+        kind="challenge",
+        target_finding_id=existing.id,
+        verdict="INTERNAL_CONTRADICTION",
+        counter_doc_id=counter_doc,
+        counter_quote=counter_quote,
+    )
+    outcome = run(tmp_path, FakeLLM([answer(challenge)]), findings=(existing,))
+    assert outcome.complete is valid
+    assert not outcome.findings
+    notices = [notice for notice in outcome.notices if existing.id in notice]
+    if valid:
+        (notice,) = notices
+        assert f'It cites notes-2: "{WINDOW}" and slide-2: "{GROWTH}".' in notice
+    else:
+        assert not notices
+
+
 def test_answers_that_are_not_json_or_cut_off_are_counted(tmp_path: Path) -> None:
     cut = LLMResponse(
         text='{"issues": [{"quote": "grew', provider="fake", model="m", finish_reason="length"
