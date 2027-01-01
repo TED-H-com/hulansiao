@@ -392,6 +392,32 @@ class StageRecord(Frozen):
     keyed_review: bool = False
 
 
+class ClaimSource(Frozen):
+    """A provider's rating of a related statement. Never a verdict on this document."""
+
+    document: str
+    start: int = Field(ge=0)
+    rating: str
+    source: ExternalSourceAnchor
+
+
+ClaimStatus = Literal["discrepancy", "arithmetic_match", "value_match", "review", "unresolved"]
+
+
+class ClaimEntry(Frozen):
+    passage: TextSpanAnchor
+    status: ClaimStatus
+    finding_ids: tuple[str, ...] = ()
+    sources: tuple[ClaimSource, ...] = ()
+
+
+class ClaimInventory(Frozen):
+    entries: tuple[ClaimEntry, ...] = ()
+    pages_total: int | None = Field(default=None, ge=0)
+    pages_readable: int | None = Field(default=None, ge=0)
+    truncated: bool = False
+
+
 class ReviewStatus(StrEnum):
     PRELIMINARY = "PRELIMINARY"
     DOUBLE_REVIEWED = "DOUBLE_REVIEWED"
@@ -435,6 +461,7 @@ class AuditReport(Frozen):
     labels: tuple[ReportLabel, ...] = ()
     stages: tuple[StageRecord, ...] = ()
     review_status: ReviewStatus = ReviewStatus.PRELIMINARY
+    inventory: ClaimInventory = ClaimInventory()
     media: tuple[MediaItem, ...] = ()
     notices: tuple[str, ...] = ()
 
@@ -451,6 +478,8 @@ class AuditReport(Frozen):
         ids = [f.id for f in items]
         if len(ids) != len(set(ids)):
             raise ValueError("finding ids must be unique within a report")
+        if {key for entry in self.inventory.entries for key in entry.finding_ids}.difference(ids):
+            raise ValueError("inventory links must resolve to a finding or arithmetic check")
         media_ids = {m.id for m in self.media}
         for finding in items:
             for anchor in finding.evidence:

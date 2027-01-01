@@ -127,6 +127,8 @@ def test_report_opt_in_bounded_private_and_unscored(tmp_path: Path) -> None:
     for obj in (settings, service, EngineContext(tmp_path, options=options), report, fetcher.calls):
         assert "private-google-value" not in repr(obj)
         assert "private-cofacts-value" not in repr(obj)
+    assert any(c.sources for c in report.inventory.entries)
+    assert not any(c.sources for c in baseline.inventory.entries)
     notes = "\n".join(report.notices)
     assert "slide-1" in notes
     assert SUBSIDY in notes
@@ -147,3 +149,31 @@ def test_news_google_alone_does_not_change_score() -> None:
     report = service.audit(str(FIXTURE))
     assert any("Google Fact Check Tools" in n and "unscored" in n for n in report.notices)
     assert report.score == AuditService(clock=AUDIT_CLOCK).audit(str(FIXTURE)).score
+
+
+def test_inventory_keeps_each_location_and_excludes_private_and_hidden_text(tmp_path: Path) -> None:
+    claim = "12 of 50 participants (60%)"
+    correct = "12 of 50 participants (24%)"
+    target = tmp_path / "survey.pptx"
+    target.write_bytes(
+        build_deck(
+            [
+                SlideSpec("Survey", body=claim),
+                SlideSpec("Survey", body=correct),
+                SlideSpec("Update", body="The city government announced a subsidy for 900 people."),
+                SlideSpec(
+                    "Private",
+                    body="The government reached 80 people. root@private.example",
+                    hidden=True,
+                ),
+            ]
+        )
+    )
+    report = AuditService(clock=AUDIT_CLOCK).audit(str(target))
+    inv = report.inventory
+    assert (inv.pages_readable, inv.pages_total) == (3, 4)
+    assert [c.status for c in inv.entries] == ["discrepancy", "arithmetic_match", "unresolved"]
+    assert inv.entries[0].passage.quote == claim
+    assert inv.entries[1].finding_ids == (report.verifications[0].id,)
+    assert not inv.entries[2].finding_ids
+    assert not inv.truncated

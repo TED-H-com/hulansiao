@@ -351,6 +351,7 @@ def material(deck: Deck, facts: FactTable, *, pdf: PdfDeck | None = None) -> Aud
         )
     return AuditMaterial(
         persona="vc_due_diligence",
+        page_count=pdf.source.page_count if pdf else len(deck.slides),
         documents=tuple(documents),
         focus=(
             "Compare figures, measurement windows and benchmarks in the visible PDF text."

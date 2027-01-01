@@ -47,7 +47,7 @@ from hulansiao.engines.news_forensics.evidence import body_anchor, headline_anch
 from hulansiao.engines.news_forensics.factcheck import factcheck_findings, select_claims
 from hulansiao.engines.news_forensics.facts import body_figures, headline_figures
 from hulansiao.engines.news_forensics.headline import headline_findings
-from hulansiao.engines.news_forensics.lookups import lookups
+from hulansiao.engines.news_forensics.lookups import claim_sources, lookups
 from hulansiao.engines.news_forensics.similarity import match_score
 from hulansiao.engines.proportions import ProportionSource, proportion_findings
 
@@ -177,6 +177,7 @@ class NewsEngine:
         ctx.step("news.done", counted(len(findings), "finding"), 1.0)
         return EngineResult(
             title=article.headline or target.display_name,
+            sources=claim_sources(external),
             findings=dedupe(findings),
             notices=tuple(dict.fromkeys(notices)),
             stages=tuple(stages),

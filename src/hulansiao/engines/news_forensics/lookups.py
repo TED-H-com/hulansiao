@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from hulansiao.core.models import ImpactTier, StageRecord, StageStatus
+from hulansiao.core.models import ClaimSource, ImpactTier, StageRecord, StageStatus
 from hulansiao.core.options import GOOGLE_FACTCHECK_API_KEY, service_url
 from hulansiao.core.text import truncate
 from hulansiao.engines.base import EngineContext, EngineResult
@@ -34,6 +34,15 @@ def lookups(ctx: EngineContext, claims: list[CheckClaim]) -> LookupOutcome:
                 seen.add(key)
                 merged.hits.append(hit)
     return merged
+
+
+def claim_sources(outcome: LookupOutcome) -> tuple[ClaimSource, ...]:
+    return tuple(
+        ClaimSource(
+            document=h.claim.document, start=h.claim.start, rating=h.rating, source=h.anchor
+        )
+        for h in outcome.hits
+    )
 
 
 def check_report(ctx: EngineContext, result: EngineResult) -> EngineResult:
@@ -82,6 +91,7 @@ def check_report(ctx: EngineContext, result: EngineResult) -> EngineResult:
     )
     return replace(
         result,
+        sources=claim_sources(outcome),
         notices=tuple(dict.fromkeys([*result.notices, *notices])),
         stages=(*result.stages, *stages),
     )

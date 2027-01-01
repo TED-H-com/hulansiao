@@ -26,7 +26,7 @@ from hulansiao.core.ports import Clock, NullProgress, ProgressEvent, ProgressSin
 from hulansiao.core.router import LocatorKind, Target
 from hulansiao.core.text import counted
 from hulansiao.engines.base import EngineContext
-from hulansiao.engines.claim_queries import Suggestion, suggestions
+from hulansiao.engines.claim_queries import Suggestion, inventory, suggestions
 from hulansiao.engines.pptx_forensics import PptxEngine
 from hulansiao.report.html import render_html
 from hulansiao.report.markdown import render_markdown
@@ -124,6 +124,7 @@ def _audit(
         engine=EngineId.PPTX,
         title=result.title,
         findings=result.findings,
+        inventory=inventory(result, result.findings),
         labels=result.labels,
         verifications=result.verifications,
         started_at=started,

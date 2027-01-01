@@ -12,9 +12,19 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from typing import Final
 
+from hulansiao.core.models import (
+    Basis,
+    ClaimEntry,
+    ClaimInventory,
+    ClaimStatus,
+    Finding,
+    SlideAnchor,
+    TextSpanAnchor,
+    Verdict,
+)
 from hulansiao.core.numbers import normalize_width
 from hulansiao.core.text import fold, split_sentences
-from hulansiao.engines.base import AuditDocument, AuditMaterial
+from hulansiao.engines.base import AuditDocument, AuditMaterial, EngineResult
 
 CHECK_CUES: Final = re.compile(
     r"政府|市府|縣府|政院|部會|衛福部|補助|補貼|津貼|發放|免費|政策|新制|規定|法案|禁止|罰款|"
@@ -88,17 +98,18 @@ def _page(doc: AuditDocument, offset: int) -> int | None:
     return None
 
 
-def suggestions(material: AuditMaterial | None, limit: int = 8) -> list[Suggestion]:
-    """Prefer explicit claims and numbers. Preserve verbatim text and original offsets."""
-    if not material or limit <= 0:
-        return []
+def _ranked(material: AuditMaterial, *, for_search: bool) -> list[tuple[int, int, Suggestion]]:
     ranked: list[tuple[int, int, Suggestion]] = []
     seen: set[str] = set()
     left = _MAX_CHARS
     for doc in material.documents:
         if left <= 0:
             break
-        if doc.hidden or not doc.quotable or not _SOURCE.fullmatch(doc.doc_id):
+        if (
+            doc.hidden
+            or not doc.quotable
+            or not (_SOURCE.fullmatch(doc.doc_id) or (not for_search and doc.doc_id == "headline"))
+        ):
             continue
         text = doc.text[:left]
         left -= len(text)
@@ -107,22 +118,43 @@ def suggestions(material: AuditMaterial | None, limit: int = 8) -> list[Suggesti
                 break
             for sentence in split_sentences(line.group()):
                 raw = sentence.text
-                if not 10 <= len(raw) <= 300 or _PRIVATE.search(raw):
+                if not (10 if for_search else 4) <= len(raw) <= 300 or _PRIVATE.search(raw):
                     continue
                 plain = normalize_width(raw)
+                if not for_search and not re.search(r"\d", plain) and (
+                    len(plain) < 10 or re.fullmatch(r"[A-Za-z -]{1,22}", plain)
+                ):
+                    continue
                 rank = 2 * bool(CHECK_CUES.search(plain)) + bool(_MEASURE.search(plain))
-                if not rank:
+                if not rank and (
+                    for_search
+                    or not re.search(
+                        r"\d[\d,.]*\s*(?:名|個|份|本|組|箱|臺|台|筆|戶|間|所|項|套|張|位|人次)"
+                        r"|營收|銷量|金額|員工|平均|每件|合計|總計|revenue|sales|profit"
+                        r"|total|average|\d+ of \d+",
+                        plain,
+                        re.IGNORECASE,
+                    )
+                ):
                     continue
                 key = fold(plain)
-                if key in seen:
+                if for_search and key in seen:
                     continue
                 seen.add(key)
-                query = keywords(plain)
-                if not query:
+                query = keywords(plain) if for_search else ""
+                if for_search and not query:
                     continue
                 start = line.start() + sentence.start
                 item = Suggestion(doc.doc_id, start, raw, query, _page(doc, start))
                 ranked.append((-rank, len(ranked), item))
+    return ranked
+
+
+def suggestions(material: AuditMaterial | None, limit: int = 8) -> list[Suggestion]:
+    """External search stays opt-in, deduplicated and stricter than local inventory."""
+    if not material or limit <= 0:
+        return []
+    ranked = _ranked(material, for_search=True)
     chosen: list[Suggestion] = []
     counts: dict[tuple[str, int | None], int] = {}
     for _, _, item in sorted(ranked, key=lambda x: (x[0], x[1])):
@@ -134,3 +166,90 @@ def suggestions(material: AuditMaterial | None, limit: int = 8) -> list[Suggesti
         if len(chosen) == limit:
             break
     return chosen
+
+
+def _matches(item: Suggestion, finding: Finding) -> bool:
+    for anchor in finding.evidence:
+        if isinstance(anchor, SlideAnchor):
+            if item.document != f"slide-{anchor.slide_index}" or "/slides/" not in anchor.part:
+                continue
+        elif isinstance(anchor, TextSpanAnchor):
+            if item.document != anchor.document and (
+                not anchor.page or item.document != f"page-{anchor.page}"
+            ):
+                continue
+            if item.page is not None and anchor.page is not None and item.page != anchor.page:
+                continue
+            if item.start >= anchor.end or anchor.start >= item.start + len(item.text):
+                continue
+        else:
+            continue
+        quote = anchor.quote.strip()
+        if quote and (quote in item.text or item.text in quote):
+            return True
+    return False
+
+
+def _status(items: list[Finding]) -> ClaimStatus:
+    if any(
+        f.basis is not Basis.PROBABILISTIC
+        and f.verdict
+        in {
+            Verdict.INTERNAL_CONTRADICTION,
+            Verdict.CONTRADICTED_BY_SOURCE,
+            Verdict.FABRICATED_OR_ANACHRONISM,
+        }
+        for f in items
+    ):
+        return "discrepancy"
+    if any(f.verdict is not Verdict.VERIFIED for f in items):
+        return "review"
+    if items and all(f.trace.get("operation") == "cross_page" for f in items):
+        return "value_match"
+    return "arithmetic_match" if items else "unresolved"
+
+
+def inventory(result: EngineResult, findings: tuple[Finding, ...]) -> ClaimInventory:
+    """Local leads with exact source offsets. No extra lookups, no contribution to scoring."""
+    material = result.material
+    if material is None:
+        return ClaimInventory()
+    ranked = _ranked(material, for_search=False)
+    maximum = 256
+    entries = []
+    checks = (*findings, *result.verifications)
+    for _, _, item in ranked[:maximum]:
+        linked = [f for f in checks if _matches(item, f)]
+        passage = TextSpanAnchor(
+            document=item.document,
+            start=item.start,
+            end=item.start + len(item.text),
+            quote=item.text,
+            page=item.page,
+        )
+        entries.append(
+            ClaimEntry(
+                passage=passage,
+                status=_status(linked),
+                finding_ids=tuple(f.id for f in linked),
+                sources=tuple(
+                    source
+                    for source in result.sources
+                    if source.document == item.document
+                    and passage.start <= source.start < passage.end
+                ),
+            )
+        )
+    visible = [
+        doc
+        for doc in material.documents
+        if not doc.hidden
+        and doc.quotable
+        and (_SOURCE.fullmatch(doc.doc_id) or doc.doc_id == "headline")
+    ]
+    return ClaimInventory(
+        entries=tuple(entries),
+        pages_total=material.page_count,
+        pages_readable=len(visible) if material.page_count is not None else None,
+        truncated=len(ranked) > maximum or sum(len(doc.text) for doc in visible) > _MAX_CHARS,
+    )

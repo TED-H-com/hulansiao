@@ -20,6 +20,7 @@ from hulansiao.core.limits import DEFAULT_LIMITS, Limits
 from hulansiao.core.models import (
     Basis,
     Claim,
+    ClaimSource,
     EngineId,
     EvidenceAnchor,
     Finding,
@@ -89,6 +90,7 @@ class AuditMaterial:
     documents: tuple[AuditDocument, ...]
     media: tuple[MediaItem, ...] = ()
     focus: str = ""
+    page_count: int | None = None
 
 
 @dataclass(frozen=True)
@@ -104,6 +106,7 @@ class EngineResult:
     material: AuditMaterial | None = None
     review_skip_reason: str = ""
     verifications: tuple[Finding, ...] = ()
+    sources: tuple[ClaimSource, ...] = ()
 
 
 class Engine(Protocol):

@@ -69,6 +69,7 @@ from hulansiao.engines.base import (
     dedupe,
     read_target_bytes,
 )
+from hulansiao.engines.claim_queries import inventory
 from hulansiao.net.deadline import attempt_deadline
 from hulansiao.service.byok import OwnKeyLLM
 
@@ -301,11 +302,13 @@ class AuditService:
             raise
         finally:
             deadline.stop()
+        findings = dedupe([*result.findings, *second.findings])
         report = assemble_report(
             target=target,
             engine=ENGINE_FOR_KIND[target.kind],
             title=result.title,
-            findings=dedupe([*result.findings, *second.findings]),
+            findings=findings,
+            inventory=inventory(result, findings),
             labels=result.labels,
             verifications=result.verifications,
             started_at=started_at,

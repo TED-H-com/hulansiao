@@ -10,6 +10,7 @@ from hulansiao.core.ids import report_id
 from hulansiao.core.models import (
     AuditReport,
     Basis,
+    ClaimInventory,
     EngineId,
     Finding,
     MediaItem,
@@ -49,6 +50,7 @@ def assemble_report(
     finished_at: datetime,
     verifications: Sequence[Finding] = (),
     stages: Sequence[StageRecord] = (),
+    inventory: ClaimInventory | None = None,
     media: Sequence[MediaItem] = (),
     notices: Sequence[str] = (),
     sha256: str | None = None,
@@ -90,6 +92,7 @@ def assemble_report(
         labels=tuple(label_list),
         stages=tuple(stages),
         review_status=review_status(tuple(stages)),
+        inventory=inventory or ClaimInventory(),
         media=tuple(media),
         notices=tuple(dict.fromkeys(notices)),
     )
