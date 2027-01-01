@@ -214,13 +214,18 @@ class PptxEngine:
             position += 1
             ctx.step(stage, message, 0.2 + 0.75 * position / total)
             tick = time.perf_counter()
-            found = dedupe(detector(deck, facts))
+            if detector is cross_slide_findings:
+                found = dedupe(
+                    cross_slide_findings(deck, facts, include_verified=True, notices=cutoffs)
+                )
+            else:
+                found = dedupe(detector(deck, facts))
             checks = [f for f in found if f.verdict is Verdict.VERIFIED]
             verifications.extend(checks)
             findings.extend(f for f in found if f.verdict is not Verdict.VERIFIED)
             detail = counted(len(found) - len(checks), "finding")
             if checks:
-                detail += f", {len(checks)} arithmetic checks matched"
+                detail += f", {len(checks)} checks matched"
             if len(found) == DECK_EQUATION_LIMIT and stage in {
                 "pptx.proportion",
                 "pptx.change",

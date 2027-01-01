@@ -53,6 +53,7 @@ from hulansiao.engines.pptx_forensics.lexicon import (
     Metric,
     has_cue,
 )
+from hulansiao.engines.pptx_forensics.report_values import ReportValues
 
 CROSS_SLIDE: Final = "pptx.cross_slide"
 
@@ -121,14 +122,24 @@ def _explicit(*facts: Fact) -> bool:
     return all(f.period is not None and not f.period.inherited for f in facts)
 
 
-def cross_slide_findings(deck: Deck, facts: FactTable) -> list[Finding]:
+def cross_slide_findings(
+    deck: Deck,
+    facts: FactTable,
+    *,
+    include_verified: bool = False,
+    notices: list[str] | None = None,
+) -> list[Finding]:
     shown = [
         f
         for f in facts.facts
         if f.shown and f.modality is Modality.ACTUAL and "annualized" not in f.qualifiers
     ]
     findings: list[Finding] = []
-    findings.extend(_conflicts(deck, shown))
+    readings = ReportValues(deck)
+    findings.extend(_conflicts(deck, shown, readings))
+    findings.extend(readings.compare(findings, include_verified=include_verified))
+    if notices is not None and readings.truncated:
+        notices.append("The dated row comparison limit was reached. Some values were not compared.")
     findings.extend(_growth(deck, shown))
     findings.extend(_period_sums(deck, shown))
     findings.extend(_table_totals(deck, shown))
@@ -139,17 +150,21 @@ def cross_slide_findings(deck: Deck, facts: FactTable) -> list[Finding]:
 # --------------------------------------------------------------------------- same figure
 
 
-def _conflicts(deck: Deck, shown: Sequence[Fact]) -> list[Finding]:
+def _conflicts(deck: Deck, shown: Sequence[Fact], readings: ReportValues) -> list[Finding]:
     groups: dict[tuple[object, ...], dict[int, list[Fact]]] = defaultdict(lambda: defaultdict(list))
     for fact in shown:
         if fact.aspect in {Aspect.LEVEL, Aspect.CHANGE} and _year_key(fact) is not None:
-            groups[(fact.subject, fact.period_key)][fact.slide_index].append(fact)
+            groups[(fact.subject, fact.period_key, readings.scope(fact))][fact.slide_index].append(
+                fact
+            )
     findings: list[Finding] = []
     for per_slide in groups.values():
         if len(per_slide) < 2:
             continue
         stated = [(i, representative(group)) for i, group in sorted(per_slide.items())]
         figures = [f for _, f in stated if f is not None]
+        if len(figures) < 2 or all(f.value == figures[0].value for f in figures):
+            continue
         pair = next(
             (
                 (a, b)
@@ -159,18 +174,19 @@ def _conflicts(deck: Deck, shown: Sequence[Fact]) -> list[Finding]:
             ),
             None,
         )
-        if pair is not None:
-            findings.append(_conflict_finding(deck, *pair))
+        if pair is not None and not all(readings.tabulated(f) for f in pair):
+            findings.append(_conflict_finding(deck, *pair, scope=readings.scope(pair[0])))
     return findings
 
 
-def _conflict_finding(deck: Deck, first: Fact, second: Fact) -> Finding:
+def _conflict_finding(deck: Deck, first: Fact, second: Fact, *, scope: str) -> Finding:
     difference = abs(first.value - second.value)
+    label = first.label if first.qualifiers or first.entity else scope or first.label
     return make_finding(
         engine=EngineId.PPTX,
         detector=CROSS_SLIDE,
         title=f"Slides {first.slide_index} and {second.slide_index} give different "
-        f"{first.label} for {first.when}: {first.shows()} vs {second.shows()}",
+        f"{label} for {first.when}: {first.shows()} vs {second.shows()}",
         claim_text=first.context,
         impact=ImpactTier.QUANTITATIVE_METRIC,
         verdict=Verdict.INTERNAL_CONTRADICTION,
@@ -178,7 +194,7 @@ def _conflict_finding(deck: Deck, first: Fact, second: Fact) -> Finding:
         confidence=0.9 if _explicit(first, second) else 0.8,
         explanation=(
             f'{where(deck, first).capitalize()} states {first.raw} ("{first.context}") and '
-            f'{where(deck, second)} states {second.raw} ("{second.context}") for {first.label} '
+            f'{where(deck, second)} states {second.raw} ("{second.context}") for {label} '
             f"in {first.when}. The two differ by {format_value(difference, first)}, more than "
             "the rounding of either figure. Ask which one is correct."
         ),
@@ -190,7 +206,7 @@ def _conflict_finding(deck: Deck, first: Fact, second: Fact) -> Finding:
             "period": first.when,
             "values": [decimal_text(first.value), decimal_text(second.value)],
         },
-        key=f"same|{first.label}|{first.when}",
+        key=f"same|{label}|{first.when}",
     )
 
 

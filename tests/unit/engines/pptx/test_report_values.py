@@ -1,0 +1,120 @@
+"""Report consistency needs dated numbers, matching row labels and openable locations."""
+
+from pathlib import Path
+
+import pytest
+
+from hulansiao.core.models import SlideAnchor, TextSpanAnchor, Verdict
+from hulansiao.engines.base import EngineContext, EngineResult
+from hulansiao.engines.pdf import PdfPages
+from hulansiao.engines.pptx_forensics import PptxEngine
+from hulansiao.engines.pptx_forensics.report_values import REPORT_LIMIT
+from hulansiao_testkit.decks import SlideSpec, build_deck
+
+
+def _audit(tmp_path: Path, *pages: str) -> EngineResult:
+    lines = tuple(tuple(t.splitlines()) for t in pages)
+    return PptxEngine().analyze_pdf(
+        PdfPages("report.pdf", "c" * 64, 90, lines, len(lines)), EngineContext(tmp_path)
+    )
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        ("2025 年北區營收 100 萬元", "2025 年南區營收 200 萬元"),
+        ("2025年甲公司營收100萬元", "2025年乙公司營收180萬元"),
+        ("2025 年投訴件數 100 件", "2025年查核件數為120件"),
+        ("2025 年投訴件數 100 件", "2026年投訴件數為120件"),
+        ("2025 Q1 投訴件數 100 件", "2025年第二季投訴件數為120件"),
+        ("2025 Q1 投訴件數 100 件", "2025年投訴件數為120件"),
+        ("2025 年投訴件數 100 件", "2025年投訴件數為120人"),
+        ("2025 年投訴件數 100 件", "2025年預計投訴件數為120件"),
+        ("2025 年投訴件數 100 件", "2025年投訴件數約120件"),
+        ("2025 年投訴件數 100 件", "2025年投訴件數為120"),
+        ("投訴件數 100件", "投訴件數 120件"),
+        ("2025年外銷金額100美元", "2025年外銷金額120港元"),
+        ("2025年回收率50%", "2025年回收率50.1%"),
+        ("2025年合計100件", "2025年合計200件"),
+        ("2025年投訴件數100件\n2025年投訴件數98件", "2025年投訴件數120件"),
+        ("指標｜2025年（件）\n投訴件數｜100", "投訴件數｜120"),
+    ],
+)
+def test_avoid_different_scopes_or_uncertain_values(tmp_path: Path, left: str, right: str) -> None:
+    result = _audit(tmp_path, left, right)
+    assert not (*result.findings, *result.verifications)
+
+
+def test_recognized_finance_claim_is_reported_only_once(tmp_path: Path) -> None:
+    result = _audit(
+        tmp_path, "甲公司2025年營收100萬元", "2025年甲公司營收180萬元", "2025年甲公司營收220萬元"
+    )
+    (issue,) = result.findings
+    assert "甲公司" in issue.title
+    assert issue.detector == "pptx.cross_slide"
+    assert not result.verifications
+
+
+def test_report_values_compare_quarter_periods_and_equivalent_scales(tmp_path: Path) -> None:
+    result = _audit(
+        tmp_path,
+        "2025 Q1 投訴件數100件\n2025年外銷金額100萬元",
+        "2025年第一季投訴件數為120件。\n2025年外銷金額1,000,000元",
+    )
+    (issue,) = result.findings
+    (match,) = result.verifications
+    assert issue.detector == "pptx.report_values"
+    assert issue.trace["period"] == "2025 Q1"
+    assert issue.trace["formula"] == "100件 ≠ 120件"
+    assert match.verdict is Verdict.VERIFIED
+    assert match.trace["formula"] == "1000000元 = 1000000元"
+
+
+def test_native_tables_anchor_values_rows_and_headings(tmp_path: Path) -> None:
+    data = build_deck(
+        [
+            SlideSpec(
+                "明細",
+                table=(("項目", "2025年（萬元）"), ("北區營收", value), ("南區營收", "220")),
+                hidden=(i == 2),
+            )
+            for i, value in enumerate(("120", "140", "180"))
+        ]
+    )
+    result = PptxEngine().analyze_bytes(data, "report.pptx", EngineContext(tmp_path))
+    (issue,) = [f for f in result.findings if f.detector == "pptx.report_values"]
+    (check,) = result.verifications
+    assert issue.trace["label"] == "北區營收"
+    assert check.trace["label"] == "南區營收"
+    assert len(issue.evidence) == 6
+    for index, evidence in enumerate(issue.evidence):
+        assert isinstance(evidence, SlideAnchor)
+        assert evidence.slide_index == 1 + index // 3
+        assert evidence.xpath
+        assert "/a:tc[" in evidence.xpath
+        assert evidence.quote in {"北區營收", "2025年（萬元）", "120", "140"}
+
+
+def test_pdf_matrix_to_prose_has_physical_row_and_header_evidence(tmp_path: Path) -> None:
+    pages = (
+        "指標｜2025 年（件）｜2026 年（件）\n投訴件數｜100｜220",
+        "報表摘要\n2025年投訴件數120件\n2026年投訴件數220件",
+    )
+    result = _audit(tmp_path, *pages)
+    (issue,) = result.findings
+    (check,) = result.verifications
+    assert issue.trace["period"] == "2025"
+    assert check.trace["period"] == "2026"
+    for finding in (issue, check):
+        assert len(finding.evidence) == 3
+        for anchor in finding.evidence:
+            assert isinstance(anchor, TextSpanAnchor)
+            assert anchor.page
+            assert pages[anchor.page - 1][anchor.start : anchor.end] == anchor.quote
+
+
+def test_output_cap_disclosed(tmp_path: Path) -> None:
+    page = "\n".join(f"{year}年投訴件數100件" for year in range(1900, 1900 + REPORT_LIMIT + 1))
+    result = _audit(tmp_path, page, page)
+    assert len(result.verifications) == REPORT_LIMIT
+    assert any("dated row comparison limit" in notice for notice in result.notices)
