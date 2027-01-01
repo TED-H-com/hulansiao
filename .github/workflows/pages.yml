@@ -51,12 +51,12 @@ jobs:
           HULANSIAO_DEMO_GATEWAY: ${{ vars.HULANSIAO_DEMO_GATEWAY }}
         run: uv run --frozen python scripts/build_site.py --out _site
 
-      - name: Check the built PPTX and PDF reader in Chromium
+      - name: Check document uploads, pasted text and OCR in Chromium
         env:
           HULANSIAO_SITE_DIR: _site
         run: |
           uv run --frozen playwright install --with-deps chromium
-          uv run --frozen pytest -q tests/e2e/test_site.py::test_in_browser_audit_matches_the_native_facade
+          uv run --frozen pytest -q tests/e2e/test_site.py tests/e2e/test_browser_ocr.py -k 'in_browser or built_worker'
 
       - name: Upload the site
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1

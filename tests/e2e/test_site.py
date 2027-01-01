@@ -22,13 +22,17 @@ import json
 import os
 import shutil
 import threading
+from base64 import b64decode
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
+from zipfile import ZipFile
 
 import pytest
+from openpyxl import Workbook
 from playwright.sync_api import (
     Browser,
     BrowserContext,
@@ -666,4 +670,113 @@ def test_excerpt_demo_is_explicit_and_rejects_ungrounded_results(
         page.locator("#demo-clear").click()
         expect(field).to_have_value("")
         assert_fits(page)
+        assert not seen.problems
+
+
+def _office_samples(text: str) -> dict[str, bytes]:
+    word, sheet = BytesIO(), BytesIO()
+    paragraphs = "".join(f"<w:p><w:r><w:t>{s}</w:t></w:r></w:p>" for s in text.splitlines())
+    with ZipFile(word, "w") as doc:
+        doc.writestr(
+            "word/document.xml",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            f"<w:body>{paragraphs}</w:body></w:document>",
+        )
+    book = Workbook()
+    for row in text.splitlines():
+        book.worksheets[0].append([row])
+    book.save(sheet)
+    book.close()
+    return {"post.docx": word.getvalue(), "post.xlsx": sheet.getvalue()}
+
+
+def _check_text_report(page: Page, name: str, expected: set[str]) -> None:
+    expect(page.locator("#try-result")).to_be_visible(timeout=180_000)
+    expect(page.locator("#check-choices strong").first).to_contain_text("Text · character")
+    with page.expect_download() as download:
+        page.locator("#try-download-json").click()
+    report = json.loads(Path(download.value.path()).read_text(encoding="utf-8"))
+    assert report["target"]["display_name"] == name
+    assert expected == {item["detector"] for item in report["findings"]}
+    assert all(item["evidence"] for item in report["findings"])
+    if name.endswith((".docx", ".xlsx")):
+        anchors = [a for f in report["findings"] for a in f["evidence"]]
+        assert any("cell" in a or a.get("document", "").startswith("DOCX P") for a in anchors)
+    assert_fits(page)
+
+
+def test_in_browser_documents_and_pasted_text(
+    visit: Callable[..., Visit], site: Path, tmp_path: Path
+) -> None:
+    text = (
+        "12 of 50 participants (60%).\nJules 每天自動寫程式。\n"
+        "本季營收為 4,800 萬元。\n本季營收為 3,900 萬元。"
+    )
+    expected = {"social.proportion", "social.retired_tool", "social.internal_contradiction"}
+    with serve(_checker_site(site, tmp_path)) as base_url:
+        seen = visit(base_url, 390, 844)
+        page = seen.page
+        editor = page.locator("#try-text")
+        expect(editor).to_be_enabled()
+        editor.fill(text)
+        page.locator("#try-submit").click()
+        _check_text_report(page, "pasted.txt", expected)
+        editor.fill("Draft")
+        expect(page.locator("#try-result")).to_be_hidden()
+        expect(page.locator("#try-result-title")).to_be_empty()
+        assert not page.locator("#try-download-json").get_attribute("download")
+        cases = {
+            "post.TXT": text.encode("big5"),
+            "post.md": text.encode("utf-8"),
+            "post.markdown": text.encode("utf-8-sig"),
+            "post.csv": text.encode("utf-16"),
+            "post.tsv": text.encode(),
+            **_office_samples(text),
+        }
+        for name, content in cases.items():
+            page.locator("#try-file-input").set_input_files(
+                {"name": name, "mimeType": "application/octet-stream", "buffer": content}
+            )
+            _check_text_report(page, name, expected)
+            expect(editor).to_have_value("")
+            page.locator("#try-reset").click()
+        assert not any("/ocr/" in url for url in seen.requests)
+        assert not foreign(seen.requests, base_url)
+        assert not seen.problems
+
+
+@pytest.mark.skipif("HULANSIAO_SITE_DIR" not in os.environ, reason="requires built Pages assets")
+def test_in_browser_ocr_requires_confirmation(visit: Callable[..., Visit]) -> None:
+    with serve(Path(os.environ["HULANSIAO_SITE_DIR"])) as base_url:
+        seen = visit(base_url, 390, 844)
+        page = seen.page
+        editor = page.locator("#try-text")
+        expect(editor).to_be_enabled()
+        png = page.evaluate("""() => {
+            const canvas = document.createElement("canvas");
+            canvas.width = 940; canvas.height = 120;
+            const ctx = canvas.getContext("2d");
+            ctx.fillStyle = "white"; ctx.fillRect(0, 0, 940, 120);
+            ctx.fillStyle = "black"; ctx.font = "52px Arial, sans-serif";
+            ctx.fillText("12 of 50 participants (60%)", 36, 80);
+            return canvas.toDataURL().split(",")[1];
+        }""")
+        page.locator("#try-file-input").set_input_files(
+            {"name": "survey.png", "mimeType": "image/png", "buffer": b64decode(png)}
+        )
+        expect(page.locator("#try-ocr-guide")).to_be_visible(timeout=60_000)
+        expect(page.locator("#try-image")).to_be_visible()
+        assert "12 of 50 participants (60%)" in editor.input_value()
+        expect(page.locator("#try-result")).to_be_hidden()
+        assert not any("try-worker" in url for url in seen.requests)
+        editor.fill("12 of 50 participants (70%).")
+        page.locator("#try-submit").click()
+        _check_text_report(page, "confirmed-ocr.txt", {"social.proportion"})
+        expect(page.locator("#check-choices")).to_contain_text("70%")
+        page.locator("#try-clear").click()
+        expect(editor).to_have_value("")
+        expect(page.locator("#try-image")).to_be_hidden()
+        assert page.locator("#try-image").evaluate("e => e.width") == 0
+        expect(page.locator("#try-result")).to_be_hidden()
+        assert not foreign(seen.requests, base_url)
         assert not seen.problems
