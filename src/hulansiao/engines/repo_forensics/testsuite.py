@@ -557,6 +557,26 @@ def _py_truthy(src: Source, node: Node) -> bool:
     return False
 
 
+def _py_same(src: Source, left: Node, right: Node, op: str) -> bool:
+    """Identical spelling alone does not imply stable values or reflexive equality.
+
+    Calls, properties and subscripts may return a new value on each access. Even a single
+    variable can hold NaN or implement its own comparison operators.
+    """
+    left, right = unwrap(left), unwrap(right)
+    if left.type != right.type or src.text(left) != src.text(right):
+        return False
+    if op == "is":
+        return left.type in ("identifier", "true", "false", "none")
+    if left.type == "none":
+        return op == "=="
+    if left.type == "string":
+        return _string(src, left) is not None
+    if left.type in ("integer", "float"):
+        return not src.text(left).lower().endswith("j")
+    return left.type in ("true", "false")
+
+
 def _py_constant(src: Source, node: Node) -> bool:
     """An assertion condition that holds whatever the code does."""
     value = unwrap(node)
@@ -565,8 +585,9 @@ def _py_constant(src: Source, node: Node) -> bool:
     if value.type == "comparison_operator" and value.named_child_count == 2:
         operators = [src.text(op) for op in value.children_by_field_name("operators")]
         left, right = value.named_children
-        same = src.text(left) == src.text(right)
-        return same and operators in (["=="], ["is"], [">="], ["<="])
+        return operators in (["=="], ["is"], [">="], ["<="]) and _py_same(
+            src, left, right, operators[0]
+        )
     return False
 
 
@@ -576,7 +597,7 @@ def _py_constant_call(src: Source, callee: str, call: Node) -> bool:
     if method in _PY_TRUTH_ASSERTS:
         return bool(values) and _py_truthy(src, values[0])
     if method in _PY_EQUALITY_ASSERTS and len(values) >= 2:
-        return src.text(values[0]) == src.text(values[1])
+        return _py_same(src, values[0], values[1], "is" if method == "assertIs" else "==")
     return False
 
 

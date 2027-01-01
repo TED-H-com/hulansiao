@@ -205,7 +205,7 @@ def test_constant_assertions() -> None:
 
                 def test_same_expression(self):
                     value = compute()
-                    assert value == value
+                    assert value is value
 
                 def test_raises_counts(self):
                     with pytest.raises(ValueError):
@@ -234,6 +234,39 @@ def test_constant_assertions() -> None:
         "TestEngine.test_same_expression": (TAUTOLOGY, True, 23),
     }
     assert problems["test_placeholder"].use.quote == "assert True"
+
+
+def test_repeated_python_expressions_can_observe_different_values() -> None:
+    problems = _problems(
+        "tests/test_readings.py",
+        """\
+        def test_sequence(it):
+            assert next(it) == next(it)
+
+        def test_property(sensor):
+            assert sensor.value <= sensor.value
+
+        def test_index(cache):
+            assert cache["entry"] is cache["entry"]
+
+        def test_nan(value):
+            assert value == value
+
+        def test_fstring(it):
+            assert f"{next(it)}" == f"{next(it)}"
+
+        def test_new_lists():
+            assert list() is list()
+
+        class TestQueue:
+            def test_pops(self):
+                self.assertEqual(queue.pop(), queue.pop())
+
+            def test_instances(self):
+                self.assertIs(Engine(), Engine())
+        """,
+    )
+    assert problems == []
 
 
 def test_script_spies_prototypes_and_placeholders() -> None:
