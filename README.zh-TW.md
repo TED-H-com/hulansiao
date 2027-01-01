@@ -78,7 +78,7 @@ wrote hulansiao-out/hulan-card.png
 | **大師與社群貼文**（文字、含圖片／GIF／影片的貼文資料夾、網址） | 已停用的 AI 工具被說成仍在運作，或被宣稱具備它沒有的能力（比對有日期、有原文出處的登錄資料）。號稱即時的儀表板上帶著 `示意 (Demo)` 標記。文字與圖片中的人名不一致。組織圖的職位塞滿 AI 產品名稱。動畫停在同一個狀態、進度條原地循環。互動誘餌，以及無從查證的人力宣稱。 |
 | **程式碼庫**（github.com、gitlab.com、bitbucket.org 或 codeberg.org 上的公開 https 網址，或目錄） | 比對 README 的宣稱與程式碼：README 點名的函式，每一處定義都只是空殼；宣稱的能力（AI 模型、代理人、向量搜尋）背後只有空殼或執行不到的程式碼。以 tree-sitter 在 Python、JavaScript 與 TypeScript 中找出空殼函式、寫死的資料、先等待再回傳固定結果的「假工作」，以及什麼都不做的 UI 事件處理器。沒有任何進入點會執行到的 agent 與 engine 模組。測試替換掉自己要測的程式碼，或只斷言常數。測試失敗也不會讓 CI 失敗。建置與覆蓋率徽章的結果直接寫在圖片網址裡。授權條款、鎖定檔、測試與可見的提交歷史。被稽核的程式碼從不執行，git 只做唯讀查詢。 |
 | **論文**（PDF、DOI、arXiv 編號） | Crossref、OpenAlex、Semantic Scholar 或 arXiv 都查不到的參考文獻。已撤稿的參考文獻。日期晚於稽核日期的 arXiv 編號。編號大於參考文獻清單最後一號的內文引用。引用某篇文獻來支持其摘要並未提到的內容。宣稱最佳表現、顯著性或首創，卻沒有基準、變異數或檢定。 |
-| **新聞報導**（網址或 HTML） | 標題比內文更強烈：絕對化用語、拿掉內文的保留語氣、內文沒有的數字或引述。彼此矛盾的數字。事實查核比對（設定 `COFACTS_APP_ID` 時查詢 Cofacts，以及選用的台灣事實查核中心與 MyGoPen 站內搜尋）。由你提供的 Media Bias/Fact Check CSV 媒體評等。 |
+| **新聞報導**（網址或 HTML） | 標題比內文更強烈：絕對化用語、拿掉內文的保留語氣、內文沒有的數字或引述。彼此矛盾的數字。事實查核比對（可設定 Cofacts、Google Fact Check Tools、台灣事實查核中心與 MyGoPen 站內搜尋及 vTaiwan 查證線索）。由你提供的 Media Bias/Fact Check CSV 媒體評等。 |
 
 **可以離線核對的案例**
 
@@ -134,6 +134,31 @@ score = 100 · Σ(wᵢ · cᵢ · fᵢ) / Σ(wᵢ · cᵢ)
 - **在瀏覽器裡。** [網站](https://ted-h-com.github.io/hulansiao/)以 WebAssembly（Pyodide）在你的裝置上查核簡報，支援 50 MiB 以內的 `.pptx` 與 PDF，檔案不會上傳。網站一律把 PDF 當作簡報。要查核論文與引文，請用命令列、本機網頁版或 MCP 伺服器。
 - **容器。** `docker build -t hulansiao .`，接著 `docker run --rm -p 127.0.0.1:8790:8790 -v hulansiao-data:/data hulansiao`。
 - **使用者服務。** `sh scripts/install.sh --service` 以 uv 安裝命令列工具，並把網頁版以 `systemd --user` 服務跑在 127.0.0.1（可加 `--port N`、`--wheel 檔案`、`--uninstall`）。
+
+## 報告沒有列出問題時，如何繼續查證
+
+[開啟瀏覽器檢查器](https://ted-h-com.github.io/hulansiao/?lang=zh-TW#try)。檔內檢查會重算明列的比例和起訖增減幅。例如「從 100 萬增至 120 萬，成長率 50%」的實際增幅為 20%。「證據不足」表示可計分的證據太少，文件真實性仍待查證。PDF 的圖表或掃描頁面可能沒有可讀文字。
+
+1. 在「查證報告中的說法」選取附頁碼的原句。最多列出 8 句。也能跳過選檔，直接輸入關鍵字。
+2. 先移除個資，保留事件、地點等有辨識度的詞。按下搜尋才會把欄位中的關鍵字送到所選網站。台灣事實查核中心（TFC）使用官網的公開 WordPress 搜尋，網站改版或無法連線時可改用官網站內搜尋。
+3. 核對原報告的對象、日期與數字。Google Fact Check Explorer 和 Cofacts 會開啟搜尋結果。vTaiwan 只開啟官網，由你決定貼上什麼。這些搜尋不會改動本機分數或下載檔。
+
+### 在本機服務啟用查核來源
+
+已設定的來源預設只用於新聞。若願意讓指定服務收到報告或貼文節錄，可在目前原始碼版本執行一次下列命令。這個例子只啟用 TFC 站內搜尋，無須金鑰。使用前請確認其他查核來源均未設定。
+
+```sh
+HULANSIAO_OFFLINE=0 HULANSIAO_FACTCHECK_REPORTS=1 HULANSIAO_FACTCHECK_SITES=tfc uv run --frozen hulansiao check report.pdf
+```
+
+報告和貼文最多選出 3 句，略過隱藏投影片、備忘稿、註解與衍生摘要。搜尋線索和網址列在報告說明中，不計分。用 `hulansiao doctor` 檢視設定。離線模式會停用所有查詢。
+
+| 選用設定 | 傳送內容與條件 |
+|---|---|
+| `HULANSIAO_FACTCHECK_SITES=tfc,mygopen` | 將關鍵字送至所選網站。 |
+| `GOOGLE_FACTCHECK_API_KEY` | 以關鍵字查詢 [Google Fact Check Tools](https://developers.google.com/fact-check/tools/api/reference/rest/v1alpha1/claims/search)，限制發表網站為 TFC。索引涵蓋範圍可能不完整。 |
+| `COFACTS_APP_SECRET` 或 `COFACTS_APP_ID` | 依 [Cofacts 的要求](https://api.cofacts.tw/) 事先註冊。GraphQL 會收到選出的原文。後端優先用 secret。 |
+| `HULANSIAO_VTAIWAN_URL` | 填入[自架核心](https://github.com/g0v/fact-check-core)基底網址，或自管閘道的前綴。只傳第一句至 `/fact-check`，服務可能再轉送給 AI 和 Cofacts。[官方 API](https://check.vtaiwan.tw/) 另需 x402 付款，程式不會簽署付款或重送。自管閘道可產生費用。 |
 
 ## 設定
 

@@ -91,7 +91,7 @@ wrote hulansiao-out/hulan-card.png
 | **Guru and social posts** (text, a post folder with images, GIFs or video, a URL) | AI tools named as working after they were retired, or credited with capabilities they do not have, checked against a dated, source-quoted registry. `示意 (Demo)` badges on dashboards presented as live. Names that differ between the text and the image. Org charts whose roles are filled with AI product names. Animations stuck on one state, progress bars that loop. Engagement bait, and workforce claims with nothing to check them against. |
 | **Code repositories** (a public https URL on github.com, gitlab.com, bitbucket.org or codeberg.org, or a directory) | README claims checked against the code: a function the README names whose every definition is a stub, and capabilities (AI models, agents, vector search) that rest only on hollow or unreachable code. Stubs, hard-coded data, sleep-then-return “work” and UI handlers that do nothing, found with tree-sitter in Python, JavaScript and TypeScript. Agent and engine modules that no entry point reaches. Tests that patch the very code they test, or assert constants. CI that cannot fail when the tests fail. Build and coverage badges whose result is written into the image URL. Licence, lockfile, tests and visible history. The audited code is never run, and git only reads. |
 | **Papers** (PDF, DOI, arXiv id) | References that Crossref, OpenAlex, Semantic Scholar or arXiv cannot find. Retracted references. arXiv ids dated after the audit date. Numbered in-text citations beyond the end of the reference list. Sentences that cite a work for something its abstract does not say. State-of-the-art, significance and priority claims without baselines, variance or tests. |
-| **News articles** (URL or HTML) | Headlines stronger than the body: absolute wording, dropped hedges, numbers or quotes the body does not carry. Figures that contradict each other. Fact-check lookups (Cofacts when `COFACTS_APP_ID` is set, plus optional Taiwan FactCheck Center and MyGoPen site searches). Outlet ratings from a Media Bias/Fact Check CSV you supply. |
+| **News articles** (URL or HTML) | Headlines stronger than the body: absolute wording, dropped hedges, numbers or quotes the body does not carry. Figures that contradict each other. Fact-check lookups (optional Cofacts, TFC and MyGoPen searches, plus Google Fact Check Tools and vTaiwan leads). Outlet ratings from a Media Bias/Fact Check CSV you supply. |
 
 **Checks you can reproduce offline**
 
@@ -183,6 +183,40 @@ JSON keeps the numeric fields for compatibility. Check `score.band` before using
 - **As a user service.** `sh scripts/install.sh --service` installs the CLI with uv and runs the
   web app as a `systemd --user` service on 127.0.0.1 (`--port N`, `--wheel FILE`,
   `--uninstall`).
+
+## Following up on an unscored report
+
+[Open the browser checker](https://ted-h-com.github.io/hulansiao/#try). The deck rules
+recalculate explicit proportions and changes. For example, a rise from 100 to 120 is 20%.
+Insufficient evidence means the score has too little support. Claims remain open for review.
+PDFs need selectable text.
+
+Pick one of up to eight passages with page or slide numbers, or type keywords without
+opening a file. Review the text before clicking a search button. Only that field goes to
+the selected site. Taiwan FactCheck Center (TFC) results come from its public WordPress
+search. Google Fact Check Explorer and Cofacts open their own results. The vTaiwan link
+opens a blank form. Searches leave the local score and report downloads unchanged.
+
+### Optional lookups in the local service
+
+Configured sources apply to news by default. To let them process selected passages from
+decks, papers and posts, enable `HULANSIAO_FACTCHECK_REPORTS=1`. The following example uses
+the current source checkout and assumes other providers are unset.
+
+```sh
+HULANSIAO_OFFLINE=0 HULANSIAO_FACTCHECK_REPORTS=1 HULANSIAO_FACTCHECK_SITES=tfc uv run --frozen hulansiao check report.pdf
+```
+
+The service selects up to three passages, skipping notes, hidden slides, comments and
+derived summaries. Report lookups appear as unscored notices. Check `hulansiao doctor`
+for provider settings. Offline mode disables lookups.
+
+| Setting | Data sent and requirements |
+|---|---|
+| `HULANSIAO_FACTCHECK_SITES=tfc,mygopen` | Keywords go to the selected site searches. |
+| `GOOGLE_FACTCHECK_API_KEY` | Keywords go to [Google Fact Check Tools](https://developers.google.com/fact-check/tools/api/reference/rest/v1alpha1/claims/search) filtered to TFC. The index can be incomplete. |
+| `COFACTS_APP_SECRET` or `COFACTS_APP_ID` | [Register with Cofacts](https://api.cofacts.tw/) before using GraphQL. The server prefers the app secret. Selected text goes to Cofacts. |
+| `HULANSIAO_VTAIWAN_URL` | Base URL of [self-hosted core](https://github.com/g0v/fact-check-core) or a managed gateway prefix. Sends only the first claim to `/fact-check`. The service may forward text to AI providers and Cofacts. The [public gateway](https://check.vtaiwan.tw/) requires x402. This client never signs a payment or retries. A configured gateway may charge. |
 
 ## Configuration
 

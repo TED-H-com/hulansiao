@@ -137,7 +137,7 @@ Bands: below 20 `SOLID`, below 40 `MOSTLY_SOLID`, below 60 `MIXED`, below 80 `HY
 | `social_guru` | post bundles, images, GIFs and videos, social URLs | AI tools named as working after they were retired, or credited with capabilities they do not have (dated AI tool registry); demo badges on dashboards; names that disagree between the text and the image; org charts filled with product names; stuck animations and cosmetic progress loops; engagement bait; workforce claims with nothing to check them against |
 | `repo_forensics` | public git repositories, local directories | README claims against implemented, reachable code (FABRICATED when a README names a function that is only a stub; the VAPORWARE label), stubs, hard-coded data, simulated work and no-op UI handlers found with tree-sitter (Python, JavaScript, TypeScript), modules no entry point reaches, tests that call mocks of the code they test, CI that cannot fail, static status badges, repository hygiene; git runs read-only |
 | `paper_forensics` | PDF, DOI, arXiv id | references that cannot be found in Crossref, OpenAlex, Semantic Scholar or arXiv; retracted references; arXiv identifiers dated after the audit date; numbered in-text citations beyond the end of the reference list; sentences that cite a work for something its abstract does not say (citation laundering); claims of state-of-the-art results, significance or priority without the baselines, variance or tests to back them |
-| `news_forensics` | article URLs and HTML | headlines against the body (absolute wording, dropped hedges, numbers and quotes the body does not carry), figures that contradict each other, fact-check lookups (Cofacts when `COFACTS_APP_ID` is set, and the TFC and MyGoPen site searches when enabled), outlet ratings from a CSV you supply |
+| `news_forensics` | article URLs and HTML | headlines against the body (absolute wording, dropped hedges, numbers and quotes the body does not carry), figures that contradict each other, fact-check lookups (registered Cofacts clients, TFC and MyGoPen site searches, plus optional Google and vTaiwan leads), outlet ratings from a CSV you supply |
 
 PDF deck checks use selectable text and preserve printed numbers. Each physical PDF page
 corresponds to one slide. Findings use `TextSpanAnchor` with the page and character offsets
@@ -192,6 +192,16 @@ that terminates the process directly), git can keep running.
   left out.
 - **Pages site** runs `hulansiao.browser.audit_pptx` in Pyodide for both `.pptx` and PDF
   presentations. It always runs deck checks. The deck never leaves the browser.
+
+### Optional fact checks
+
+`engines.claim_queries` selects visible passages from the first 200,000 eligible characters.
+The browser returns suggestions separately from the report and sends editable keywords only
+when a visitor chooses a provider. The local service runs `news_forensics.lookups` for
+news, and for decks, papers and posts only with `HULANSIAO_FACTCHECK_REPORTS=1`.
+The latter path adds stages and notices while preserving deterministic scores.
+Conflicting news ratings, indexed Google reviews and vTaiwan suggestions remain unscored.
+Google, Cofacts and vTaiwan use the single-attempt fetcher without redirects or caching.
 
 ## Storage and configuration
 

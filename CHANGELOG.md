@@ -8,6 +8,13 @@ All notable changes to hulansiao are recorded here. The format follows
 
 ### Added
 
+- Suggest page-linked claims from reports and search TFC on request in the browser.
+  Add editable searches for Google Fact Check Explorer and Cofacts, and a vTaiwan link.
+- Offer optional Google Fact Check Tools and vTaiwan lookups, support the registered
+  Cofacts GraphQL app secret, and let users opt reports and posts into unscored lookups.
+- Compare explicit start and end values with the stated direction and percentage change
+  in PPTX and PDF reports.
+
 - Recalculate explicit percentages from counts in decks, posts, papers and news.
 - Show review notices for cached values outside explicit PPTX bar chart bounds.
 - Record detector coverage in deck, social and news reports, including skipped checks.

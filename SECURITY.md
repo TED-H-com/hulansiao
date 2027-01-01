@@ -105,7 +105,11 @@ such as SOCKS, is a configuration error. On macOS and Windows, when no `*_PROXY`
 at all, the system proxy settings and their bypass list are used instead. Lookups are separate:
 unless you run offline, the references of an audited paper are sent to Crossref, OpenAlex,
 Semantic Scholar and arXiv, and the claims of an audited article to the fact-check services you
-enable. Model output is marked probabilistic, its confidence is capped, every finding must quote
+enable. With `HULANSIAO_FACTCHECK_REPORTS=1` these services also process up to three selected
+passages from decks, papers and posts. TFC, MyGoPen and Google receive keywords, Cofacts
+receives claim text and vTaiwan receives the first claim only. A configured vTaiwan gateway
+can forward the text to third parties and incur charges. Use only trusted service settings.
+Leave this option off for confidential reports. Model output is marked probabilistic, its confidence is capped, every finding must quote
 the audited text verbatim (quotes are checked), and it can never trigger a veto floor, so a
 prompt hidden in a document can at worst add capped, labelled findings that you can check
 against their quotes. The model is never given tools.
@@ -142,7 +146,11 @@ local file paths, exactly like the CLI. URLs go through the same guarded fetcher
 
 **Pages site.** The in-browser deck check runs Python in WebAssembly (Pyodide) on your device.
 It treats both `.pptx` and PDF files as presentations and runs deterministic checks only.
-The deck is never uploaded.
+The deck is never uploaded. Selecting a passage prepares editable keywords in memory.
+Searching sends the field to the selected site. Search URLs can enter browser history or
+provider logs. The vTaiwan link opens a blank form. Review and redact keywords before
+searching. The site's content security policy allows direct cross-origin fetches only to
+TFC's WordPress report search. No API credentials are embedded in the site.
 
 **Supply chain.** Dependencies are locked with hashes in `uv.lock`; the CI gates install them
 with `uv sync --frozen` (the wheel and install-script smoke tests install the built wheel with
