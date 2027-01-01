@@ -142,3 +142,79 @@ def test_repeated_table_rows_count_once_per_unit_subject_and_period(tmp_path: Pa
     (agreement,) = result.verifications
     assert agreement.trace["operation"] == "cross_page"
     assert not result.findings
+
+
+@pytest.mark.parametrize(
+    ("template", "unit"),
+    [
+        ("2023 年度，霜谷書社全年寄送 {} 箱樣書。", "箱"),
+        ("暮潮交通於 2023 年底保有 {} 輛接駁車。", "輛"),
+        ("青岫研究所在 2023 年取得 {} 張專利證書。", "張"),
+        ("For fiscal year 2023, Frost Bay dispatched {} refrigerated parcels.", "parcels"),
+        ("The west division received {} new applications in 2023.", "applications"),
+        ("In 2023, the coastal laboratory tested {} samples.", "samples"),
+        ("The year-end 2023 number of recorded incidents was {}.", "count"),
+    ],
+)
+def test_single_dated_quantity_preserves_subject_unit_and_offsets(
+    tmp_path: Path,
+    template: str,
+    unit: str,
+) -> None:
+    pages = [template.format("1,250"), "Appendix", template.format("1,289")]
+    result = _audit(tmp_path, *pages)
+    (finding,) = result.findings
+    assert finding.detector == "pptx.report_values"
+    assert finding.trace["unit"] == unit
+    assert finding.trace["period"] == "2023"
+    for anchor in finding.evidence:
+        assert isinstance(anchor, TextSpanAnchor)
+        assert anchor.page
+        assert pages[anchor.page - 1][anchor.start : anchor.end] == anchor.quote
+    assert not result.verifications
+    repeated = _audit(tmp_path, pages[0], pages[0])
+    assert not repeated.findings
+    assert len(repeated.verifications) == 1
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        "The east division received 80 new applications in 2023.",
+        "The west division approved 80 new applications in 2023.",
+        "The west division received 80 amended applications in 2023.",
+        "The west division received 80 new applications in 2024.",
+        "The west division received 80 new applications during Q1 2023.",
+        "The west division received 80 new applications by the end of 2023.",
+        "The west division received 80 new parcels in 2023.",
+        "The west division received about 80 new applications in 2023.",
+        "The west division received 80 new applications in 2023 and 16 more later.",
+    ],
+)
+def test_prose_needs_matching_subject_metric_unit_and_time(tmp_path: Path, other: str) -> None:
+    result = _audit(tmp_path, "The west division received 62 new applications in 2023.", other)
+    assert not (*result.findings, *result.verifications)
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "The lab processed 2021 samples and {} extra requests.",
+        "By 2023 the lab might process {} samples.",
+        "In 2023, the lab could process {} samples.",
+        "The lab accepted at least {} samples in 2023.",
+        "The lab accepted an estimated {} samples in 2023.",
+        "The lab's workload in 2023 was {}.",
+        "The lab accepted {} samples in 2022 and 2023.",
+        "The lab received {} samples and 6 returns in 2023.",
+        "The lab received {}–900 samples in 2023.",
+        "2024年度，茶坊預期配送{}箱茶籽。",
+        "2024 年度，茶坊可能配送 {} 箱茶籽。",
+        "2024 年度，茶坊配送 {} 箱至 700 箱茶籽。",
+    ],
+)
+def test_repeated_template_does_not_turn_uncertainty_into_a_conflict(
+    tmp_path: Path, template: str
+) -> None:
+    result = _audit(tmp_path, template.format(70), template.format(110))
+    assert not (*result.findings, *result.verifications)

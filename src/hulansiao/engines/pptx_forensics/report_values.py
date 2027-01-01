@@ -35,10 +35,31 @@ _PERIOD = re.compile(
 _SCALE = {"": 1, "千": 1000, "萬": 10_000, "百萬": 1_000_000, "億": 100_000_000}
 _UNIT = (
     r"(?:(?:百萬|千|萬|億)?(?:美元|港元|元|人次|人|戶|件|筆|間|家|本|份|台|張|次"
-    r"|噸|公斤|度|公噸|公里|小時)|%)"
+    r"|噸|公斤|度|公噸|公里|小時|箱|輛|名|位|個|套|批|冊|組|杯|支|棟|款)|%)"
 )
-_VALUE = re.compile(
-    rf"(?P<num>(?:[1-9][0-9]{{0,2}}(?:,[0-9]{{3}}){{1,3}}|0|[1-9][0-9]{{0,11}})(?:\.[0-9]{{1,6}})?)(?P<unit>{_UNIT})?$"
+_NUMBER = r"(?:[1-9][0-9]{0,2}(?:,[0-9]{3}){1,3}|0|[1-9][0-9]{0,11})(?:\.[0-9]{1,6})?"
+_VALUE = re.compile(rf"(?P<num>{_NUMBER})(?P<unit>{_UNIT})?$")
+_AMOUNT = re.compile(_NUMBER)
+_CLASSIFIER = re.compile(_UNIT)
+_DATED = re.compile(r"(?<![0-9])" + _PERIOD.pattern + r"(?![0-9])")
+_YEAR_CONTEXT = re.compile(
+    r"\b(?:in|for|during|year|year-end|as of|as at|end of|close of|fy|fiscal)\s*$",
+    re.IGNORECASE,
+)
+# Only a single count noun with up to two modifiers can introduce an English quantity.
+# Retain the full clause in the grouping key, including modifiers and date qualifiers.
+_COUNT_NOUN = re.compile(
+    r"(?:(?!(?:and|at|for|per|in|of|to|by|or)\b)[a-z]{2,20}(?:-[a-z]{2,16})? ){0,2}?"
+    r"(?P<unit>[a-z]{2,24}s|people|staff|personnel|children|head)(?:$|\s)",
+    re.IGNORECASE,
+)
+_UNCERTAIN = re.compile(
+    r"預期|估計|推估|可能|依照假設|不超過|以下|以上|以內|低於|高於|至少|最多|不足|"
+    r"不到|少於|多於|將有|預定|不含|若|假如|並非|不等於|[~<>≈±≤≥?;；]|"
+    r"\b(?:not|no|if|may|might|would|could|will|planned|plans?|potential|expected|"
+    r"up to|more than|less than|at least|at most|about|around|over|under|nearly|"
+    r"approximately|roughly|revised|projected|estimated|between|minimum|maximum)\b",
+    re.IGNORECASE,
 )
 _HINT = re.compile(rf"\((?P<unit>{_UNIT})\)")
 _IGNORE = re.compile(
@@ -113,6 +134,65 @@ def _read(text: str, cells: tuple[SlideAnchor, ...]) -> _Reading | None:
     return _Reading(label, _period(period), unit, number * _SCALE[scale], precision, cells)
 
 
+def _statement(text: str, cells: tuple[SlideAnchor, ...]) -> _Reading | None:
+    """Match repeated dated prose by the exact words surrounding one printed quantity.
+
+    The date may come before or after the measurement. Requiring all remaining words
+    on both pages to match keeps entities, metrics, regions and units separate without
+    inferring an entity from a page heading or a nearby sentence.
+    """
+    if len(text) > 180:
+        return None
+    text = " ".join(normalize_width(text).split()).rstrip(".。")
+    if _IGNORE.search(text) or _UNCERTAIN.search(text):
+        return None
+    text = re.sub(r"((?:19|20)[0-9]{2}) +(?=年|[Qq][1-4]\b)", r"\1", text)
+    periods = list(_DATED.finditer(text))
+    if len(periods) != 1:
+        return None
+    period = periods[0]
+    # A quantity such as "2010 parcels" is not a date just because it has four digits.
+    if period[0] == period["year"] and not (
+        _YEAR_CONTEXT.search(text[: period.start()])
+        or (period.start() == 0 and text[period.end() :].startswith((",", ":")))
+    ):
+        return None
+    clause = text[: period.start()] + " " + text[period.end() :]
+    amount = _AMOUNT.search(clause)
+    if not amount:
+        return None
+    before = clause[: amount.start()].strip()
+    after = clause[amount.end() :].strip()
+    if re.search(r"[0-9]", before + after) or before.endswith(("-", "+", "/", ".")):
+        return None
+    if not before or _GENERIC.fullmatch(before.strip(" ,:")):
+        return None
+    if re.search(
+        r"(?:^|\s)(?:item|page|version|id|section|chapter|figure|table)\s*$", before, re.IGNORECASE
+    ):
+        return None
+    if classifier := _CLASSIFIER.match(after):
+        unit = classifier[0]
+    elif (
+        clause[amount.end() :].startswith(" ")
+        and (noun := _COUNT_NOUN.match(after))
+        and re.search(r"[A-Za-z]{2,} [A-Za-z]{2,}", before)
+    ):
+        unit = noun["unit"].casefold()
+    elif not after and re.search(r"\b(?:count|number) of .+ (?:was|is)$", before, re.IGNORECASE):
+        unit = "count"
+    else:
+        return None
+    label = " ".join(f"{before} … {after}".casefold().split()).strip(", ")
+    if not re.search(r"[A-Za-z\u3400-\u9fff]{2}", before):
+        return None
+    number = Decimal(amount[0].replace(",", ""))
+    precision = Decimal(0)
+    if unit == "%" or "." in amount[0] or unit.startswith(("百萬", "億", "萬", "千")):
+        precision = Decimal("0.5").scaleb(int(number.as_tuple().exponent))
+    return _Reading(label, _period(period), unit, number, precision, cells)
+
+
 def _anchor(slide: Slide, text: str, xpath: str) -> SlideAnchor:
     return SlideAnchor(
         slide_index=slide.index,
@@ -179,7 +259,8 @@ def _page(slide: Slide) -> Iterator[_Reading]:
             header = None
             if not _PERIOD.search(normalize_width(text)):
                 continue
-            if reading := _read(text, (_anchor(slide, text, paragraph.xpath),)):
+            cells = (_anchor(slide, text, paragraph.xpath),)
+            if reading := _read(text, cells) or _statement(text, cells):
                 yield reading
 
 
@@ -276,7 +357,8 @@ def _comparison(left: _Reading, right: _Reading) -> Finding:
     label, period, unit = left.key
     matched = left.amount == right.amount
     first, second = decimal_text(left.amount), decimal_text(right.amount)
-    formula = f"{first}{unit} {'=' if matched else '≠'} {second}{unit}"
+    suffix = f" {unit}" if unit.isascii() and unit.isalpha() else unit
+    formula = f"{first}{suffix} {'=' if matched else '≠'} {second}{suffix}"
     title = f"{label} ({period}): {formula}"
     detail = (
         "Only the repeated values agree. Their source was not verified."
