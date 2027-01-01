@@ -12,6 +12,7 @@
   <meta name="description" content="Open-source universal bullshit, hype &amp; forensics auditor for pitch decks, guru posts, repositories, papers and news articles.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
+  <script src="ocr.js" defer></script>
   <script src="app.js" defer></script>
   <script src="try.js" defer></script>
 </head>
@@ -282,14 +283,14 @@
       <div class="container">
         <div class="section-header">
           <h2 id="try-heading" class="section-title" data-i18n="try.title">Try it in your browser</h2>
-          <p class="section-lead" data-i18n="try.lead">Check PPTX slides or selectable PDF text in this tab. Files stay on your device. PDFs use report checks here. For papers, choose paper mode in the local app. Keyword lookup is optional.</p>
+          <p class="section-lead" data-i18n="try.lead">Files and pasted text stay in this tab. Check the recognized text before auditing an image. For scanned PDFs or paper citations, use the local app.</p>
           <p id="try-size" class="section-lead try-size" data-i18n="try.size" hidden>The first check downloads the Python runtime, its packages and hulansiao, so it takes a moment; later checks in this tab reuse them.</p>
         </div>
 
         <p id="try-unavailable" class="neutral-notice" data-i18n="try.unavailable" hidden>The in-browser checker is not available here. Use the command line instead.</p>
 
         <div id="try-picker" class="try-picker">
-          <input type="file" id="try-file-input" class="file-input-hidden" accept=".pptx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation">
+          <input type="file" id="try-file-input" class="file-input-hidden" accept=".pptx,.pdf,.docx,.xlsx,.txt,.md,.markdown,.csv,.tsv,.jpg,.jpeg,.png,.webp,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/plain,text/markdown,text/csv,text/tab-separated-values,image/jpeg,image/png,image/webp" disabled>
           <label for="try-file-input" id="try-dropzone" class="dropzone">
             <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
@@ -297,10 +298,25 @@
               <line x1="12" y1="18" x2="12" y2="12"/>
               <polyline points="9 15 12 12 15 15"/>
             </svg>
-            <span class="dropzone-title" data-i18n="try.dropTitle">Drop a PPTX or PDF report here, or click to choose</span>
-            <span class="dropzone-hint"><span data-i18n="try.dropHint">Scanned pages need the OCR extra in the local app.</span> <span id="try-limit" data-i18n="try.limit" hidden>Up to the size limit of the checker.</span></span>
+            <span class="dropzone-title" data-i18n="try.dropTitle">Drop a file here or click to choose</span>
+            <span class="dropzone-hint"><span data-i18n="try.dropHint">PPTX · PDF · DOCX · XLSX</span> <span id="try-limit" data-i18n="try.limit" hidden>Up to the size limit of the checker.</span></span>
+            <span class="dropzone-hint">TXT · MD · CSV · TSV <span data-i18n="try.textLimit">up to 1 MiB</span></span>
+            <span class="dropzone-hint">JPG · PNG · WebP <span data-i18n="try.imageLimit">up to 15 MiB</span></span>
           </label>
+          <div id="try-preview" hidden>
+            <canvas id="try-image" width="0" height="0" role="img" aria-label="Image for comparison" data-i18n-attr="aria-label:try.preview"></canvas>
+          </div>
+          <div class="try-text-box">
+            <label class="dropzone-title" for="try-text" data-i18n="try.textLabel">Paste text or a screenshot</label>
+            <p id="try-ocr-guide" class="dropzone-hint" data-i18n="try.ocrGuide" hidden>Compare the text with the image. Correct numbers and units before checking.</p>
+            <textarea id="try-text" rows="5" disabled spellcheck="false" autocomplete="off" dir="auto" data-i18n-attr="placeholder:try.placeholder" placeholder="Paste a post, report excerpt or image"></textarea>
+            <div class="try-text-actions">
+              <button id="try-submit" class="btn btn-primary" type="button" data-i18n="try.submit" disabled>Check text locally</button>
+              <button id="try-clear" class="btn btn-secondary" type="button" data-i18n="try.clear" disabled>Clear</button>
+            </div>
+          </div>
         </div>
+        <button type="button" id="try-cancel" class="btn btn-secondary" data-i18n="try.cancel" hidden>Cancel recognition</button>
 
         <div id="try-progress" class="try-progress" hidden>
           <progress id="try-progress-bar" class="try-progress-bar" max="1" aria-labelledby="try-status"></progress>

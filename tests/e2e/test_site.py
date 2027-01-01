@@ -58,6 +58,7 @@ PYODIDE_ENV = "HULANSIAO_PYODIDE_DIR"
 #: data-i18n keys whose text is the same in both languages (file types and product names).
 LANGUAGE_NEUTRAL = {
     "catches.deck.meta",
+    "try.dropHint",
     "install.dockerTitle",
     "try.downloadHtml",
     "try.downloadJson",
@@ -309,23 +310,50 @@ def test_try_refuses_other_files_before_loading_the_checker(
     page = seen.page
     expect(page.locator("#try-file-input")).to_be_enabled()
     accept = (page.locator("#try-file-input").get_attribute("accept") or "").split(",")
-    assert {".pptx", ".pdf", "application/pdf"} <= set(accept)
+    assert {
+        ".pptx",
+        ".pdf",
+        "application/pdf",
+        ".docx",
+        ".xlsx",
+        ".txt",
+        ".md",
+        ".markdown",
+        ".csv",
+        ".tsv",
+        ".jpg",
+        ".jpeg",
+        ".png",
+        ".webp",
+    } <= set(accept)
     expect(page.locator("#try-size")).to_contain_text("about 18 MB")
-    expect(page.locator("#try-limit")).to_have_text("Up to 1 MB.")
+    expect(page.locator("#try-limit")).to_have_text("up to 1 MiB")
     expect(page.locator("#try-unavailable")).to_be_hidden()
 
     page.locator("#try-file-input").set_input_files(
-        {"name": "notes.txt", "mimeType": "text/plain", "buffer": b"fictional notes"}
+        {"name": "notes.bin", "mimeType": "application/octet-stream", "buffer": b"fictional notes"}
     )
     error = page.locator("#try-error-text")
     expect(error).to_have_text(
-        "Choose a PPTX or PDF pitch deck. For other formats, use the command line."
+        "Choose a supported document, text file or image, or paste the text."
     )
     page.locator("#lang-toggle").click()
-    expect(error).to_have_text("請選擇 PPTX 或 PDF 投資簡報。其他格式請改用命令列工具。")
+    expect(error).to_have_text("請選擇上方列出的文件、文字檔或圖片，也可以直接貼上文字。")
     page.locator("#lang-toggle").click()
 
-    for name in ("big.pdf", "big.pptx"):
+    page.locator("#try-text").fill("Draft for review")
+    for bad, hint in (("old.ppt", "Save older PPT"), ("fake.jpg", "Cannot read this image")):
+        page.locator("#try-file-input").set_input_files(
+            {"name": bad, "mimeType": "application/octet-stream", "buffer": b"not a file"}
+        )
+        expect(error).to_contain_text(hint)
+        expect(page.locator("#try-text")).to_have_value("Draft for review")
+    page.locator("#try-file-input").set_input_files(
+        {"name": "large.txt", "mimeType": "text/plain", "buffer": bytes(MB + 1)}
+    )
+    expect(error).to_contain_text("Text exceeds 1 MiB")
+
+    for name in ("big.pdf", "big.pptx", "big.docx", "big.xlsx"):
         page.locator("#try-file-input").set_input_files(
             {"name": name, "mimeType": "application/octet-stream", "buffer": bytes(MB + 1)}
         )

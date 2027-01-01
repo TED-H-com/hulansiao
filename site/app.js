@@ -113,7 +113,7 @@
       "findings.other": "{n} findings",
 
       "try.title": "Try it in your browser",
-      "try.lead": "Check PPTX slides or selectable PDF text in this tab. Files stay on your device. PDFs use report checks here. For papers, choose paper mode in the local app. Keyword lookup is optional.",
+      "try.lead": "Files and pasted text stay in this tab. Check the recognized text before auditing an image. For scanned PDFs or paper citations, use the local app.",
       "audit.onlyOpen": "Only show open statements",
       "audit.claims": "Candidate statements · {n} · Readable pages {read}/{total} · Select a passage to look it up",
       "audit.truncated": "List truncated",
@@ -164,27 +164,46 @@
       "check.results": "Related TFC reports · {n}. Compare the original claim, date and context before applying any rating.",
       "check.fallback": "Search on the TFC website ↗",
       "try.size": "The first check downloads about {mb} MB (the Python runtime, its packages and hulansiao), so it takes a moment; later checks in this tab reuse them.",
-      "try.dropTitle": "Drop a PPTX or PDF report here, or click to choose",
-      "try.dropHint": "Scanned pages need the OCR extra in the local app.",
-      "try.limit": "Up to {mb} MB.",
+      "try.dropTitle": "Drop a file here or click to choose",
+      "try.dropHint": "PPTX · PDF · DOCX · XLSX",
+      "try.textLimit": "up to 1 MiB",
+      "try.imageLimit": "up to 15 MiB",
+      "try.textLabel": "Paste text or a screenshot",
+      "try.placeholder": "Paste a post, report excerpt or image",
+      "try.submit": "Check text locally",
+      "try.confirm": "Confirm and check text",
+      "try.clear": "Clear",
+      "try.cancel": "Cancel recognition",
+      "try.preview": "Image for comparison",
+      "try.ocrGuide": "Compare the text with the image. Correct numbers and units before checking.",
+      "try.stage.ocr": "Recognizing Chinese and English in this tab…",
+      "try.ocrReady": "Text ready for your review.",
+      "try.err.legacy_office": "Save older PPT, DOC or XLS files as PPTX, DOCX, XLSX or a searchable PDF first.",
+      "try.err.text_limit": "Text exceeds 1 MiB. Check a shorter excerpt.",
+      "try.err.ocr_invalid": "Cannot read this image. Choose a still JPG, PNG or WebP.",
+      "try.err.ocr_limit": "Choose an image up to 15 MiB and 16 megapixels, with neither side over 8192 pixels.",
+      "try.err.ocr_failed": "Text recognition failed. Reload the page or paste the text.",
+      "try.err.ocr_timeout": "Recognition timed out. Crop the image and try again.",
+      "check.offset": "Text · character {n}",
+      "try.limit": "up to {mb} MiB",
       "try.unavailable": "The in-browser checker is not available here. Use the command line instead.",
       "try.stage.file": "Reading the file…",
       "try.stage.runtime": "Loading the Python runtime…",
       "try.stage.packages": "Loading Python packages…",
       "try.stage.install": "Installing hulansiao…",
-      "try.stage.read": "Reading the deck…",
-      "try.stage.facts": "Extracting figures from the deck…",
-      "try.stage.checks": "Running the deck checks…",
+      "try.stage.read": "Reading the document…",
+      "try.stage.facts": "Extracting figures…",
+      "try.stage.checks": "Running local checks…",
       "try.stage.render": "Writing the reports…",
       "try.done": "Check complete.",
-      "try.err.unsupported_target": "Choose a PPTX or PDF pitch deck. For other formats, use the command line.",
+      "try.err.unsupported_target": "Choose a supported document, text file or image, or paste the text.",
       "try.err.too_large": "This file is larger than {mb} MB, the limit of the in-browser checker. Use the command line instead.",
       "try.err.unavailable": "The in-browser checker is not available here. Use the command line instead.",
       "try.err.runtime": "The Python runtime could not be loaded in this browser. Reload the page to try again, or use the command line.",
-      "try.err.no_readable_text": "No readable text was found. Use the original deck or run text recognition (OCR) on scanned pages, then try again.",
-      "try.err.input_error": "This file could not be read as a PPTX or PDF deck.",
-      "try.err.limit_exceeded": "This deck goes over one of the checker's safety limits (size, number of parts or compression ratio).",
-      "try.err.unsafe_input": "This deck contains a part the checker refuses to open for safety reasons.",
+      "try.err.no_readable_text": "No readable text found. Paste the text or choose a clearer image or a file with selectable text.",
+      "try.err.input_error": "The file could not be read. Check its format and encoding.",
+      "try.err.limit_exceeded": "The input exceeds a safety limit for size, parts or compression.",
+      "try.err.unsafe_input": "The checker cannot safely open part of this file.",
       "try.err.internal": "The checker stopped with an internal error. Reload the page to try again, or use the command line.",
       "try.err.detail": "Details: {detail}",
       "try.coverage": "Coverage and limitations",
@@ -343,7 +362,7 @@
       "findings.other": "{n} 項發現",
 
       "try.title": "在瀏覽器中試用",
-      "try.lead": "在瀏覽器初查 PPTX 或 PDF，檔案不會上傳。這裡一律用報告模式檢查 PDF 可選取的文字。查引文請在本機版選「論文」。選定關鍵字後可另行查證。",
+      "try.lead": "檔案與貼上的文字都在本分頁處理。圖片會先辨識文字，等你核對後再查。掃描版 PDF 和論文引文請用本機版。",
       "audit.onlyOpen": "只看待複核或查證的原句",
       "audit.claims": "查核清單 {n} 項 · 可讀頁數 {read}/{total} · 點選原句帶入查證",
       "audit.truncated": "清單已截斷",
@@ -394,27 +413,46 @@
       "check.results": "找到 {n} 篇 TFC 相關報告。請核對原始說法、時間與適用範圍。標籤是原報告的判定。",
       "check.fallback": "前往 TFC 官網搜尋 ↗",
       "try.size": "第一次檢驗會下載約 {mb} MB（Python 執行環境、相關套件與 hulansiao），需要一點時間；同一分頁之後的檢驗會直接沿用。",
-      "try.dropTitle": "拖放 PPTX 或 PDF 報告，或點擊選擇檔案",
-      "try.dropHint": "本機版可安裝 OCR 套件，辨識掃描頁後逐項核對。",
-      "try.limit": "上限 {mb} MB。",
+      "try.dropTitle": "拖放檔案，或點這裡選擇",
+      "try.dropHint": "PPTX · PDF · DOCX · XLSX",
+      "try.textLimit": "上限 1 MiB",
+      "try.imageLimit": "上限 15 MiB",
+      "try.textLabel": "貼上文字或截圖",
+      "try.placeholder": "貼上貼文、報告段落或圖片",
+      "try.submit": "在本機查核文字",
+      "try.confirm": "確認文字並查核",
+      "try.clear": "清除",
+      "try.cancel": "取消辨識",
+      "try.preview": "核對用原圖",
+      "try.ocrGuide": "請對照原圖修正數字、單位與文字。查核只涵蓋你確認的文字。",
+      "try.stage.ocr": "正在本分頁辨識繁體中文與英文…",
+      "try.ocrReady": "文字辨識完成，請核對。",
+      "try.err.legacy_office": "舊版 PPT、DOC、XLS 請先另存為 PPTX、DOCX、XLSX，或可選取文字的 PDF。",
+      "try.err.text_limit": "文字超過 1 MiB，請分段查核。",
+      "try.err.ocr_invalid": "無法讀取圖片，請選擇靜態 JPG、PNG 或 WebP。",
+      "try.err.ocr_limit": "圖片限 15 MiB、1,600 萬畫素以內，長寬各不超過 8,192 像素。",
+      "try.err.ocr_failed": "文字辨識失敗，請重新載入或直接貼上文字。",
+      "try.err.ocr_timeout": "辨識逾時，請裁切圖片後重試。",
+      "check.offset": "文字第 {n} 字",
+      "try.limit": "上限 {mb} MiB",
       "try.unavailable": "這裡無法使用瀏覽器內建檢驗器，請改用命令列工具。",
       "try.stage.file": "正在讀取檔案…",
       "try.stage.runtime": "正在載入 Python 執行環境…",
       "try.stage.packages": "正在載入 Python 套件…",
       "try.stage.install": "正在安裝 hulansiao…",
-      "try.stage.read": "正在讀取簡報…",
-      "try.stage.facts": "正在擷取簡報中的數字…",
-      "try.stage.checks": "正在執行簡報檢驗…",
+      "try.stage.read": "正在讀取文件…",
+      "try.stage.facts": "正在擷取數字…",
+      "try.stage.checks": "正在執行本機檢查…",
       "try.stage.render": "正在產生報告…",
       "try.done": "檢驗完成。",
-      "try.err.unsupported_target": "請選擇 PPTX 或 PDF 投資簡報。其他格式請改用命令列工具。",
+      "try.err.unsupported_target": "請選擇上方列出的文件、文字檔或圖片，也可以直接貼上文字。",
       "try.err.too_large": "檔案超過瀏覽器檢驗器的 {mb} MB 上限，請改用命令列工具。",
       "try.err.unavailable": "這裡無法使用瀏覽器內建檢驗器，請改用命令列工具。",
       "try.err.runtime": "此瀏覽器無法載入 Python 執行環境。請重新整理頁面再試一次，或改用命令列工具。",
-      "try.err.no_readable_text": "找不到可讀取的文字。請使用簡報原檔，或先對掃描頁面做文字辨識（OCR）再試一次。",
-      "try.err.input_error": "無法將這個檔案當作 PPTX 或 PDF 簡報讀取。",
-      "try.err.limit_exceeded": "這份簡報超出檢驗器的安全上限（檔案大小、內部檔案數量或壓縮比）。",
-      "try.err.unsafe_input": "這份簡報含有檢驗器基於安全考量拒絕開啟的內容。",
+      "try.err.no_readable_text": "找不到可讀取的文字。請改用清晰的圖片、可選取文字的文件，或先在本機版進行文字辨識。",
+      "try.err.input_error": "無法讀取檔案，請檢查格式及文字編碼。",
+      "try.err.limit_exceeded": "內容超出安全上限，請確認大小、內部檔案數量或壓縮比。",
+      "try.err.unsafe_input": "為了安全，檢驗器無法開啟這份檔案中的部分內容。",
       "try.err.internal": "檢驗器發生內部錯誤而中止。請重新整理頁面再試一次，或改用命令列工具。",
       "try.err.detail": "詳細訊息：{detail}",
       "try.coverage": "檢驗範圍與限制",
@@ -486,6 +524,7 @@
   /* Error codes from try.js (and the engine) that have their own message. */
   const TRY_ERRORS = new Set([
     "unsupported_target",
+    "legacy_office", "text_limit", "ocr_invalid", "ocr_limit", "ocr_failed", "ocr_timeout",
     "too_large",
     "unavailable",
     "runtime",
@@ -903,6 +942,10 @@
   }
 
   function setTryEnabled(enabled) {
+    const text = byId("try-text");
+    text.disabled = !enabled;
+    byId("try-submit").disabled = !enabled || !text.value.trim();
+    byId("try-clear").disabled = !enabled || (!text.value && byId("try-preview").hidden);
     byId("try-file-input").disabled = !enabled;
     byId("try-dropzone").classList.toggle("is-disabled", !enabled);
   }
@@ -978,13 +1021,21 @@
     ["fact-clarification", "事實釐清"], ["evidence-insufficient", "證據不足"]
   ]);
 
+  function locationLabel(span) {
+    if (span.page) return t("check.page", { n: span.page });
+    if (span.slide_index || span.document?.startsWith("slide-")) {
+      return t("check.slide", { n: span.slide_index || span.document.slice(6) });
+    }
+    return t("check.offset", { n: (span.start ?? 0) + 1 });
+  }
+
   function renderLookup() {
     const input = byId("check-query");
     const choices = tryState.result ? tryState.result.suggestions : [];
     byId("check-guide").hidden = !tryState.result;
     byId("check-guide").textContent = t(choices.length ? "check.suggested" : "check.none");
     byId("check-choices").replaceChildren(...choices.map(function (item) {
-      const place = item.page ? t("check.page", { n: item.page }) : t("check.slide", { n: item.document.slice(6) });
+      const place = locationLabel(item);
       const button = el("button", { type: "button", "aria-pressed": String(lookup.selected === item) },
         [el("strong", null, place), item.text]);
       button.addEventListener("click", function () {
@@ -1221,7 +1272,7 @@
     }) + (inv.truncated ? " · " + t("audit.truncated") : "");
     for (const item of rows) {
       const p = item.passage;
-      const where = p.page ? t("check.page", { n: p.page }) : t("check.slide", { n: p.document.slice(6) });
+      const where = locationLabel(p);
       const button = el("button", { type: "button" }, [
         el("strong", null, where + " · " + t("audit." + item.status) + " "), p.quote
       ]);
@@ -1241,6 +1292,10 @@
     const wrap = byId("try-result");
     const result = tryState.result;
     if (!result) {
+      for (const id of ["try-result-title", "try-result-badge", "try-result-findings", "try-notices",
+                        "try-equations", "try-findings", "try-verified-title", "try-claims-title"]) {
+        byId(id).replaceChildren();
+      }
       wrap.hidden = true;
       return;
     }
@@ -1253,7 +1308,7 @@
     badge.textContent = formatBadgeText(score.value, score.band);
     byId("try-result-findings").textContent = formatFindings(findings.length);
 
-    const checks = (report.stages || []).filter(stage => stage.name.startsWith("pptx."));
+    const checks = (report.stages || []).filter(stage => /^(?:pptx|social)\./.test(stage.name));
     byId("check-scope").textContent = t("check.scope", {
       ran: checks.filter(stage => stage.status === "RAN").length,
       skipped: checks.filter(stage => stage.status === "SKIPPED").length
@@ -1277,7 +1332,7 @@
     byId("try-verified-title").textContent = t("audit.verified", { n: verified.length });
     byId("try-equations").replaceChildren(...verified.map(function (v) {
       const a = v.evidence[0];
-      const where = a.page ? t("check.page", { n: a.page }) : t("check.slide", { n: a.slide_index });
+      const where = locationLabel(a);
       return el("li", null, [el("strong", null, where + " · " + v.title), el("div", null, a.quote)]);
     }));
     byId("try-findings").replaceChildren(...items);
@@ -1288,7 +1343,7 @@
 
   function downloadName(fileName, suffix) {
     const base = String(fileName || "deck")
-      .replace(/\.(?:pptx|pdf)$/i, "")
+      .replace(/\.(?:pptx|pdf|txt|md|markdown|csv|tsv|docx|xlsx)$/i, "")
       .replace(/[^a-zA-Z0-9._\u4e00-\u9fff-]+/g, "-")
       .replace(/^[-.]+|-+$/g, "");
     return (base || "deck") + "-hulan-report" + suffix;
@@ -1308,7 +1363,27 @@
     renderTryResult();
   }
 
-  function resetTry(focusInput) {
+  function showPreview(visible) {
+    byId("try-preview").hidden = !visible;
+    byId("try-dropzone").hidden = visible;
+    byId("try-file-input").hidden = visible;
+    byId("try-ocr-guide").hidden = !visible;
+    const submit = byId("try-submit");
+    submit.dataset.i18n = visible ? "try.confirm" : "try.submit";
+    submit.textContent = t(submit.dataset.i18n);
+    if (!visible) {
+      const image = byId("try-image");
+      image.width = image.height = 0;
+    }
+  }
+
+  function resetTry(focusInput, keepText = false) {
+    window.hulansiaoOCR?.cancel();
+    byId("try-cancel").hidden = true;
+    if (!keepText) {
+      byId("try-text").value = "";
+      showPreview(false);
+    }
     tryState.runId += 1;
     tryState.busy = false;
     tryState.progress = null;
@@ -1319,6 +1394,7 @@
     revokeBlobUrls();
     for (const item of DOWNLOADS) {
       byId(item.id).removeAttribute("href");
+      byId(item.id).removeAttribute("download");
     }
     byId("try-iframe").removeAttribute("srcdoc");
     renderTryStatus();
@@ -1346,13 +1422,14 @@
     renderTryError();
   }
 
-  async function chooseFile(file) {
+  async function chooseFile(file, fromText = false) {
     if (!file || tryState.busy) {
       return;
     }
     const info = tryState.info;
     const checker = window.HulansiaoTry;
-    resetTry(false);
+    // Keep the current draft and original image until a replacement succeeds.
+    resetTry(false, true);
     if (!info || !checker) {
       failTry("unavailable");
       return;
@@ -1363,6 +1440,25 @@
     tryState.progress = { stage: "file", fraction: null };
     renderTryStatus();
     try {
+      if (/\.(?:jpe?g|png|webp)$/i.test(file.name)) {
+        if (!window.hulansiaoOCR) return failTry("ocr_failed");
+        byId("try-cancel").hidden = false;
+        const preview = byId("try-image").cloneNode(false);
+        const text = await window.hulansiaoOCR.recognize(file, (fraction) => {
+          if (runId !== tryState.runId) return;
+          tryState.progress = { stage: "ocr", fraction };
+          renderTryStatus();
+        }, preview);
+        if (runId !== tryState.runId) return;
+        if (!text.trim()) return failTry("no_readable_text");
+        byId("try-image").replaceWith(preview);
+        byId("try-text").value = text;
+        showPreview(true);
+        tryState.progress = null;
+        tryState.statusKey = "try.ocrReady";
+        renderTryStatus();
+        return;
+      }
       const result = await checker.audit(file, function (event) {
         if (runId === tryState.runId) {
           tryState.progress = event;
@@ -1375,6 +1471,10 @@
       tryState.progress = null;
       tryState.statusKey = "try.done";
       renderTryStatus();
+      if (!fromText) {
+        showPreview(false);
+        byId("try-text").value = "";
+      }
       showTryResult(file.name, result);
     } catch (err) {
       if (runId !== tryState.runId) {
@@ -1386,7 +1486,9 @@
     } finally {
       if (runId === tryState.runId) {
         tryState.busy = false;
+        byId("try-cancel").hidden = true;
         setTryEnabled(true);
+        if (tryState.statusKey === "try.ocrReady") byId("try-text").focus();
         byId("try-file-input").value = "";
       }
     }
@@ -1397,6 +1499,31 @@
     byId("try-open").addEventListener("change", renderClaims);
     const input = byId("try-file-input");
     const dropzone = byId("try-dropzone");
+
+    const text = byId("try-text");
+    text.addEventListener("input", function () {
+      if (tryState.result || tryState.error) resetTry(false, true);
+      setTryEnabled(canDrop());
+    });
+    text.addEventListener("paste", function (event) {
+      const image = event.clipboardData?.files[0];
+      if (image && !event.clipboardData.getData("text/plain") && canDrop()) {
+        event.preventDefault();
+        chooseFile(image);
+      }
+    });
+    byId("try-submit").addEventListener("click", function () {
+      const name = byId("try-preview").hidden ? "pasted.txt" : "confirmed-ocr.txt";
+      chooseFile(new File([text.value], name, { type: "text/plain" }), true);
+    });
+    byId("try-clear").addEventListener("click", function () {
+      resetTry(false);
+      text.focus();
+    });
+    byId("try-cancel").addEventListener("click", function () {
+      resetTry(false, true);
+      text.focus();
+    });
 
     input.addEventListener("change", function () {
       if (input.files && input.files[0]) {

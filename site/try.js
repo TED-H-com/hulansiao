@@ -168,9 +168,13 @@
 
   async function audit(file, onProgress) {
     const manifest = await loadManifest();
-    if (!file || !/\.(?:pptx|pdf)$/i.test(file.name || "")) {
+    const name = file?.name || "";
+    if (/\.(?:ppt|doc|xls)$/i.test(name)) throw failure("legacy_office");
+    const isText = /\.(?:txt|md|markdown|csv|tsv)$/i.test(name);
+    if (!isText && !/\.(?:pptx|pdf|docx|xlsx)$/i.test(name)) {
       throw failure("unsupported_target");
     }
+    if (isText && file.size > 1024 * 1024) throw failure("text_limit");
     if (file.size > manifest.max_deck_bytes) {
       throw failure("too_large", file.size + " bytes");
     }

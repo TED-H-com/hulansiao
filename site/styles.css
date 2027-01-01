@@ -818,6 +818,43 @@ pre code {
 /* Try it in your browser */
 .try-picker {
   position: relative;
+  display: grid;
+  gap: 1rem;
+}
+
+.try-text-box,
+#try-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 1.25rem;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+#try-preview { justify-content: safe center; overflow: auto; max-height: 28rem; }
+#try-image { width: 100%; height: auto; flex: none; }
+#try-ocr-guide { margin: 0; }
+#try-text {
+  flex: 1;
+  width: 100%;
+  resize: vertical;
+  min-height: 8rem;
+  padding: 0.75rem;
+  font: inherit;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+}
+
+.try-text-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.try-text-actions button:disabled { opacity: 0.55; cursor: not-allowed; }
+#try-cancel { margin-top: 1rem; }
+@media (min-width: 800px) {
+  .try-picker { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 .file-input-hidden {
