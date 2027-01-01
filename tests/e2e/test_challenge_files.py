@@ -7,7 +7,9 @@ two formats measures extraction and evidence locations, not out-of-sample qualit
 from __future__ import annotations
 
 import html
+import json
 import unicodedata
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -76,7 +78,12 @@ def test_each_development_document_in_pptx_and_pdf() -> None:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         page = browser.new_page(locale="zh-TW")
-        for doc in generate_challenge.documents():
+        corpus = Path(__file__).parents[1] / "fixtures" / "business_reports.jsonl"
+        reports: list[generate_challenge.Document] = [
+            json.loads(row) for row in corpus.read_bytes().splitlines()
+        ]
+        assert len(reports) == 20
+        for doc in [*generate_challenge.documents(), *reports]:
             pages = doc["pages"]
             deck = build_deck(
                 [SlideSpec(p.split("\n")[0], body=p.split("\n", 1)[1]) for p in pages]
