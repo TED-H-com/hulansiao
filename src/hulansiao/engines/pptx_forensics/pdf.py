@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from itertools import pairwise
+from itertools import islice, pairwise
 from typing import ClassVar
 
 from hulansiao.core.errors import InputError, LimitExceededError
@@ -69,9 +69,12 @@ _REPORT_HEADING = re.compile(
     r"\b(?:invoice|receipt|balance sheet|order book|expense report|reconciliation)\b",
     re.IGNORECASE,
 )
+# Enter each run of digits only once, even when a unit is absent. A PDF
+# extractor may flatten an entire column of identifiers into one long line.
+_FIGURE = r"(?<![0-9])(?<![0-9][,.])[0-9]++(?:[,.][0-9]++)*+"
 _MEASURED = re.compile(
-    r"[0-9][0-9,.]*\s*(?:[%％]|家|輛|人|台|位|名|筆|件|冊|間|份|戶|張|個|元|萬|億|小時|盞)"
-    r"|[$£€]\s*[0-9]|\b[0-9][0-9,.]*\s+[a-z]{2,}\b",
+    rf"{_FIGURE}\s*(?:[%％]|家|輛|人|台|位|名|筆|件|冊|間|份|戶|張|個|元|萬|億|小時|盞)"
+    rf"|[$£€]\s*[0-9]|\b{_FIGURE}\s+[a-z]{{2,}}\b",
     re.IGNORECASE,
 )
 
@@ -91,7 +94,7 @@ def _operating_report(pages: PdfPages, lines: list[str], head: str, text: str) -
             continue
         # A date or page number alone is a weak signal. Look for two
         # quantities in one passage or a distinct amount under a report heading.
-        values = re.findall(r"[0-9]+(?:[,.][0-9]+)*", line)
+        values = [m[0] for m in islice(re.finditer(_FIGURE, line), 2)]
         if len(values) >= 2 or (
             has_heading and values and not re.fullmatch(r"(?:19|20)[0-9]{2}", values[0])
         ):

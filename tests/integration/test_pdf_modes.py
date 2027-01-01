@@ -36,6 +36,15 @@ def test_report_signals(lines: tuple[str, ...], landscape: bool, expected: bool)
     assert is_pdf_deck(pages) is expected
 
 
+@pytest.mark.timeout(5)
+@pytest.mark.parametrize("digits", ["9" * 40_000, "9,234" * 8_000])
+def test_unlabelled_digit_runs_do_not_hide_later_measurements(digits: str) -> None:
+    lines = ("Monthly report", digits)
+    assert not is_pdf_deck(PdfPages("r.pdf", "b" * 64, 41_000, (lines,), 1))
+    with_amount = (*lines, "總收入,12,345.50 元。")
+    assert is_pdf_deck(PdfPages("r.pdf", "b" * 64, 41_000, (with_amount,), 1))
+
+
 def test_explicit_pdf_mode_is_local_to_the_service_and_keeps_source_scope(tmp_path: Path) -> None:
     file = tmp_path / "ambiguous.pdf"
     file.write_bytes(text_pdf([["Abstract", "A sample of 10 items was evaluated."]]))
