@@ -97,6 +97,15 @@
       <span id="file-name"></span>
       <button type="button" id="file-clear" class="ghost small" aria-label="Remove file">×</button>
     </div>
+    <div class="review-option">
+      <label>
+        <input type="checkbox" id="require-review" name="require_review" aria-describedby="review-hint">
+        <span data-i18n="require_review">Require both AI reviews before saving a report</span>
+      </label>
+      <p id="review-hint" class="muted fine" role="status" tabindex="-1"></p>
+      <button type="button" id="review-key" class="ghost small" aria-haspopup="dialog"
+        aria-controls="key-dialog" data-i18n="key_button" hidden>LLM key</button>
+    </div>
     <div class="drop-actions">
       <label class="file-pick ghost">
         <input type="file" id="file" name="file" accept=".pptx,.pdf,.png,.jpg,.jpeg,.gif,.webp,.mp4,.mov,.webm,.html,.htm,.json,.md,.txt">
@@ -162,7 +171,7 @@
   </section>
 </main>
 <footer class="foot">
-  <p data-i18n="footer">Findings flag claims for human review; they are not legal conclusions. Files are processed on this machine only.</p>
+  <p data-i18n="footer">Findings need human review. When AI is enabled, the selected provider receives excerpts from the material.</p>
 </footer>
 <script src="/static/app.js"></script>
 </body>

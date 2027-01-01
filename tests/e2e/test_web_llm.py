@@ -471,3 +471,86 @@ def test_the_key_dialog_asks_for_the_settings_again_after_they_failed_to_load(
         assert not errors, errors
     finally:
         page.close()
+
+
+def test_optional_review_blocks_upload_until_keyed_and_completes_both_passes(
+    tmp_path: Path, browser: Browser, upstream: str
+) -> None:
+    # Exercise an ordinary configured provider endpoint using a loopback wire fixture.
+    # HULANSIAO_MOCK_UPSTREAM itself is deliberately ineligible for full review.
+    env = {
+        "HULANSIAO_OPENAI_BASE_URL": f"{upstream}/openai",
+        "NO_PROXY": "127.0.0.1",
+        "no_proxy": "127.0.0.1",
+    }
+    with running_server(tmp_path, env=env) as running:
+        seen = visit(browser, running.base_url, 390, 844)
+        page = seen.page
+        try:
+            posts: list[str] = []
+            page.on("request", lambda req: posts.append(req.url) if req.method == "POST" else None)
+            checkbox = page.locator("#require-review")
+            note = page.locator("#review-hint")
+            expect(checkbox).not_to_be_checked()
+            expect(checkbox).to_be_enabled()
+            page.set_input_files("#file", str(deck_file(tmp_path, 390)))
+            checkbox.check()
+            expect(note).to_contain_text("API key")
+            page.click("#submit")
+            expect(page.locator("#review-key")).to_be_focused()
+            assert not posts
+            assert_no_horizontal_overflow(page, 390)
+            page.click("#lang-toggle")
+            expect(note).to_contain_text("API 金鑰")
+            page.click("#lang-toggle")
+            page.click("#review-key")
+            save_key_for_openai(page)
+            expect(note).to_contain_text("source excerpts")
+            expect(page.locator("#review-key")).to_be_hidden()
+            with page.expect_response(
+                lambda response: (
+                    response.url.endswith("/api/audits") and response.request.method == "POST"
+                )
+            ) as started:
+                page.click("#submit")
+            assert started.value.json()["require_review"] is True
+            expect(page.locator("#result-band")).to_contain_text(
+                "Two AI reviews completed", timeout=30000
+            )
+            checkbox.uncheck()
+            page.click("#key-button")
+            page.click("#key-forget")
+            with page.expect_response(
+                lambda response: (
+                    response.url.endswith("/api/audits") and response.request.method == "POST"
+                )
+            ) as normal:
+                page.click("#submit")
+            assert normal.value.json()["require_review"] is False
+            expect(page.locator("#result-band")).to_contain_text("Preliminary", timeout=30000)
+            assert not seen.problems
+            assert_no_horizontal_overflow(page, 390)
+        finally:
+            page.close()
+
+
+def test_server_review_policy_locks_checkbox_and_explains_mock_limit(
+    tmp_path: Path, browser: Browser, upstream: str
+) -> None:
+    env = {"HULANSIAO_REQUIRE_REVIEW": "1", "HULANSIAO_MOCK_UPSTREAM": upstream}
+    with running_server(tmp_path, env=env) as running:
+        seen = visit(browser, running.base_url, 1440, 900)
+        page = seen.page
+        try:
+            checkbox = page.locator("#require-review")
+            expect(checkbox).to_be_checked()
+            expect(checkbox).to_be_disabled()
+            expect(page.locator("#review-hint")).to_contain_text("Required by this server")
+            expect(page.locator("#review-hint")).to_contain_text("Local Mock Upstream")
+            expect(page.locator("#review-key")).to_be_hidden()
+            page.fill("#target", "Our fictional pilot sold ten thousand tickets.")
+            page.click("#submit")
+            expect(page.locator("#review-hint")).to_be_focused()
+            assert not seen.problems
+        finally:
+            page.close()

@@ -9,11 +9,18 @@ const I18N = {
     placeholder: "Paste a URL, DOI, arXiv id or the post text — or drop a .pptx / .pdf / image / video here, or paste a screenshot.",
     choose_file: "Choose file",
     audit: "Audit",
+    require_review: "Require both AI reviews before saving a report",
+    review_optional: "A preliminary report is allowed if full review is unavailable.",
+    review_forced: "Required by this server.",
+    review_ready: "The provider receives source excerpts for both reviews. An incomplete review produces no report.",
+    review_key: "Choose an online provider and add its API key to run both reviews.",
+    review_unavailable: "Full review needs an online server without the Local Mock Upstream.",
+    review_config: "Waiting for review settings. Use the LLM key button to retry if necessary.",
     progress: "Audit in progress",
     cancel: "Cancel",
     findings: "Findings",
     recent: "Recent audits (this server session)",
-    footer: "Findings flag claims for human review; they are not legal conclusions. Files are processed on this machine only.",
+    footer: "Findings need human review. When AI is enabled, the selected provider receives excerpts from the material.",
     dl_html: "HTML report", dl_json: "JSON", dl_md: "Markdown", dl_png: "Share card", dl_png_portrait: "Portrait card",
     claim: "Claim", evidence: "Evidence", raw_trace: "Raw trace", open: "Open",
     nothing: "Paste something or drop a file first.",
@@ -90,11 +97,18 @@ const I18N = {
     placeholder: "貼上網址、DOI、arXiv 編號或貼文內容，或把 .pptx / .pdf / 圖片 / 影片拖進來，也可以直接貼上截圖。",
     choose_file: "選擇檔案",
     audit: "開始查核",
+    require_review: "兩輪 AI 複核都完成後才產生報告",
+    review_optional: "若無法完成兩輪複核，仍可取得初查報告。",
+    review_forced: "伺服器已強制啟用雙審。",
+    review_ready: "兩輪複核都會將原文摘錄傳給供應商。任一輪未完成就不會產生報告。",
+    review_key: "請選擇線上供應商，並輸入 API 金鑰以啟用雙審。",
+    review_unavailable: "完整複核需要連線。請關閉伺服器的離線模式及本機模擬服務。",
+    review_config: "正在等候複核設定，若無法載入可用「LLM 金鑰」按鈕重試。",
     progress: "查核進行中",
     cancel: "取消",
     findings: "發現",
     recent: "最近的查核（本次伺服器執行期間）",
-    footer: "發現僅標示需要人工複核的主張，並非法律結論。檔案只在這台電腦上處理。",
+    footer: "查核結果需要人工複核。啟用 AI 時，選用的供應商會收到原文摘錄。",
     dl_html: "HTML 報告", dl_json: "JSON", dl_md: "Markdown", dl_png: "分享卡", dl_png_portrait: "直式分享卡",
     claim: "主張", evidence: "證據", raw_trace: "原始追蹤", open: "開啟",
     nothing: "請先貼上內容或拖入檔案。",
@@ -295,6 +309,28 @@ function renderChip() {
   chip.dataset.state = mode;
   chip.textContent = text;
   chip.title = text;
+  renderReview();
+}
+
+// Selecting a browser provider replaces the server provider for this request.
+function renderReview() {
+  const box = $("require-review");
+  const policy = state.config;
+  const own = readByok();
+  const forced = Boolean(policy?.require_review);
+  if (forced) box.checked = true;
+  box.disabled = forced;
+  const keyed = own ? own.key && providerInfo(own.provider)?.needs_key : policy?.server_keyed;
+  let hint = "review_optional";
+  if (box.checked) {
+    if (!policy) hint = "review_config";
+    else if (!policy.review_available) hint = "review_unavailable";
+    else hint = keyed ? "review_ready" : "review_key";
+  }
+  const note = $("review-hint");
+  note.textContent = (forced ? t("review_forced") + " " : "") + t(hint);
+  $("review-key").hidden = hint !== "review_key" && hint !== "review_config";
+  return !box.checked || hint === "review_ready";
 }
 
 function keyError(message) {
@@ -383,6 +419,8 @@ function forgetKey() {
 
 function wireKeyDialog() {
   $("key-button").addEventListener("click", openKeyDialog);
+  $("review-key").addEventListener("click", openKeyDialog);
+  $("require-review").addEventListener("change", renderReview);
   $("key-form").addEventListener("submit", saveKey);
   $("key-provider").addEventListener("change", chooseProvider);
   $("key-cancel").addEventListener("click", closeKeyDialog);
@@ -464,7 +502,12 @@ async function submit(event) {
     showError(t("nothing"));
     return;
   }
+  if (!renderReview()) {
+    ($("review-key").hidden ? $("review-hint") : $("review-key")).focus();
+    return;
+  }
   const form = new FormData();
+  if ($("require-review").checked) form.append("require_review", "true");
   if (state.file) form.append("file", state.file, state.file.name);
   else form.append("target", text);
   $("submit").disabled = true;
