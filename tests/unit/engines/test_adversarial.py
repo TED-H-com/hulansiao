@@ -221,7 +221,7 @@ def test_verbatim_quotes_become_capped_probabilistic_findings(tmp_path: Path) ->
     )
     assert outcome.notices[-1].startswith("LLM review (fake fake-model-1, vc_due_diligence): ")
     assert outcome.notices[-1].endswith(
-        "1 request, 1 item returned, 1 kept as probabilistic findings (confidence at most 0.6), "
+        "1 request, 1 item returned, 1 kept for comparison (confidence at most 0.6), "
         "0 challenges. LLM findings need human review."
     )
 
@@ -854,3 +854,100 @@ def test_interrogation_selects_the_pdf_page_of_a_deterministic_anchor() -> None:
     text = llm.requests[0].messages[0].text
     assert 'id="page-2"' in text
     assert 'id="page-1"' not in text
+
+
+def test_dual_review_matches_evidence_without_sharing_suggestions(tmp_path: Path) -> None:
+    llm = FakeLLM(
+        [
+            answer(item(GROWTH, title="First pass private suggestion"), item(LEADING)),
+            answer(item(GROWTH, confidence=0.3)),
+        ]
+    )
+    ctx = context(tmp_path)
+    first = review(MATERIAL, (), llm, ctx, engine=EngineId.PPTX, request_limit=1)
+    second = review(
+        MATERIAL,
+        (),
+        llm,
+        ctx,
+        engine=EngineId.PPTX,
+        challenge=True,
+        request_limit=1,
+        max_tokens=1024,
+    )
+    assert len(llm.requests) == 2
+    assert "Independently challenge" not in llm.requests[0].system
+    assert "Independently challenge" in llm.requests[1].system
+    assert "First pass private suggestion" not in str(llm.requests[1])
+    assert llm.requests[1].max_tokens == 1024
+    result = adversarial.consensus(first, second)
+    assert result.complete
+    assert result.requests == 2
+    (matched,) = result.findings
+    assert matched.claim.text == GROWTH
+    assert matched.confidence == 0.3
+    assert matched.severity == second.findings[0].severity
+    assert matched.trace["dual_review"]
+    assert matched.basis is Basis.PROBABILISTIC
+    assert result.disagreements == 1
+    assert any("disagreement" in n and LEADING in n for n in result.notices)
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        item(GROWTH, verdict="CHERRY_PICKED"),
+        item(GROWTH, verdict="INTERNAL_CONTRADICTION", counter_quote=LEADING),
+    ],
+)
+def test_pair_must_agree_on_verdict_and_counter_evidence(
+    tmp_path: Path, other: dict[str, object]
+) -> None:
+    llm = FakeLLM(
+        [
+            answer(item(GROWTH, verdict="INTERNAL_CONTRADICTION", counter_quote=WINDOW)),
+            answer(other),
+        ]
+    )
+    ctx = context(tmp_path)
+    first = review(MATERIAL, (), llm, ctx, engine=EngineId.PPTX)
+    second = review(MATERIAL, (), llm, ctx, engine=EngineId.PPTX, challenge=True)
+    result = adversarial.consensus(first, second)
+    assert result.complete
+    assert result.disagreements == 2
+    assert not result.findings
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        '{"issues": [null]}',
+        '{"errors": []}',
+        '{"issues": [{}]}',
+        answer(item("Words that never occurred in the file")),
+        LLMResponse('{"issues":[]}', "fake", "fake", finish_reason="length"),
+    ],
+)
+def test_incomplete_second_response_prevents_scoring(tmp_path: Path, bad: Reply) -> None:
+    llm = FakeLLM([answer(item(GROWTH)), bad])
+    ctx = context(tmp_path)
+    first = review(MATERIAL, (), llm, ctx, engine=EngineId.PPTX)
+    second = review(MATERIAL, (), llm, ctx, engine=EngineId.PPTX, challenge=True)
+    result = adversarial.consensus(first, second)
+    assert not result.complete
+    assert not result.findings
+    assert "Incomplete" in result.detail
+
+
+def test_batch_limit_prevents_claiming_complete_coverage(tmp_path: Path) -> None:
+    llm = FakeLLM()
+    ctx = context(tmp_path)
+    stage = review(big_material(2), (), llm, ctx, engine=EngineId.PAPER, request_limit=1)
+    assert not stage.complete
+    assert stage.requests == 1
+    assert any("not sent" in n for n in stage.notices)
+    with pytest.raises(ValueError, match="limits"):
+        review(MATERIAL, (), llm, ctx, engine=EngineId.PPTX, request_limit=MAX_REQUESTS + 1)
+    with pytest.raises(ValueError, match="limits"):
+        review(MATERIAL, (), llm, ctx, engine=EngineId.PPTX, max_tokens=REVIEW_MAX_TOKENS + 1)
+    assert len(llm.requests) == 1

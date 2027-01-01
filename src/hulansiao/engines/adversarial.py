@@ -50,10 +50,19 @@ from hulansiao.core.models import (
     Verdict,
 )
 from hulansiao.core.ports import LLMClient, LLMMessage, LLMRequest
+from hulansiao.core.scoring import severity_for
 from hulansiao.core.text import counted, truncate
 from hulansiao.engines.base import AuditDocument, AuditMaterial, EngineContext, make_finding
 
 STAGE: Final = "adversarial_llm"
+CHALLENGE_STAGE: Final = "adversarial_challenge"
+_CHALLENGE_INSTRUCTIONS: Final = (
+    "\nIndependently challenge possible concerns. Start by looking for the strongest "
+    "alternative explanation and supporting evidence in the documents, including footnotes, "
+    "dates, units and qualifiers. Exclude concerns resolved by that context. Return only "
+    "issues that survive this check, using the same JSON schema and verbatim quotes. "
+    "Use an empty issues array when none survive."
+)
 #: Highest confidence an LLM finding can carry; below CONFIRMED_CONFIDENCE by design.
 MAX_CONFIDENCE: Final = 0.6
 #: Confidence used when the model gives none (or nonsense).
@@ -485,7 +494,7 @@ def _cut(line: str, budget: int) -> list[str]:
 # --------------------------------------------------------------------------- parsing
 
 
-def parse_items(text: str) -> list[dict[str, object]] | None:
+def parse_items(text: str, *, strict: bool = False) -> list[dict[str, object]] | None:
     """The items of a review answer, or None when the answer is not the requested JSON."""
     stripped = text.strip()
     fenced = _FENCE.match(stripped)
@@ -493,19 +502,31 @@ def parse_items(text: str) -> list[dict[str, object]] | None:
         stripped = fenced.group(1)
     try:
         data: object = json.loads(stripped)
-    except ValueError:
+    except (ValueError, RecursionError):
+        if strict:
+            return None
         start, end = stripped.find("{"), stripped.rfind("}")
         if start == -1 or end <= start:
             return None
         try:
             data = json.loads(stripped[start : end + 1])
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
+    if strict and (not isinstance(data, dict) or set(data) != {"issues"}):
+        return None
     items = data
     if isinstance(data, dict):
         lists = [value for value in data.values() if isinstance(value, list)]
         items = data.get("issues", lists[0] if len(lists) == 1 else None)
     if not isinstance(items, list):
+        return None
+    if strict and any(
+        not isinstance(item, dict)
+        or item.get("kind") not in ("issue", "challenge")
+        or item.get("verdict") not in VERDICTS
+        or not _text(item, "quote")
+        for item in items
+    ):
         return None
     return [{str(k): v for k, v in item.items()} for item in items if isinstance(item, dict)]
 
@@ -602,6 +623,73 @@ class Review:
     findings: tuple[Finding, ...]
     notices: tuple[str, ...]
     detail: str
+    complete: bool
+    requests: int
+    disagreements: int = 0
+
+
+def consensus(first: Review, second: Review) -> Review:
+    """Score only equal verdicts at the same validated locations, including counter-evidence."""
+    complete = first.complete and second.complete
+    requests = first.requests + second.requests
+    notices = list(dict.fromkeys((*first.notices, *second.notices)))
+    if not complete:
+        detail = "Incomplete dual LLM review. No AI suggestions were scored."
+        return Review((), (*notices, detail), detail, False, requests)
+
+    # Finding IDs include model-written titles, so key on the resolved evidence instead.
+    # A contradiction must also cite the very same counter-quote in the same document.
+    def key(f: Finding) -> tuple[object, ...]:
+        return (
+            f.engine,
+            f.detector,
+            f.verdict,
+            f.trace.get("doc_id"),
+            f.trace.get("counter_doc_id"),
+            f.evidence,
+        )
+
+    unmatched = {key(f): f for f in second.findings}
+    kept: list[Finding] = []
+    disputed: list[Finding] = []
+    for candidate in first.findings:
+        other = unmatched.pop(key(candidate), None)
+        if other is None:
+            disputed.append(candidate)
+            continue
+        confidence = min(candidate.confidence, other.confidence, MAX_CONFIDENCE)
+        kept.append(
+            candidate.model_copy(
+                update={
+                    "confidence": confidence,
+                    "severity": severity_for(
+                        candidate.verdict, candidate.claim.impact, confidence, candidate.tags
+                    ),
+                    "trace": {
+                        **candidate.trace,
+                        "dual_review": True,
+                        "challenge_model": other.trace.get("model"),
+                        "challenge_confidence": other.confidence,
+                    },
+                }
+            )
+        )
+    disputed.extend(unmatched.values())
+    detail = (
+        f"Dual LLM review across {counted(requests, 'request')}: "
+        f"{len(kept)} matching suggestions, {len(disputed)} unmatched."
+    )
+    notices.append(detail)
+    if disputed:
+        examples = " | ".join(
+            f'{f.trace.get("doc_id")} ({f.verdict.value}) "{truncate(f.claim.text, 120)}"'
+            for f in disputed[:4]
+        )
+        notices.append(
+            "LLM reviewer disagreement. Unmatched suggestions were excluded from scoring. "
+            f"Check these passages manually: {examples}"
+        )
+    return Review(tuple(kept), tuple(notices), detail, True, requests, len(disputed))
 
 
 @dataclass
@@ -629,6 +717,9 @@ def review(
     *,
     engine: EngineId,
     budget_s: float | None = None,
+    challenge: bool = False,
+    request_limit: int = MAX_REQUESTS,
+    max_tokens: int = REVIEW_MAX_TOKENS,
     timer: Callable[[], float] = time.monotonic,
 ) -> Review:
     """Ask `llm` to review `material` as the material's persona; validate what comes back.
@@ -636,6 +727,10 @@ def review(
     Raises the LLM's error when the first request fails; later failures keep the results so
     far and add a notice. Cancellation is checked before every request (ctx.step).
     """
+    if not 1 <= request_limit <= MAX_REQUESTS or not 1 <= max_tokens <= REVIEW_MAX_TOKENS:
+        raise ValueError("LLM review limits out of range")
+    stage = CHALLENGE_STAGE if challenge else STAGE
+    label = "challenge" if challenge else "review"
     persona = persona_for(material.persona)
     documents = [d for d in material.documents if d.text.strip()]
     run = _Run(
@@ -653,13 +748,13 @@ def review(
             f"The LLM review has no persona named {material.persona!r}; it used a generic reviewer."
         )
     # Only what the requests hold is split: the rest of a long upload is never planned.
-    planned = list(islice(_packed(documents, DOC_TOKENS_PER_REQUEST), MAX_REQUESTS))
+    planned = list(islice(_packed(documents, DOC_TOKENS_PER_REQUEST), request_limit))
     sent = [batch for batch, _ in planned]
     complete = planned[-1][1] if planned else len(documents)
     unsent = {document.doc_id for document in documents[complete:]}
     if unsent:
         notices.append(
-            f"The LLM review is limited to {MAX_REQUESTS} requests; {len(unsent)} documents "
+            f"The LLM {label} is limited to {request_limit} requests; {len(unsent)} documents "
             "were not sent to the LLM in full, and their remaining text was not reviewed by it."
         )
     nonce = make_nonce(
@@ -668,24 +763,29 @@ def review(
         + [text for f in findings for text in (f.id, f.title, f.claim.text)]
     )
     system = _system_prompt(persona, nonce, ctx)
+    if challenge:
+        system += _CHALLENGE_INSTRUCTIONS
+    valid = bool(sent) and not unsent
     deadline = timer() + budget_s if budget_s is not None else None
     requests = 0
     for number, batch in enumerate(sent, start=1):
         ctx.step(
-            STAGE,
-            f"LLM review by {llm.provider} ({persona.name}), request {number} of {len(sent)}",
-            0.9 + 0.09 * (number - 1) / len(sent),
+            stage,
+            f"LLM {label} by {llm.provider} ({persona.name}), request {number} of {len(sent)}",
+            (0.99 + 0.009 * (number - 1) / len(sent))
+            if challenge
+            else 0.9 + 0.09 * (number - 1) / len(sent),
         )
         if deadline is not None and timer() >= deadline:
             notices.append(
-                f"The LLM review stopped after {requests} of {len(sent)} requests: the audit "
+                f"The LLM {label} stopped after {requests} of {len(sent)} requests: the audit "
                 "time budget ran out."
             )
             break
         request = LLMRequest(
             system=system,
             messages=(LLMMessage("user", _review_prompt(material, findings, batch, nonce)),),
-            max_tokens=REVIEW_MAX_TOKENS,
+            max_tokens=max_tokens,
             temperature=0.0,
             json_schema=SCHEMA,
         )
@@ -697,13 +797,19 @@ def review(
             if not requests:
                 raise
             notices.append(
-                f"The LLM review stopped after {requests} of {len(sent)} requests: {error.message}"
+                f"The LLM {label} stopped after {requests} of {len(sent)} requests: {error.message}"
             )
             break
         ctx.cancel.raise_if_cancelled()  # a cancel during the call discards its answer
         requests += 1
-        items = parse_items(response.text)
+        items = parse_items(response.text, strict=True)
         if items is None:
+            # Preserve diagnostics for lenient legacy providers, but a nonconforming
+            # response can never complete the pair or contribute to the score.
+            valid = False
+            items = parse_items(response.text)
+        if items is None or response.finish_reason not in ("", "stop"):
+            valid = False
             reason = (
                 "answer cut off at the output limit"
                 if response.finish_reason == "length"
@@ -714,18 +820,24 @@ def review(
         run.returned += len(items)
         cap = 2 * MAX_ITEMS_PER_REQUEST
         if len(items) > cap:
+            valid = False
             run.dropped["over the per-request item limit"] += len(items) - cap
         for item in items[:cap]:
             _take(run, item, response.model or llm.model, number)
+    if any(
+        reason not in {"already covered by a deterministic finding", "repeat of another LLM item"}
+        for reason in run.dropped
+    ):
+        valid = False
     notices.extend(run.challenges.values())
-    notices.append(_summary(run, requests))
+    notices.append(_summary(run, requests, label))
     kept = tuple(run.kept.values())
     detail = (
         f"{llm.provider} {llm.model} as {persona.name}: {counted(len(kept), 'finding')}, "
         f"{counted(len(run.challenges), 'challenge')}, {sum(run.dropped.values())} dropped, "
         f"{requests} of {len(sent)} requests"
     )
-    return Review(findings=kept, notices=tuple(notices), detail=detail)
+    return Review(kept, tuple(notices), detail, valid and requests == len(sent), requests)
 
 
 def _review_prompt(
@@ -835,11 +947,11 @@ def _challenge(
     )
 
 
-def _summary(run: _Run, requests: int) -> str:
+def _summary(run: _Run, requests: int, label: str) -> str:
     text = (
-        f"LLM review ({run.llm.provider} {run.llm.model}, {run.persona.name}): "
+        f"LLM {label} ({run.llm.provider} {run.llm.model}, {run.persona.name}): "
         f"{counted(requests, 'request')}, {counted(run.returned, 'item')} returned, "
-        f"{len(run.kept)} kept as probabilistic findings (confidence at most "
+        f"{len(run.kept)} kept for comparison (confidence at most "
         f"{MAX_CONFIDENCE}), {counted(len(run.challenges), 'challenge')}"
     )
     if run.dropped:
