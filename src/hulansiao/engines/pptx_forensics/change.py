@@ -7,8 +7,9 @@ values, so no metric classification, date inference or unit conversion is needed
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from decimal import Decimal
+from itertools import chain
 from typing import Final
 
 from hulansiao.core.models import Basis, EngineId, Finding, ImpactTier, Verdict
@@ -121,11 +122,116 @@ def change_discrepancy(first: Decimal, last: Decimal, up: bool, rate: Decimal | 
     return None
 
 
+# Current level first, followed by comparisons to one or two explicitly priced bases.
+# Each from-clause must carry its own rate. A preceding quarter alone has no value.
+_MONEY = rf"""
+    (?P<currency>NT\$|US\$|HK\$|USD|NTD|TWD|HKD|CNY|RMB|[$€£¥])?{_GAP}
+    (?P<value>{_NUMBER})
+    (?:{_GAP}(?P<scale>thousand|million|billion|trillion|mn|bn))?
+"""
+_REPORTED = re.compile(
+    rf"""
+    \b(?:(?:net|gross|operating|total|consolidated){_SPACE})?
+    (?:revenues?|sales|income|profits?|expenses?)
+    {_SPACE}(?:was|were|reached|totaled|totalled|stood{_SPACE}at){_SPACE}
+    {_MONEY}{_GAP},{_GAP}(?:representing{_SPACE})?
+    """,
+    re.IGNORECASE | re.ASCII | re.VERBOSE,
+)
+_COMPARISON = re.compile(
+    rf"""
+    (?:an?{_SPACE})?(?P<rate>{_RATE}){_GAP}%{_SPACE}
+    (?:(?P<up>increase|growth|gain)|decrease|decline|drop)
+    {_SPACE}from{_SPACE}{_MONEY}
+    (?:{_SPACE}(?:in|for){_SPACE}(?:[1-4]Q[0-9]{{2,4}}|Q[1-4]{_SPACE}{_YEAR}|{_YEAR}))?
+    (?:{_END}|(?={_SPACE}and{_SPACE}))
+    """,
+    re.IGNORECASE | re.ASCII | re.VERBOSE,
+)
+_ANOTHER = re.compile(rf"(?:{_GAP},)?{_SPACE}and{_SPACE}", re.IGNORECASE)
+type _Change = tuple[int, int, Decimal, Decimal, bool, Decimal | None]
+
+
+def _money(match: re.Match[str]) -> Decimal:
+    return Decimal(match["value"].replace(",", ""))
+
+
+def _reported_changes(text: str) -> Iterator[_Change]:
+    for current in _REPORTED.finditer(text):
+        if not current["currency"] and not current["scale"]:
+            continue
+        cursor = current.end()
+        for _ in range(2):
+            base = _COMPARISON.match(text, cursor)
+            if not base:
+                break
+            end = base.end()
+            if _QUALIFIER.search(text, max(0, current.start() - 80), end + 80):
+                break
+            if (
+                all(
+                    (current[k] or "").casefold() == (base[k] or "").casefold()
+                    for k in ("currency", "scale")
+                )
+                and _money(base) > 0
+            ):
+                up = bool(base["up"])
+                rate = Decimal(base["rate"]) * (1 if up else -1)
+                yield current.start(), end, _money(base), _money(current), up, rate
+            another = _ANOTHER.match(text, end)
+            if not another:
+                break
+            cursor = another.end()
+
+
+def _forward_changes(text: str) -> Iterator[_Change]:
+    for match in _MOVE.finditer(text):
+        start, end = match.span()
+        year = match["zh_from"] or match["en_from"]
+        if year and int(match["zh_to"] or match["en_to"]) != int(year) + 1:
+            continue
+        first = Decimal(match["first"].replace(",", ""))
+        last = Decimal(match["last"].replace(",", ""))
+        if (
+            not match["unit"]
+            and not match["prefix"]
+            and any(
+                re.fullmatch(r"(?:19|20)[0-9]{2}|2100", n) for n in (match["first"], match["last"])
+            )
+        ):
+            continue
+        up = bool(match["up"] or match["zh_up"])
+        stated = match["rate"]
+        context_end = end
+        if year and not stated and (annual := _ANNUAL_AFTER.match(text, end)):
+            if bool(annual["up"] or annual["zh_up"]) != up:
+                continue
+            stated = annual["rate"]
+            end = annual.end()
+        elif (
+            not stated
+            and (after := _AFTER.match(text, end))
+            and bool(after["up"] or after["rise"]) == up
+        ):
+            stated = after["rate"] or after["amount"]
+            context_end = end = after.end()
+        # "10% to 20%" is +10 points or +100%. Only check its direction.
+        rate = Decimal(stated) * (1 if up else -1) if stated and "%" not in match["unit"] else None
+        # Exempt only the matched annual rate wording, never surrounding qualifiers.
+        if _QUALIFIER.search(text, max(0, start - 80), context_end) or _QUALIFIER.search(
+            text, end, end + 80
+        ):
+            continue
+        end = start + len(text[start:end].rstrip())
+        yield start, end, first, last, up, rate
+
+
 def change_findings(
     sources: Iterable[ProportionSource],
     *,
     include_verified: bool = False,
     engine: EngineId = EngineId.PPTX,
+    join_wrapped_lines: bool = False,
 ) -> list[Finding]:
     detector = f"{engine.name.lower()}.change"
     limit = DECK_EQUATION_LIMIT if include_verified else _LIMIT
@@ -133,50 +239,14 @@ def change_findings(
     seen: set[tuple[Decimal, Decimal, bool, Decimal | None]] = set()
     for source in sources:
         text = normalize_width(source.text)
-        for match in _MOVE.finditer(text):
-            start, end = match.span()
-            year = match["zh_from"] or match["en_from"]
-            if year and int(match["zh_to"] or match["en_to"]) != int(year) + 1:
-                continue
-            first = Decimal(match["first"].replace(",", ""))
-            last = Decimal(match["last"].replace(",", ""))
-            if (
-                not match["unit"]
-                and not match["prefix"]
-                and any(
-                    re.fullmatch(r"(?:19|20)[0-9]{2}|2100", n)
-                    for n in (match["first"], match["last"])
-                )
-            ):
-                continue
-            up = bool(match["up"] or match["zh_up"])
-            stated = match["rate"]
-            context_end = end
-            if year and not stated and (annual := _ANNUAL_AFTER.match(text, end)):
-                if bool(annual["up"] or annual["zh_up"]) != up:
-                    continue
-                stated = annual["rate"]
-                end = annual.end()
-            elif (
-                not stated
-                and (after := _AFTER.match(text, end))
-                and bool(after["up"] or after["rise"]) == up
-            ):
-                stated = after["rate"] or after["amount"]
-                context_end = end = after.end()
-            # "10% to 20%" is +10 points or +100%. Only check its direction.
-            rate = (
-                Decimal(stated) * (1 if up else -1) if stated and "%" not in match["unit"] else None
-            )
+        if join_wrapped_lines:
+            text = text.replace("\n", " ")
+        for start, end, first, last, up, rate in chain(
+            _forward_changes(text), _reported_changes(text)
+        ):
             key = (first, last, up, rate)
             if key in seen:
                 continue
-            # Exempt only the matched annual rate wording, never surrounding qualifiers.
-            if _QUALIFIER.search(text, max(0, start - 80), context_end) or _QUALIFIER.search(
-                text, end, end + 80
-            ):
-                continue
-            end = start + len(text[start:end].rstrip())
             reason = change_discrepancy(*key)
             equation = (
                 Equation(
