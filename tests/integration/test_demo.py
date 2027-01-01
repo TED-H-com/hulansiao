@@ -2,20 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from starlette.types import Message
 
 from hulansiao.core.errors import ConfigError
 from hulansiao.core.ports import FixedClock
 from hulansiao.mock_upstream.server import create_app
-from hulansiao.service.demo import DemoService
+from hulansiao.service.demo import DemoError, DemoService
 from hulansiao.web.demo import create_demo
 from hulansiao_testkit.upstream import asgi_handler
 
@@ -302,3 +306,87 @@ def test_boundary_cors_strict_json_body_and_limits(tmp_path: Path) -> None:
 def test_invalid_overrides_are_rejected(tmp_path: Path, var: str, value: str) -> None:
     with pytest.raises(ConfigError):
         service(tmp_path, unexpected, **{var: value})
+
+
+def test_disconnect_stops_second_pass_and_releases_lease(tmp_path: Path) -> None:
+    entered = threading.Event()
+    release = threading.Event()
+    calls: list[httpx.Request] = []
+
+    def hold(req: httpx.Request) -> httpx.Response:
+        calls.append(req)
+        entered.set()
+        assert release.wait(timeout=5)
+        return answer()
+
+    demo = service(tmp_path, hold)
+    app = create_demo(demo)
+    messages: list[Message] = []
+
+    async def send(message: Message) -> None:
+        messages.append(message)
+
+    async def disconnect() -> None:
+        sent = False
+
+        async def receive() -> Message:
+            nonlocal sent
+            if not sent:
+                sent = True
+                return {"type": "http.request", "body": json.dumps({"text": EXCERPT}).encode()}
+            assert await asyncio.to_thread(entered.wait, 3)
+            asyncio.get_running_loop().call_soon(release.set)
+            return {"type": "http.disconnect"}
+
+        await app(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": REVIEW,
+                "query_string": b"",
+                "client": ("192.0.2.30", 51021),
+                "scheme": "http",
+                "server": ("localhost", 8792),
+                "headers": [(b"origin", ORIGIN.encode()), (b"content-type", b"application/json")],
+            },
+            receive,
+            send,
+        )
+
+    asyncio.run(disconnect())
+    assert messages[0]["status"] == 499
+    assert len(calls) == 1
+    assert demo.status("192.0.2.30").remaining == 2
+    with (
+        demo.budget.reserve("192.0.2.30", lease_s=30),
+        demo.budget.reserve("192.0.2.31", lease_s=30),
+    ):
+        assert demo.status("192.0.2.30").remaining == 1
+
+
+def test_parallel_gateway_instances_enforce_shared_slots(tmp_path: Path) -> None:
+    entered = threading.Barrier(3, timeout=5)
+    release = threading.Event()
+    calls: list[httpx.Request] = []
+
+    def hold(req: httpx.Request) -> httpx.Response:
+        calls.append(req)
+        if not release.is_set():
+            entered.wait()
+            assert release.wait(timeout=5)
+        return answer()
+
+    gateways = [service(tmp_path, hold) for _ in range(2)]
+    third = service(tmp_path, unexpected)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        workers = [pool.submit(gateway.review, "192.0.2.1", EXCERPT) for gateway in gateways]
+        entered.wait()
+        try:
+            with pytest.raises(DemoError, match="busy"):
+                third.review("192.0.2.2", EXCERPT)
+        finally:
+            release.set()
+        for worker in workers:
+            assert worker.result()[1].reviews == 2
+    assert len(calls) == 4
+    assert third.status("192.0.2.2").remaining == 3

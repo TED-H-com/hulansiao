@@ -17,9 +17,9 @@ from typing import Final, Literal
 
 import httpx
 
-from hulansiao.core.errors import ConfigError, HulansiaoError, LLMError
+from hulansiao.core.errors import AuditCancelledError, ConfigError, HulansiaoError, LLMError
 from hulansiao.core.models import Basis, EngineId, Finding, TextSpanAnchor, Verdict
-from hulansiao.core.ports import Clock, LLMRequest, LLMResponse, SystemClock
+from hulansiao.core.ports import CancelToken, Clock, LLMRequest, LLMResponse, SystemClock
 from hulansiao.engines import adversarial
 from hulansiao.engines.base import AuditDocument, AuditMaterial, EngineContext
 from hulansiao.llm.base import HttpOptions, RetryPolicy
@@ -216,7 +216,9 @@ class DemoService:
         except sqlite3.Error:
             raise DemoError(503, "quota_unavailable") from None
 
-    def review(self, peer: str, text: str) -> tuple[DemoStatus, DemoResult]:
+    def review(
+        self, peer: str, text: str, cancel: CancelToken | None = None
+    ) -> tuple[DemoStatus, DemoResult]:
         text = text.strip()
         if not 4 <= len(text) <= MAX_CHARS or re.search(
             r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]", text
@@ -224,9 +226,13 @@ class DemoService:
             raise DemoError(400, "invalid_text")
         if self.mode == "unavailable":
             raise DemoError(503, "unavailable")
+        cancel = cancel or CancelToken()
         try:
+            cancel.raise_if_cancelled()
             with self.budget.reserve(peer, lease_s=_SECONDS + 30):
-                result = self._review(text)
+                result = self._review(text, cancel)
+        except AuditCancelledError:
+            raise DemoError(499, "cancelled") from None
         except QuotaExhaustedError:
             raise DemoError(429, "quota_exhausted") from None
         except DemoBusyError:
@@ -239,13 +245,13 @@ class DemoService:
             raise DemoError(502, "review_failed") from None
         return self.status(peer), result
 
-    def _review(self, text: str) -> DemoResult:
+    def _review(self, text: str, cancel: CancelToken) -> DemoResult:
         material = AuditMaterial(
             persona="investigative_journalist",
             documents=(AuditDocument("excerpt", "User-selected excerpt", text),),
             focus="Review only this excerpt. Return at most three issues, or no issues.",
         )
-        ctx = EngineContext(workdir=self.budget.path.parent, clock=self.budget.clock)
+        ctx = EngineContext(workdir=self.budget.path.parent, clock=self.budget.clock, cancel=cancel)
         deadline = time.monotonic() + _SECONDS
         options = HttpOptions(
             transport=_BoundedTransport(self._transport()),

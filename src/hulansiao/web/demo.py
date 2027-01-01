@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from contextlib import suppress
 from dataclasses import asdict
 from typing import Final
 
@@ -15,6 +16,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse
 
+from hulansiao.core.ports import CancelToken
 from hulansiao.service.demo import DemoError, DemoService
 
 _MAX_BYTES: Final = 12_288
@@ -58,6 +60,12 @@ async def _text(request: Request) -> str:
     return body["text"]
 
 
+async def _disconnect(request: Request, token: CancelToken) -> None:
+    # The body has been fully consumed. ASGI's next message signals the peer is gone.
+    if (await request.receive())["type"] == "http.disconnect":
+        token.cancel()
+
+
 def create_demo(service: DemoService | None = None) -> FastAPI:
     """Expose only two demo endpoints. No upload, saved audit, admin or provider interface."""
     demo = service or DemoService.from_env(os.environ)
@@ -85,7 +93,15 @@ def create_demo(service: DemoService | None = None) -> FastAPI:
     async def review(request: Request) -> JSONResponse:
         peer = _peer(request, demo.origin)
         text = await _text(request)
-        state, result = await run_in_threadpool(demo.review, peer, text)
+        token = CancelToken()
+        watcher = asyncio.create_task(_disconnect(request, token))
+        try:
+            state, result = await run_in_threadpool(demo.review, peer, text, token)
+        finally:
+            token.cancel()
+            watcher.cancel()
+            with suppress(asyncio.CancelledError):
+                await watcher
         return JSONResponse({**asdict(state), **asdict(result)}, headers=_HEADERS)
 
     return app
