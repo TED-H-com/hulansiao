@@ -557,6 +557,7 @@ def test_excerpt_demo_is_explicit_and_rejects_ungrounded_results(
     gateway = "https://demo.example.org"
     build_site.configure_demo(out, gateway)
     calls: list[dict[str, str]] = []
+    refresh = "mock"
 
     def mock(route: Route) -> None:
         request = route.request
@@ -587,6 +588,10 @@ def test_excerpt_demo_is_explicit_and_rejects_ungrounded_results(
                     {"quote": quote, "start": 0, "end": len(quote), "verdict": "UNVERIFIED_BOAST"}
                 ],
             )
+        elif refresh == "invalid":
+            response = {"error": "unusable status"}
+        else:
+            response.update(mode=refresh, remaining=int(refresh == "mock"))
         route.fulfill(json=response, headers=headers)
 
     with serve(out) as url:
@@ -601,18 +606,61 @@ def test_excerpt_demo_is_explicit_and_rejects_ungrounded_results(
         field = page.locator("#demo-text")
         field.fill("🌿<b>x</b>")
         assert not foreign(seen.requests, url)
-        page.locator("#demo-quota").click()
+        quota = page.locator("#demo-quota")
+        quota.click()
         status = page.locator("#demo-status")
         expect(status).to_contain_text("Simulation only")
         assert not calls
         send = page.locator("#demo-review")
         send.click()
-        expect(page.locator("#demo-evidence")).to_contain_text("🌿<b>x</b>")
+        evidence = page.locator("#demo-evidence")
+        expect(evidence).to_contain_text("🌿<b>x</b>")
         assert page.locator("#demo-evidence b").count() == 0
+        refresh = "live"
+        quota.click()
+        expect(status).to_contain_text("0 left")
+        expect(status).to_contain_text("Last review · Simulation only")
+        expect(evidence).to_contain_text("🌿<b>x</b>")
+        expect(send).to_be_disabled()
+        refresh = "invalid"
+        quota.click()
+        expect(status).to_contain_text("Could not refresh availability")
+        expect(evidence).to_contain_text("🌿<b>x</b>")
+        expect(send).to_be_disabled()
+        refresh = "mock"
+        quota.click()
+        expect(status).to_contain_text("1 left")
+        expect(evidence).to_contain_text("🌿<b>x</b>")
+        expect(send).to_be_enabled()
         assert calls == [{"text": "🌿<b>x</b>"}]
+
+        # Delay only the body of a single status response. An edit must abort it and a
+        # late JSON decode must not restore the previous excerpt or obsolete quota.
+        page.evaluate("""() => {
+            const fetchOnce = window.fetch;
+            window.fetch = async (url, options) => {
+                window.fetch = fetchOnce;
+                const response = await fetchOnce(url, options);
+                const body = await response.json();
+                return {ok: true, json: () => new Promise(resolve => {
+                    window.finishRefresh = () => {
+                        resolve({...body, remaining: 0});
+                        return options.signal.aborted;
+                    };
+                })};
+            };
+        }""")
+        quota.click()
+        page.wait_for_function("typeof window.finishRefresh === 'function'")
+        expect(evidence).to_contain_text("🌿<b>x</b>")
+        field.fill("Different claim")
+        expect(evidence).to_be_empty()
+        assert page.evaluate("window.finishRefresh()")
+        expect(status).to_contain_text("Nothing has been sent")
+        expect(send).to_be_enabled()
         send.click()
         expect(status).to_contain_text("incomplete")
-        expect(page.locator("#demo-evidence")).to_be_empty()
+        expect(evidence).to_be_empty()
         field.fill("x" * 1001)
         expect(send).to_be_disabled()
         page.locator("#demo-clear").click()

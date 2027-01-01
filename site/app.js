@@ -134,6 +134,8 @@
       "audit.off": "AI Demo unavailable. Local checks and manual lookups are available.",
       "audit.idle": "Select a suggested passage or paste an excerpt. Nothing has been sent.",
       "audit.wait": "Contacting the Demo service…",
+      "audit.quotaError": "Could not refresh availability. Try again later.",
+      "audit.previous": "Last review",
       "audit.error": "Review incomplete. Check availability and try again later.",
       "audit.limit": "Busy or daily allowance reached. Check availability before retrying.",
       "audit.mock": "Simulation only · no live AI review.",
@@ -383,6 +385,8 @@
       "audit.off": "AI Demo 未啟用。仍可使用檔內初查和手動搜尋。",
       "audit.idle": "可選取上方原句或貼上摘錄。目前尚未傳送。",
       "audit.wait": "正在連線至 Demo 服務…",
+      "audit.quotaError": "暫時無法更新可用額度，請稍後再試。",
+      "audit.previous": "上次雙審",
       "audit.error": "雙審未完成。請檢查額度或稍後再試。",
       "audit.limit": "服務忙碌或已達每日上限。請先查看可用額度。",
       "audit.mock": "模擬模式，未使用真實 AI。",
@@ -1156,11 +1160,11 @@
   }
 
   const gateway = document.querySelector('meta[name="hulansiao-demo"]').content;
-  const demo = { state: "idle", controller: null, result: null };
+  const demo = { state: "idle", controller: null, quota: null, review: null };
 
   function clearDemo(value) {
     if (demo.controller) demo.controller.abort();
-    demo.controller = demo.result = null;
+    demo.controller = demo.quota = demo.review = null;
     demo.state = "idle";
     if (value !== undefined) byId("demo-text").value = value;
     renderDemo();
@@ -1168,25 +1172,31 @@
 
   function renderDemo() {
     const count = Array.from(byId("demo-text").value.trim()).length;
-    const r = demo.result;
+    const { quota, review } = demo;
     byId("demo-controls").hidden = !gateway;
     byId("demo-note").hidden = !gateway;
     byId("demo-review").disabled = !!demo.controller || count < 4 || count > 1000 ||
-      !!(r && (!r.remaining || r.mode === "unavailable"));
+      !!(quota && (!quota.remaining || quota.mode === "unavailable"));
     byId("demo-quota").disabled = !!demo.controller;
     const status = byId("demo-status");
     const evidence = byId("demo-evidence");
     evidence.replaceChildren();
-    if (!gateway || (r && r.mode === "unavailable")) {
+    if (!gateway || (demo.state === "ready" && quota.mode === "unavailable")) {
       status.textContent = t("audit.off");
-    } else if (!r) {
+    } else if (demo.state !== "ready") {
       status.textContent = t("audit." + (count > 1000 ? "long" : demo.state));
     } else {
-      status.textContent = t("audit." + r.mode, { model: r.model }) + " " + t("audit.remaining",
-        { n: r.remaining, time: new Date(r.resets_at).toLocaleString(currentLang) });
-      if (!r.findings) return;
-      status.textContent += " " + t("audit.done", { n: r.findings.length, d: r.disagreements });
-      for (const f of r.findings) {
+      status.textContent = t("audit." + quota.mode, { model: quota.model }) + " " + t("audit.remaining",
+        { n: quota.remaining, time: new Date(quota.resets_at).toLocaleString(currentLang) });
+    }
+    if (review) {
+      // A status refresh may change availability or switch between live and mock.
+      // Keep the original review's provenance even while that refresh is pending.
+      if (demo.state !== "ready" || review.mode !== quota.mode) {
+        status.textContent += " " + t("audit.previous") + " · " + t("audit." + review.mode, { model: review.model });
+      }
+      status.textContent += " " + t("audit.done", { n: review.findings.length, d: review.disagreements });
+      for (const f of review.findings) {
         const parts = [el("strong", null, t("audit." + f.verdict)), el("div", null, f.quote)];
         if (f.counter_quote) parts.push(el("div", null, f.counter_quote));
         evidence.append(el("li", null, parts));
@@ -1200,8 +1210,9 @@
     const controller = new AbortController();
     demo.controller = controller;
     demo.state = "wait";
-    demo.result = null;
+    if (send) demo.review = null;
     renderDemo();
+    const failureState = send ? "error" : "quotaError";
     const timer = setTimeout(() => controller.abort(), 65000);
     try {
       const response = await fetch(gateway + "/v1/demo/" + (send ? "review" : "status"), {
@@ -1212,25 +1223,29 @@
       });
       if (demo.controller !== controller) return;
       if (!response.ok) {
-        demo.state = response.status === 429 ? "limit" : "error";
+        demo.state = response.status === 429 ? "limit" : failureState;
         return;
       }
       const r = await response.json();
       if (demo.controller !== controller) return;
-      const points = Array.from(text);
+      controller.signal.throwIfAborted();
+      const points = send ? Array.from(text) : [];
       if (r.demo !== true || !["live", "mock", "unavailable"].includes(r.mode) ||
           r.model !== "gemini-3.5-flash-lite" || !Number.isSafeInteger(r.remaining) || r.remaining < 0 ||
           !Number.isFinite(Date.parse(r.resets_at))) throw new Error();
-      if (send && (r.reviews !== 2 || r.basis !== "PROBABILISTIC" || !Array.isArray(r.findings) ||
+      if (send && (r.mode === "unavailable" || r.reviews !== 2 ||
+          r.basis !== "PROBABILISTIC" || !Array.isArray(r.findings) ||
           !Number.isSafeInteger(r.disagreements) || r.disagreements < 0 ||
           r.findings.some(f => !["CHERRY_PICKED", "UNVERIFIED_BOAST", "INTERNAL_CONTRADICTION"].includes(f.verdict) ||
             !Number.isInteger(f.start) || !Number.isInteger(f.end) || f.start < 0 || f.end > points.length ||
             !f.quote || f.quote !== points.slice(f.start, f.end).join("") ||
             (f.verdict === "INTERNAL_CONTRADICTION" && !f.counter_quote) ||
             (f.counter_quote && !text.includes(f.counter_quote))))) throw new Error();
-      demo.result = send ? r : { ...r, findings: null };
+      demo.quota = { mode: r.mode, model: r.model, remaining: r.remaining, resets_at: r.resets_at };
+      if (send) demo.review = r;
+      demo.state = "ready";
     } catch {
-      if (demo.controller === controller) demo.state = "error";
+      if (demo.controller === controller) demo.state = failureState;
     } finally {
       clearTimeout(timer);
       if (demo.controller === controller) {
