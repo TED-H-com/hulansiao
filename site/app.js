@@ -114,6 +114,14 @@
 
       "try.title": "Try it in your browser",
       "try.lead": "Check a PPTX or PDF report locally. The file stays in this tab. Only selectable PDF text is checked. You can also look up keywords below without a file.",
+      "audit.onlyOpen": "Only show open statements",
+      "audit.claims": "Candidate statements · {n} · Readable pages {read}/{total} · Select a passage to look it up",
+      "audit.truncated": "List truncated",
+      "audit.unresolved": "Unresolved",
+      "audit.arithmetic_match": "Arithmetic matches",
+      "audit.value_match": "Values agree",
+      "audit.review": "Review",
+      "audit.discrepancy": "Discrepancy",
       "audit.local": "Preliminary · local rules",
       "audit.verified": "Arithmetic matches · {n}. Source figures remain unverified.",
       "audit.title": "Demo · Two AI reviews of one excerpt",
@@ -333,6 +341,14 @@
 
       "try.title": "在瀏覽器中試用",
       "try.lead": "在本機檢查 PPTX 或 PDF 報告，檔案不會上傳。PDF 只檢查可選取的文字。也可以直接在下方輸入關鍵字查證。",
+      "audit.onlyOpen": "只看待複核或查證的原句",
+      "audit.claims": "查核清單 {n} 項 · 可讀頁數 {read}/{total} · 點選原句帶入查證",
+      "audit.truncated": "清單已截斷",
+      "audit.unresolved": "待查證",
+      "audit.arithmetic_match": "算式相符",
+      "audit.value_match": "跨頁數值相符",
+      "audit.review": "待複核",
+      "audit.discrepancy": "有差異",
       "audit.local": "初查 · 僅檔內規則",
       "audit.verified": "算式吻合 {n} 項，原始數字仍待查證。",
       "audit.title": "Demo · AI 摘錄雙審",
@@ -995,6 +1011,7 @@
     lookup.records = [];
     lookup.state = "idle";
     if (item !== undefined) {
+      if (item === null) byId("try-open").checked = false;
       lookup.selected = item;
       clearDemo(item ? item.text : "");
       byId("check-query").value = item ? item.query.slice(0, 160) : "";
@@ -1185,7 +1202,33 @@
     external("check-fallback", q => tfcOrigin + "/?s=" + q);
   }
 
+  function renderClaims() {
+    const inv = tryState.result?.report.inventory;
+    byId("try-claims").hidden = !inv?.entries.length;
+    const list = byId("try-statements");
+    list.replaceChildren();
+    if (!inv?.entries.length) return;
+    const open = byId("try-open").checked;
+    const rows = inv.entries.filter(e => !open || ["unresolved", "review"].includes(e.status));
+    byId("try-claims-title").textContent = t("audit.claims", {
+      n: rows.length, read: inv.pages_readable, total: inv.pages_total
+    }) + (inv.truncated ? " · " + t("audit.truncated") : "");
+    for (const item of rows) {
+      const p = item.passage;
+      const where = p.page ? t("check.page", { n: p.page }) : t("check.slide", { n: p.document.slice(6) });
+      const button = el("button", { type: "button" }, [
+        el("strong", null, where + " · " + t("audit." + item.status) + " "), p.quote
+      ]);
+      button.addEventListener("click", function () {
+        resetLookup({ text: p.quote, query: Array.from(p.quote).slice(0, 100).join("") });
+        byId("check-query").focus();
+      });
+      list.append(el("li", null, [button]));
+    }
+  }
+
   function renderTryResult() {
+    renderClaims();
     renderLookup();
     renderDemo();
     byId("try-iframe").hidden = !tryState.result;
@@ -1345,6 +1388,7 @@
 
   function setupTrySection() {
     setupLookup();
+    byId("try-open").addEventListener("change", renderClaims);
     const input = byId("try-file-input");
     const dropzone = byId("try-dropzone");
 

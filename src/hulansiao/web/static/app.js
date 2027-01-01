@@ -652,6 +652,21 @@ function renderReport(view, links) {
   $("dl-png-portrait").href = `${links.png}?layout=portrait`;
   $("notices").replaceChildren(...view.notices.map((n) => el("p", { class: "notice", text: n })));
   const cards = view.findings.map((finding) => card(finding, links));
+  if (view.inventory?.length) {
+    const details = document.createElement("details");
+    const toggle = el("input", { type: "checkbox" });
+    const list = el("ol");
+    function filter() {
+      const rows = view.inventory.filter(row => !toggle.checked || ["unresolved", "review"].includes(row.status));
+      list.replaceChildren(...rows.map(row => el("li", { text: row.text })));
+    }
+    toggle.addEventListener("change", filter);
+    filter();
+    const label = el("label");
+    label.append(toggle, lang ? " 僅顯示待查證或複核" : " Only show open statements");
+    details.append(el("summary", { text: view.inventory_heading }), label, list);
+    cards.push(details);
+  }
   if (view.verifications?.length) {
     const details = document.createElement("details");
     details.append(el("summary", { text: t("verified_math") + " (" + view.verifications.length + ")" }));

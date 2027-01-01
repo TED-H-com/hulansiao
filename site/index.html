@@ -332,6 +332,11 @@
 
           <div class="card try-findings-card">
             <h3 id="try-findings-heading" class="try-findings-heading" data-i18n="try.findingsTitle">Findings</h3>
+            <details id="try-claims" hidden>
+              <summary id="try-claims-title"></summary>
+              <label><input type="checkbox" id="try-open"><span data-i18n="audit.onlyOpen">Only show open statements</span></label>
+              <ol id="try-statements"></ol>
+            </details>
             <details id="try-verified" hidden>
               <summary id="try-verified-title"></summary>
               <ol id="try-equations"></ol>

@@ -40,6 +40,13 @@ def summarize(report: AuditReport, *, max_findings: int = MAX_FINDINGS) -> dict[
         "report_id": report.id,
         "title": report.title,
         "review_status": report.review_status.value,
+        "inventory": {
+            "entries": [e.model_dump(mode="json") for e in report.inventory.entries[:max_findings]],
+            "omitted": max(0, len(report.inventory.entries) - max_findings),
+            "truncated": report.inventory.truncated,
+            "pages_total": report.inventory.pages_total,
+            "pages_readable": report.inventory.pages_readable,
+        },
         "target": report.target.display_name,
         "engine": report.engine.value,
         "audited_at": report.finished_at.isoformat(),

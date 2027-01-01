@@ -24,6 +24,7 @@ from hulansiao.core.text import counted
 from hulansiao.report import files as report_files
 from hulansiao.report.anchors import short_citation
 from hulansiao.report.card import Layout
+from hulansiao.report.claims import inventory_heading, inventory_line
 from hulansiao.report.labels import BAND_LABELS, REVIEW_LABELS, SEVERITY_LABELS, score_label
 from hulansiao.service.compose import open_runtime, open_store
 from hulansiao.service.config import (
@@ -165,6 +166,11 @@ def print_summary(report: AuditReport, written: list[Path]) -> None:
         f" · {band_en} ({band_zh}) · {counted(count, 'finding')}"
     )
     out_console.print(REVIEW_LABELS[report.review_status])
+    if report.inventory.entries:
+        out_console.print(shown(inventory_heading(report.inventory)))
+        remaining = [e for e in report.inventory.entries if e.status in ("unresolved", "review")]
+        for entry in remaining[:SUMMARY_ROWS]:
+            out_console.print(shown(inventory_line(entry)))
     if report.verifications:
         out_console.print(f"Arithmetic checked · 算式相符 {len(report.verifications)}")
         for check in report.verifications[:SUMMARY_ROWS]:

@@ -7,6 +7,7 @@ from pydantic import JsonValue
 
 from hulansiao.core.models import AuditReport, ExternalSourceAnchor, Finding, ImageRegionAnchor
 from hulansiao.report.anchors import describe, quote_of
+from hulansiao.report.claims import inventory_heading, inventory_line
 from hulansiao.report.labels import (
     BAND_COLORS,
     BAND_LABELS,
@@ -67,6 +68,10 @@ def report_view(report: AuditReport) -> dict[str, JsonValue]:
         "id": report.id,
         "title": report.title,
         "review_status": report.review_status.value,
+        "inventory_heading": inventory_heading(report.inventory),
+        "inventory": [
+            {"text": inventory_line(e), "status": e.status} for e in report.inventory.entries
+        ],
         "engine": report.engine.value,
         "target": report.target.display_name,
         "finished_at": report.finished_at.isoformat(),

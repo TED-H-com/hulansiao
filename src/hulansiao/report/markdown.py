@@ -13,6 +13,7 @@ from typing import Final
 
 from hulansiao.core.models import AuditReport, Finding, ScoreBand
 from hulansiao.report.anchors import describe, quote_of
+from hulansiao.report.claims import inventory_heading, inventory_line
 from hulansiao.report.labels import (
     BAND_LABELS,
     NO_FINDINGS,
@@ -81,6 +82,10 @@ def render_markdown(report: AuditReport) -> str:
             for floor in report.score.floors
         )
     lines.append("")
+    if report.inventory.entries:
+        lines.extend([f"## {inventory_heading(report.inventory)}", ""])
+        lines.extend(f"- {_line(inventory_line(e))}" for e in report.inventory.entries)
+        lines.append("")
     if report.notices:
         lines.extend(["## Notices", ""])
         lines.extend(f"- {_line(notice)}" for notice in report.notices)

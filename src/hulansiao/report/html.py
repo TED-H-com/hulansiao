@@ -17,6 +17,7 @@ from hulansiao.core.models import (
 )
 from hulansiao.core.text import counted
 from hulansiao.report.anchors import describe, quote_of
+from hulansiao.report.claims import inventory_heading, inventory_line
 from hulansiao.report.labels import (
     BAND_COLORS,
     BAND_LABELS,
@@ -195,6 +196,13 @@ def render_html(report: AuditReport) -> str:
     media = {m.id: m for m in report.media}
     empty = "No discrepancies flagged." if report.verifications else NO_FINDINGS
     cards = "".join(_card(f, media) for f in report.findings) or (f'<p class="notice">{empty}</p>')
+    inventory = ""
+    if report.inventory.entries:
+        items = "".join(f"<li>{escape(inventory_line(e))}</li>" for e in report.inventory.entries)
+        heading = escape(inventory_heading(report.inventory))
+        inventory = (
+            f"<section><details><summary>{heading}</summary><ol>{items}</ol></details></section>"
+        )
     verified = ""
     if report.verifications:
         rows = "".join(_card(f, media) for f in report.verifications)
@@ -225,6 +233,7 @@ def render_html(report: AuditReport) -> str:
         f'<ul class="counts">{count_pills}</ul>{floors}{labels}</div></section>'
         + (f'<section><h2 class="section">Notices</h2>{notices}</section>' if notices else "")
         + f'<section><h2 class="section">Findings 發現</h2>{cards}</section>'
+        + inventory
         + verified
         + (
             '<section><h2 class="section">Stages</h2><table><thead><tr><th>Stage</th>'

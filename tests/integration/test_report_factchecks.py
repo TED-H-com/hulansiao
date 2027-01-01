@@ -50,7 +50,11 @@ def test_suggestions_show_original_text_without_leaking_notes_or_scoring() -> No
     (item,) = json.loads(out["suggestions"])
     assert item["page"] == 2
     assert item["text"] == statement
-    assert json.loads(out["json"])["findings"] == []
+    report = json.loads(out["json"])
+    assert report["findings"] == []
+    assert report["inventory"]["entries"][0]["status"] == "unresolved"
+    for body in (out["html"], out["markdown"]):
+        assert "待查證" in body and "readable pages 2/2" in body
 
 
 def test_selection_limits_location_filters_and_deduplication() -> None:

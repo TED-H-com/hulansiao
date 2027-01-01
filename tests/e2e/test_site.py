@@ -391,6 +391,13 @@ def test_in_browser_audit_matches_the_native_facade(
             }
         )
         expect(page.locator("#try-findings-empty")).to_be_visible(timeout=30_000)
+        expect(page.locator("#try-claims-title")).to_contain_text("2/2")
+        page.locator("#try-claims summary").click()
+        page.locator("#try-open").check()
+        entry = page.locator("#try-statements button")
+        expect(entry).to_contain_text("待查證")
+        entry.click()
+        expect(page.locator("#check-query")).to_have_value(statement)
         choice = page.locator("#check-choices button")
         expect(choice).to_contain_text("第 2 頁")
         expect(choice).to_contain_text(statement)
