@@ -1,0 +1,88 @@
+"""Run the frozen development challenge through real, independent file containers.
+
+These are the same synthetic labels used during development. Re-rendering them in
+two formats measures extraction and evidence locations, not out-of-sample quality.
+"""
+
+from __future__ import annotations
+
+import html
+import unicodedata
+from typing import TYPE_CHECKING
+
+import pytest
+from playwright.sync_api import sync_playwright
+
+from hulansiao.browser import audit_pptx
+from hulansiao.core.models import AuditReport, SlideAnchor, TextSpanAnchor
+from hulansiao.core.numbers import normalize_width
+from hulansiao_testkit.decks import SlideSpec, build_deck
+from hulansiao_testkit.scripts import load_script
+
+if TYPE_CHECKING:
+    from scripts import generate_challenge
+else:
+    generate_challenge = load_script("generate_challenge")
+
+_STYLE = """@page{size:360mm 205mm;margin:0}
+body{margin:0;font:17px "Noto Sans CJK TC"}
+section{padding:54px;page-break-after:always}p{white-space:pre}
+"""
+
+
+def _visible(text: str) -> str:
+    return "".join(normalize_width(unicodedata.normalize("NFKC", text)).strip("。.").split())
+
+
+def _assert_file(data: bytes, fmt: str, doc: generate_challenge.Document) -> None:
+    name = f"{doc['id']}.{fmt}"
+    output = audit_pptx(data, name)
+    assert output["status"] == "ok", name
+    report = AuditReport.model_validate_json(output["json"])
+    (label,) = doc["expected"]
+    loc = "page" if fmt == "pdf" else "slide"
+    assert report.inventory.pages_readable == len(doc["pages"]), name
+    matches = [
+        c
+        for c in report.inventory.entries
+        if c.passage.document == f"{loc}-{label['page']}"
+        and _visible(label["quote"]) in _visible(c.passage.quote)
+    ]
+    assert len(matches) == 1, (name, label, report.inventory)
+    (entry,) = matches
+    assert entry.status == label["outcome"], name
+    checks = (*report.findings, *report.verifications)
+    if label["outcome"] == "unresolved":
+        assert not checks, name
+        return
+    (decision,) = checks
+    assert entry.finding_ids == (decision.id,), name
+    pages = set()
+    for anchor in decision.evidence:
+        assert isinstance(anchor, SlideAnchor | TextSpanAnchor)
+        number = anchor.slide_index if isinstance(anchor, SlideAnchor) else anchor.page
+        assert number is not None
+        assert _visible(anchor.quote) in _visible(doc["pages"][number - 1]), name
+        pages.add(number)
+    assert label["page"] in pages, name
+    if "other_page" in label:
+        assert label["other_page"] in pages, name
+
+
+@pytest.mark.slow
+@pytest.mark.browser
+@pytest.mark.timeout(240)
+def test_each_development_document_in_pptx_and_pdf() -> None:
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(locale="zh-TW")
+        for doc in generate_challenge.documents():
+            pages = doc["pages"]
+            deck = build_deck(
+                [SlideSpec(p.split("\n")[0], body=p.split("\n", 1)[1]) for p in pages]
+            )
+            _assert_file(deck, "pptx", doc)
+            sections = "".join(f"<section><p>{html.escape(t)}</p></section>" for t in pages)
+            page.set_content(f'<html lang="zh-Hant"><style>{_STYLE}</style>{sections}</html>')
+            _assert_file(page.pdf(prefer_css_page_size=True), "pdf", doc)
+        browser.close()
