@@ -34,6 +34,7 @@ from hulansiao.engines.base import (
 )
 from hulansiao.engines.equations import DECK_EQUATION_LIMIT
 from hulansiao.engines.pdf import PdfPages, read_pages
+from hulansiao.engines.pptx_forensics.arithmetic import arithmetic_findings
 from hulansiao.engines.pptx_forensics.benchmark import benchmark_findings
 from hulansiao.engines.pptx_forensics.change import change_findings
 from hulansiao.engines.pptx_forensics.crops import crop_findings
@@ -89,6 +90,10 @@ def _proportions(deck: Deck) -> list[Finding]:
     return proportion_findings(EngineId.PPTX, _paragraphs(deck), include_verified=True)
 
 
+def _arithmetic(deck: Deck) -> list[Finding]:
+    return arithmetic_findings(_paragraphs(deck))
+
+
 def _changes(deck: Deck) -> list[Finding]:
     return change_findings(_paragraphs(deck), include_verified=True)
 
@@ -105,6 +110,7 @@ DETECTORS: Final[tuple[tuple[str, str, Detector], ...]] = (
     ("pptx.benchmark", "comparing targets with cited benchmarks", benchmark_findings),
     ("pptx.cross_slide", "reconciling figures across slides", cross_slide_findings),
     ("pptx.proportion", "checking percentages against counts", _deck_only(_proportions)),
+    ("pptx.arithmetic", "checking equations in report text", _deck_only(_arithmetic)),
     ("pptx.change", "comparing start and end values with stated changes", _deck_only(_changes)),
     ("pptx.status", "checking store statuses", status_findings),
     ("pptx.metric_switch", "checking revenue and GMV labels", metric_switch_findings),
@@ -123,6 +129,7 @@ _TEXT_CHECKS: Final = frozenset(
         "pptx.benchmark",
         "pptx.cross_slide",
         "pptx.proportion",
+        "pptx.arithmetic",
         "pptx.change",
         "pptx.status",
         "pptx.metric_switch",
@@ -214,7 +221,11 @@ class PptxEngine:
             detail = counted(len(found) - len(checks), "finding")
             if checks:
                 detail += f", {len(checks)} arithmetic checks matched"
-            if len(found) == DECK_EQUATION_LIMIT and stage in {"pptx.proportion", "pptx.change"}:
+            if len(found) == DECK_EQUATION_LIMIT and stage in {
+                "pptx.proportion",
+                "pptx.change",
+                "pptx.arithmetic",
+            }:
                 cutoffs.append(f"{stage} reached the limit of {len(found)} distinct checks.")
             records.append(
                 StageRecord(

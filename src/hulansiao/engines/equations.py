@@ -75,5 +75,4 @@ class Equation:
             evidence=[anchor],
             claim_anchors=[anchor],
             trace=self.trace(),
-            key=f"{self.operation}|{self.formula}|{self.unit}|{self.stated.normalize()}",
         )
