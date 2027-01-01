@@ -244,3 +244,61 @@ def test_scan_excerpt_requires_manual_resubmission(
     assert_no_horizontal_overflow(page, 390)
     assert not problems
     page.close()
+
+
+def test_official_data_opt_in_is_per_audit_and_separate_from_ai(
+    browser: Browser, server: RunningServer
+) -> None:
+    page, problems = open_page(browser, f"{server.base_url}/", 390, 844)
+    try:
+        box = page.locator("#official-data")
+        note = page.locator("#official-hint")
+        expect(box).to_be_enabled()
+        expect(box).not_to_be_checked()
+        expect(note).to_contain_text("without sending the file or quoted statements")
+        box.check()
+        page.click("#lang-toggle")
+        expect(note).to_contain_text("不會傳送檔案或原文引句")
+        expect(box).to_be_checked()
+        assert_no_horizontal_overflow(page, 390)
+        page.fill("#target", "A fictional group met in the orchard this afternoon.")
+        for requested in (True, False):
+            with page.expect_response(
+                lambda response: (
+                    response.url.endswith("/api/audits") and response.request.method == "POST"
+                )
+            ) as started:
+                page.click("#submit")
+            job = started.value.json()
+            assert job["official_data"] is requested
+            assert job["require_review"] is False
+            expect(box).not_to_be_checked()
+            expect(page.locator("#submit")).to_be_enabled(timeout=30_000)
+        assert not problems
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("offline", [True, False])
+def test_server_official_data_mode_is_visible_and_locked(
+    tmp_path: Path,
+    browser: Browser,
+    *,
+    offline: bool,
+) -> None:
+    settings = {"HULANSIAO_OFFICIAL_DATA": "1", "HULANSIAO_OFFLINE": "1" if offline else "0"}
+    with running_server(tmp_path, env=settings) as running:
+        page, problems = open_page(browser, f"{running.base_url}/", 1440, 900)
+        try:
+            box = page.locator("#official-data")
+            note = page.locator("#official-hint")
+            if offline:
+                expect(note).to_contain_text("Offline and mock")
+                expect(box).not_to_be_checked()
+            else:
+                expect(note).to_contain_text("Enabled by this server")
+                expect(box).to_be_checked()
+            expect(box).to_be_disabled()
+            assert not problems
+        finally:
+            page.close()

@@ -106,6 +106,13 @@
       <button type="button" id="review-key" class="ghost small" aria-haspopup="dialog"
         aria-controls="key-dialog" data-i18n="key_button" hidden>LLM key</button>
     </div>
+    <div class="review-option">
+      <label>
+        <input type="checkbox" id="official-data" name="official_data" disabled aria-describedby="official-hint">
+        <span data-i18n="official_label">Compare with Taiwan official data</span>
+      </label>
+      <p id="official-hint" class="muted fine" role="status"></p>
+    </div>
     <div class="drop-actions">
       <label class="file-pick ghost">
         <input type="file" id="file" name="file" accept=".pptx,.pdf,.png,.jpg,.jpeg,.gif,.webp,.mp4,.mov,.webm,.html,.htm,.json,.md,.txt">

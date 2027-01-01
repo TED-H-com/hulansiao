@@ -613,3 +613,94 @@ def test_custom_runners_keep_no_history(report: AuditReport) -> None:
     with client_for(quick(report)) as client:
         assert client.get("/api/health").json()["history"] == "off"
         assert client.get("/api/history").status_code == 404
+
+
+@pytest.mark.parametrize("server_enabled", [True, False])
+def test_official_data_is_a_per_job_option_and_independent_of_ai(
+    data_home: Path,
+    report: AuditReport,
+    deck_bytes: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    server_enabled: bool,
+) -> None:
+    from hulansiao.core.options import OFFICIAL_DATA
+    from hulansiao.core.router import Target
+    from hulansiao.service.audit import AuditOutcome
+
+    observed: list[tuple[bool, str | None]] = []
+
+    def inspect(service: AuditService, target: Target, **kwargs: object) -> AuditOutcome:
+        del target, kwargs
+        observed.append((service.require_review, service.options.get(OFFICIAL_DATA)))
+        return AuditOutcome(report)
+
+    monkeypatch.setattr(AuditService, "audit_outcome", inspect)
+    settings = load_settings(
+        env={
+            "HULANSIAO_HOME": str(data_home),
+            "HULANSIAO_OFFICIAL_DATA": "1" if server_enabled else "0",
+        }
+    )
+    with TestClient(create_app(WebConfig(settings=settings)), base_url=BASE) as client:
+        config = client.get("/api/config").json()
+        assert config["official_data"] is server_enabled
+        assert config["official_data_available"]
+        assert not config["server_keyed"]
+        files = {"file": ("private.pptx", deck_bytes, "application/octet-stream")}
+        submitted = client.post(
+            "/api/audits", headers=CSRF, data={"official_data": "true"}, files=files
+        )
+        assert submitted.status_code == 202
+        assert submitted.json()["official_data"] is True
+        wait_status(client, submitted.json()["id"], "done")
+        for extra in ({"official_data": "false"}, {}):
+            response = client.post("/api/audits", headers=CSRF, data={"target": POST_TEXT, **extra})
+            assert response.status_code == 202
+            result = response.json()
+            wait_status(client, result["id"], "done")
+            assert client.get(result["links"]["self"]).json()["official_data"] is server_enabled
+        expected = "1" if server_enabled else None
+        assert observed == [(False, "1"), (False, expected), (False, expected)]
+
+
+@pytest.mark.parametrize(
+    "mode", [{"HULANSIAO_OFFLINE": "1"}, {"HULANSIAO_MOCK_UPSTREAM": "http://127.0.0.1:8791"}]
+)
+def test_offline_or_mock_cannot_enable_real_official_data_checks(
+    data_home: Path,
+    report: AuditReport,
+    mode: dict[str, str],
+) -> None:
+    settings = load_settings(
+        env={
+            "HULANSIAO_HOME": str(data_home),
+            "HULANSIAO_OFFICIAL_DATA": "1",
+            **mode,
+        }
+    )
+    with TestClient(
+        create_app(WebConfig(settings=settings), runner=quick(report)), base_url=BASE
+    ) as client:
+        config = client.get("/api/config").json()
+        assert not config["official_data_available"]
+        assert not config["official_data"]
+        refused = client.post(
+            "/api/audits", headers=CSRF, data={"target": POST_TEXT, "official_data": "true"}
+        )
+        assert refused.status_code == 409
+        assert "offline" in refused.text
+        assert client.get("/api/audits").json()["audits"] == []
+        response = client.post("/api/audits", headers=CSRF, data={"target": POST_TEXT})
+        assert response.status_code == 202
+        assert response.json()["official_data"] is False
+
+
+def test_official_data_requires_one_boolean_field(report: AuditReport) -> None:
+    with client_for(quick(report)) as client:
+        for value, status in ((["true", "false"], 400), ("maybe", 422)):
+            response = client.post(
+                "/api/audits", headers=CSRF, data={"target": POST_TEXT, "official_data": value}
+            )
+            assert response.status_code == status
+        assert client.get("/api/audits").json()["audits"] == []

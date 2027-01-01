@@ -9,6 +9,12 @@ const I18N = {
     placeholder: "Paste a URL, DOI, arXiv id or the post text — or drop a .pptx / .pdf / image / video here, or paste a screenshot.",
     choose_file: "Choose file",
     audit: "Audit",
+    official_label: "Compare with Taiwan official data",
+    official_notice: "For relevant claims, this check retrieves stock exchange and household registration data without sending the file or quoted statements. It works without AI.",
+    official_once: "Applies to this audit only.",
+    official_server: "Enabled by this server.",
+    official_unavailable: "Offline and mock servers cannot retrieve official data.",
+    official_unknown: "Official data checks are disabled until server settings load.",
     require_review: "Require both AI reviews before saving a report",
     review_optional: "A preliminary report is allowed if full review is unavailable.",
     review_forced: "Required by this server.",
@@ -97,6 +103,12 @@ const I18N = {
     placeholder: "貼上網址、DOI、arXiv 編號或貼文內容，或把 .pptx / .pdf / 圖片 / 影片拖進來，也可以直接貼上截圖。",
     choose_file: "選擇檔案",
     audit: "開始查核",
+    official_label: "比對台灣官方資料",
+    official_notice: "遇到相關主張時，這項查核會下載證交所及戶政統計資料，不會傳送檔案或原文引句。無須啟用 AI。",
+    official_once: "僅適用本次查核。",
+    official_server: "伺服器已啟用。",
+    official_unavailable: "離線及本機模擬模式無法下載官方資料。",
+    official_unknown: "載入伺服器設定後才能使用官方資料查核。",
     require_review: "兩輪 AI 複核都完成後才產生報告",
     review_optional: "若無法完成兩輪複核，仍可取得初查報告。",
     review_forced: "伺服器已強制啟用雙審。",
@@ -310,6 +322,18 @@ function renderChip() {
   chip.textContent = text;
   chip.title = text;
   renderReview();
+  renderOfficialData();
+}
+
+function renderOfficialData() {
+  const box = $("official-data");
+  const enabled = Boolean(state.config?.official_data_available);
+  const forced = enabled && state.config.official_data;
+  box.disabled = !enabled || forced;
+  if (box.disabled) box.checked = forced;
+  $("official-hint").textContent = enabled
+    ? t(forced ? "official_server" : "official_once") + " " + t("official_notice")
+    : t(state.config ? "official_unavailable" : "official_unknown");
 }
 
 // Selecting a browser provider replaces the server provider for this request.
@@ -508,11 +532,13 @@ async function submit(event) {
   }
   const form = new FormData();
   if ($("require-review").checked) form.append("require_review", "true");
+  if ($("official-data").checked) form.append("official_data", "true");
   if (state.file) form.append("file", state.file, state.file.name);
   else form.append("target", text);
   $("submit").disabled = true;
   try {
     const job = await api("/api/audits", { method: "POST", body: form, headers: byokHeaders() });
+    if (!state.config?.official_data) $("official-data").checked = false;
     startProgress(job);
   } catch (error) {
     showError(error.message);

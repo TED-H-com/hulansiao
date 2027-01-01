@@ -71,6 +71,7 @@ class Job:
     created_at: float
     upload_dir: Path | None = None
     require_review: bool = False
+    official_data: bool = False
     status: JobStatus = JobStatus.QUEUED
     outcome: AuditOutcome | None = field(default=None, repr=False)
     error: dict[str, str] | None = None
@@ -157,6 +158,7 @@ class Job:
             "kind": self.kind,
             "created_at": self.created_at,
             "require_review": self.require_review,
+            "official_data": self.official_data,
         }
         if self.report is not None:
             data["report_id"] = self.report.id
@@ -218,6 +220,7 @@ class JobManager:
         upload_dir: Path | None = None,
         llm: OwnKeyLLM | None = None,
         require_review: bool = False,
+        official_data: bool = False,
     ) -> Job:
         """Queue an audit. The job takes over `upload_dir` and `llm` and releases both when
         the audit ends; when this raises, they are still the caller's to release."""
@@ -238,6 +241,7 @@ class JobManager:
                 upload_dir=upload_dir,
                 llm=llm,
                 require_review=require_review,
+                official_data=official_data,
             )
             job.emit("queued", {"display": display, "kind": job.kind})
             # A cancelled work item can remain queued behind a slow worker even after
