@@ -16,6 +16,7 @@ from hulansiao.core.models import EngineId, Finding
 from hulansiao.core.numbers import normalize_width
 from hulansiao.engines.equations import DECK_EQUATION_LIMIT, Equation
 from hulansiao.engines.pptx_forensics.change import change_discrepancy, half_unit
+from hulansiao.engines.pptx_forensics.totals import combined_amount
 from hulansiao.engines.proportions import TOLERANCE_POINTS, ProportionSource
 
 _SENTENCE = re.compile(r"[^。;\r\n!?]+")
@@ -517,12 +518,16 @@ def arithmetic_equations(raw: str) -> Iterator[tuple[int, int, str, Equation]]:
         start, end = sentence.span()
         if end - start > 300 or text[end : end + 1] == "?":
             continue
-        if _UNCERTAIN.search(_EN_COMPARISON.sub("", sentence[0])):
+        if _UNCERTAIN.search(
+            _EN_COMPARISON.sub("", re.sub(r"(?<=[a-zA-Z])-(?=[a-zA-Z])", " ", sentence[0]))
+        ):
             continue
         compact = "".join(sentence[0].split()).rstrip(".")
         eq = _check(compact)
         if eq is None and "%" in compact and re.search("[a-zA-Z]", compact):
             eq = _english(sentence[0])
+        if eq is None and "%" not in compact:
+            eq = combined_amount(sentence[0])
         if eq is not None:
             yield start, end, compact, eq
 
