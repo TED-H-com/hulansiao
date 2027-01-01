@@ -57,3 +57,27 @@ def test_incomplete_pdf_deck_keeps_local_findings_only(
     path.write_bytes(text_pdf([[first], [second]]))
     report = _partial(path, Limits(text_max_chars=limit), "incomplete PDF text")
     assert any(f.detector == "pptx.proportion" for f in report.findings)
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [Limits(repo_max_files=2), Limits(repo_max_file_bytes=50), Limits(max_input_bytes=58)],
+    ids=["file-count", "file-size", "total-read-budget"],
+)
+def test_incomplete_repository_keeps_only_local_code_checks(tmp_path: Path, limits: Limits) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "README.md").write_text("# Harbor tools\n", encoding="utf-8")
+    (root / "harbor.py").write_text("def forecast(rows):\n    pass\n", encoding="utf-8")
+    (root / "test_harbor.py").write_text(
+        "from harbor import forecast\n\ndef test_forecast():\n    assert forecast([]) == 0\n",
+        encoding="utf-8",
+    )
+    report = _partial(root, limits, "incomplete repository inventory")
+    assert {f.detector for f in report.findings} == {"repo.code.stub"}
+    assert {s.name for s in report.stages if s.status is StageStatus.SKIPPED} >= {
+        "repo.reach",
+        "repo.ci",
+        "repo.claims",
+        "repo.hygiene",
+    }

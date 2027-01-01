@@ -87,6 +87,36 @@ class RepoEngine:
         findings.extend(code.findings)
         records.append(_record("repo.code", counted(len(code.findings), "finding"), tick))
 
+        # With missing files even a valid test suite, entry point or licence can appear
+        # to be absent. Keep observations on the inspected code, not tree-wide claims.
+        if (
+            tree.truncated
+            or tree.unreadable_dirs
+            or any(
+                f.skipped in (SkipReason.UNREADABLE, SkipReason.READ_BUDGET, SkipReason.SIZE_LIMIT)
+                for f in tree.files
+            )
+        ):
+            reason = "incomplete repository inventory"
+            records.extend(
+                StageRecord(name=stage, status=StageStatus.SKIPPED, detail=reason)
+                for stage in ("repo.reach", "repo.ci", "repo.claims", "repo.hygiene")
+            )
+            return EngineResult(
+                title=title_of(snap),
+                findings=dedupe(findings),
+                notices=(
+                    *notices(snap),
+                    *index_notices(index),
+                    *code.notices,
+                    "Repository-wide checks were skipped because the inventory is incomplete.",
+                ),
+                stages=tuple(records),
+                target_sha256=tree.digest,
+                target_size=tree.total_bytes,
+                review_skip_reason=reason,
+            )
+
         ctx.step("repo.reach", "following imports from the entry points", 0.7)
         tick = time.perf_counter()
         reach = reach_findings(snap, index)
@@ -193,6 +223,8 @@ def notices(snap: Snapshot) -> tuple[str, ...]:
             f"The file-count limit was reached after {len(tree.files)} files; later files were "
             "not inspected."
         )
+    if tree.unreadable_dirs:
+        out.append(f"Directories that could not be listed: {tree.unreadable_dirs}.")
     if not git.available or (git.head is None and git.note):
         out.append(f"Git metadata: {git.note}.")
     elif git.shallow:

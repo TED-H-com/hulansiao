@@ -281,3 +281,23 @@ def test_service_passes_the_cloner_adapter(tmp_path: Path) -> None:
     assert report.title == "Ledgerly toolkit"
     assert cloner.calls[0][0] == "https://codeberg.org/brambleford/ledgerly"
     assert not cloner.calls[0][1].exists()  # the temporary workdir is removed afterwards
+
+
+def test_unreadable_directory_precludes_claims_about_absent_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "ledgerly"
+    write_files(root, FILES)
+    with monkeypatch.context() as local:
+        original = os.scandir
+
+        def restricted(path: Any) -> Any:
+            if path == root / "ledgerly":
+                raise PermissionError
+            return original(path)
+
+        local.setattr(os, "scandir", restricted)
+        result = RepoEngine().analyze_dir(root, root.name, EngineContext(tmp_path / "work"))
+    assert result.review_skip_reason == "incomplete repository inventory"
+    assert "Directories that could not be listed: 1." in result.notices
+    assert not result.findings

@@ -166,6 +166,7 @@ class RepoTree:
     truncated: bool = False
     digest: str = ""
     total_bytes: int = 0
+    unreadable_dirs: int = 0
     _index: dict[str, RepoFile] = field(default_factory=dict, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -441,6 +442,7 @@ def walk_repo(root: Path, limits: Limits, checkpoint: Callable[[], None] | None 
     if not base.is_dir():
         raise InputError(f"{root} is not a directory")
     walk = _Walk(base, limits, budget=limits.max_input_bytes)
+    unreadable_dirs = 0
     stack: list[tuple[str, tuple[IgnoreRule, ...]]] = [("", ())]
     while stack and not walk.truncated:
         if checkpoint is not None:
@@ -450,6 +452,7 @@ def walk_repo(root: Path, limits: Limits, checkpoint: Callable[[], None] | None 
         try:
             entries = sorted(os.scandir(base / rel_dir), key=lambda e: e.name)
         except OSError:
+            unreadable_dirs += 1
             continue
         subdirs: list[str] = []
         for entry in entries:
@@ -482,6 +485,7 @@ def walk_repo(root: Path, limits: Limits, checkpoint: Callable[[], None] | None 
         truncated=walk.truncated,
         digest=_digest(files),
         total_bytes=sum(f.size for f in files),
+        unreadable_dirs=unreadable_dirs,
     )
 
 
