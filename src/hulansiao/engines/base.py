@@ -40,6 +40,7 @@ from hulansiao.core.ports import (
     NullProgress,
     OcrEngine,
     PageCapturer,
+    PdfOcr,
     ProgressEvent,
     ProgressSink,
     RepoCloner,
@@ -63,6 +64,7 @@ class EngineContext:
     cloner: RepoCloner | None = None
     capturer: PageCapturer | None = None
     options: Mapping[str, str] = field(default_factory=dict, repr=False)
+    pdf_ocr: PdfOcr | None = None
 
     def step(self, stage: str, message: str, fraction: float | None = None) -> None:
         """Report progress and honour cancellation between steps."""

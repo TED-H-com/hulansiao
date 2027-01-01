@@ -152,7 +152,8 @@ def read_pdf_deck(pages: PdfPages) -> PdfDeck:
         )
     notices = [*pages.notices]
     if blank:
-        notices.append(f"No readable text on PDF pages {page_list(blank)}. Run OCR to check them.")
+        advice = "Check the original pages." if pages.scan else "Run OCR to check them."
+        notices.append(f"No readable text on PDF pages {page_list(blank)}. {advice}")
     deck = Deck(
         slides=tuple(slides),
         slide_width=0,

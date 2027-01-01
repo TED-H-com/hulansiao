@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from io import BytesIO
+from itertools import islice
 from typing import Final
 
 from pypdf import PageObject, PasswordType, PdfReader, apply_configuration
@@ -21,6 +22,7 @@ from hulansiao.core.errors import InputError, LimitExceededError, UnsupportedTar
 from hulansiao.core.ids import sha256_hex
 from hulansiao.core.ports import CancelToken
 from hulansiao.engines.base import EngineContext
+from hulansiao.engines.scan_review import ScanReview
 
 #: Pages read at most; the rest of a longer document is listed in a notice.
 MAX_PAGES: Final = 400
@@ -61,6 +63,7 @@ class PdfPages:
     notices: tuple[str, ...] = ()
     #: Physical pages where extraction failed or stopped before the end.
     partial_pages: tuple[int, ...] = ()
+    scan: ScanReview | None = None
 
 
 def read_pages(data: bytes, name: str, ctx: EngineContext, *, stage: str = "pdf.read") -> PdfPages:
@@ -102,6 +105,7 @@ def read_pages(data: bytes, name: str, ctx: EngineContext, *, stage: str = "pdf.
     raw_pages: list[tuple[str, ...]] = []
     landscape = 0
     unreadable: list[int] = []
+    image_pages: set[int] = set()
     budget = ctx.limits.text_max_chars
     for index in range(limit):
         if index % 10 == 0:
@@ -111,6 +115,16 @@ def read_pages(data: bytes, name: str, ctx: EngineContext, *, stage: str = "pdf.
         try:
             page = reader.pages[index]
             raw = _page_text(page, ctx.cancel)
+            # A scan with a short selectable stamp may otherwise pass as readable.
+            # Inspect a bounded number of resource dictionaries, never decode images.
+            if raw and len(raw.strip()) < 20:
+                with suppress(*PDF_ERRORS):
+                    resources = page["/Resources"]
+                    objects = resources["/XObject"] if isinstance(resources, dict) else None
+                    if isinstance(objects, dict) and any(
+                        objects[k].get("/Subtype") == "/Image" for k in islice(objects, 16)
+                    ):
+                        image_pages.add(index + 1)
             # Page geometry is only a routing hint. Broken metadata must
             # not discard text already read from the page.
             with suppress(*PDF_ERRORS):
@@ -139,6 +153,31 @@ def read_pages(data: bytes, name: str, ctx: EngineContext, *, stage: str = "pdf.
     if unreadable:
         notices.append(f"Pages {page_list(unreadable)} could not be decoded and were skipped.")
 
+    # Text and OCR have distinct provenance. Never splice OCR into native lines.
+    scan = None
+    candidates = tuple(
+        n
+        for n, lines in enumerate(raw_pages, 1)
+        if not lines
+        or n in image_pages
+        or (
+            len(lines) == 1
+            and re.fullmatch(r"(?i)(?:page\s*)?\d{1,4}(?:\s*(?:/|of)\s*\d{1,4})?", lines[0])
+        )
+    )
+    if candidates and ctx.pdf_ocr is None:
+        scan = ScanReview(page_count, candidates, ())
+    elif candidates and ctx.pdf_ocr is not None:
+        ctx.step("pdf.ocr", "reading scans locally for manual review", 0.16)
+        readings = ctx.pdf_ocr.read_pages(
+            data,
+            candidates,
+            ctx.cancel,
+            page_count=page_count,
+            max_pixels=ctx.limits.image_max_pixels,
+            max_chars=max(budget, 0),
+        )
+        scan = ScanReview(page_count, candidates, readings)
     return PdfPages(
         name,
         digest,
@@ -150,6 +189,7 @@ def read_pages(data: bytes, name: str, ctx: EngineContext, *, stage: str = "pdf.
         author,
         notices=tuple(notices),
         partial_pages=tuple(sorted(partial.union(unreadable))),
+        scan=scan,
     )
 
 

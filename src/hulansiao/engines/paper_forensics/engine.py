@@ -131,7 +131,7 @@ class PaperEngine:
 def _analyze_text(paper: PaperText, ctx: EngineContext, stages: Stages) -> EngineResult:
     if paper.status is not TextStatus.OK:
         stages.done("paper.text", f"no text read ({paper.status.value})", StageStatus.FAILED)
-        return EngineResult(
+        result = EngineResult(
             title=paper.title or paper.name,
             findings=(),
             notices=paper.notices,
@@ -139,8 +139,10 @@ def _analyze_text(paper: PaperText, ctx: EngineContext, stages: Stages) -> Engin
             target_sha256=paper.sha256,
             target_size=paper.size,
         )
-    stages.done("paper.text", f"{paper.pages_read} of {paper.page_count} page(s) read")
-    return audit_paper(paper, ctx, stages)
+    else:
+        stages.done("paper.text", f"{paper.pages_read} of {paper.page_count} page(s) read")
+        result = audit_paper(paper, ctx, stages)
+    return paper.scan.attach(result, "peer_reviewer") if paper.scan else result
 
 
 def direct_pdf_link(target: Target) -> str | None:

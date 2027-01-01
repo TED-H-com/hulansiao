@@ -72,6 +72,7 @@ from hulansiao.engines.base import (
 from hulansiao.engines.claim_queries import inventory
 from hulansiao.net.deadline import attempt_deadline
 from hulansiao.service.byok import OwnKeyLLM
+from hulansiao.vision.pdf_ocr import PdfiumOcr
 
 logger = logging.getLogger(__name__)
 
@@ -126,7 +127,9 @@ def _analysis_for(target: Target, required_pdf_kind: TargetKind | None) -> _Anal
         pages = read_pages(read_target_bytes(target, ctx), name, ctx)
         # A scan or locked file has no content to classify. Let the requested tool
         # explain how to make it readable instead of calling it the wrong kind.
-        if required_pdf_kind is TargetKind.PPTX and not any(pages.lines):
+        if required_pdf_kind is TargetKind.PPTX and (
+            not any(pages.lines) or (pages.scan and len(pages.scan.candidates) == len(pages.lines))
+        ):
             kind = TargetKind.PPTX
         else:
             kind = TargetKind.PPTX if is_pdf_deck(pages) else TargetKind.PAPER
@@ -361,6 +364,7 @@ class AuditService:
                 fetcher=fetcher,
                 llm=self.adapters.llm,
                 ocr=self.adapters.ocr,
+                pdf_ocr=PdfiumOcr(self.adapters.ocr) if self.adapters.ocr is not None else None,
                 frames=self.adapters.frames,
                 cloner=self.adapters.cloner,
                 capturer=self.adapters.capturer,

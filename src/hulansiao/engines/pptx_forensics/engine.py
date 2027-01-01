@@ -51,7 +51,7 @@ from hulansiao.engines.pptx_forensics.ghosts import (
 )
 from hulansiao.engines.pptx_forensics.metric_switch import metric_switch_findings
 from hulansiao.engines.pptx_forensics.pagination import hidden_slide_findings, pagination_findings
-from hulansiao.engines.pptx_forensics.pdf import PdfDeck, read_pdf_deck
+from hulansiao.engines.pptx_forensics.pdf import NoReadableTextError, PdfDeck, read_pdf_deck
 from hulansiao.engines.pptx_forensics.same_store import same_store_findings
 from hulansiao.engines.pptx_forensics.status import status_findings
 from hulansiao.engines.pptx_forensics.windows import short_sample_findings, window_findings
@@ -190,8 +190,21 @@ class PptxEngine:
         return self._analyze(deck, name, ctx)
 
     def analyze_pdf(self, pages: PdfPages, ctx: EngineContext) -> EngineResult:
-        pdf = read_pdf_deck(pages)
-        return self._analyze(pdf.deck, pages.name, ctx, pdf)
+        try:
+            pdf = read_pdf_deck(pages)
+        except NoReadableTextError:
+            if pages.scan is None or not pages.scan.readings:
+                raise
+            result = EngineResult(
+                title=pages.title or pages.name,
+                findings=(),
+                target_sha256=pages.sha256,
+                target_size=pages.size,
+                notices=(*pages.notices, "No usable selectable text for PDF deck checks."),
+            )
+        else:
+            result = self._analyze(pdf.deck, pages.name, ctx, pdf)
+        return pages.scan.attach(result, "vc_due_diligence") if pages.scan else result
 
     def _analyze(
         self, deck: Deck, name: str, ctx: EngineContext, pdf: PdfDeck | None = None

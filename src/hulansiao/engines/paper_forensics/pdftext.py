@@ -27,6 +27,7 @@ from typing import Final
 from hulansiao.core.models import TextSpanAnchor
 from hulansiao.engines.base import EngineContext
 from hulansiao.engines.pdf import PdfPages, page_list, read_pages
+from hulansiao.engines.scan_review import ScanReview
 
 MAX_QUOTE_CHARS: Final = 600
 #: A page with fewer visible characters than this has no usable text layer.
@@ -146,6 +147,7 @@ class PaperText:
     #: Flat text offsets where a known extraction gap begins.
     gaps: tuple[int, ...] = ()
     sparse_pages: tuple[int, ...] = ()
+    scan: ScanReview | None = None
 
     @property
     def pages_read(self) -> int:
@@ -202,7 +204,13 @@ def paper_text(source: PdfPages) -> PaperText:
             size,
             TextStatus.NO_TEXT,
             f"{name} has no text layer: its {page_count} page(s) look like scanned images. "
-            "Run OCR on the file (for example with ocrmypdf) and audit the result.",
+            + (
+                "Check the scan excerpts below or provide a selectable-text PDF."
+                if source.scan and source.scan.readings
+                else "Install hulansiao[ocr] for local OCR or export a PDF with selectable text."
+            ),
+            scan=source.scan,
+            extra_notices=source.notices,
             page_count=page_count,
             title=title,
             author=author,
@@ -231,6 +239,7 @@ def paper_text(source: PdfPages) -> PaperText:
         notices=tuple(notices),
         gaps=tuple(sorted(gaps)),
         sparse_pages=tuple(blank),
+        scan=source.scan,
     )
 
 
@@ -241,6 +250,8 @@ def _unreadable(
     status: TextStatus,
     notice: str,
     *,
+    scan: ScanReview | None = None,
+    extra_notices: tuple[str, ...] = (),
     page_count: int = 0,
     title: str | None = None,
     author: str | None = None,
@@ -257,7 +268,8 @@ def _unreadable(
         author=author,
         sha256=digest,
         size=size,
-        notices=(notice,),
+        notices=(notice, *extra_notices),
+        scan=scan,
     )
 
 

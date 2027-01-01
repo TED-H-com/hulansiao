@@ -7,7 +7,7 @@ Keep the original offsets even when the claim uses fullwidth digits or punctuati
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Final
@@ -75,6 +75,35 @@ class ProportionSource:
     offset: int = 0
 
 
+def proportion_equations(raw: str) -> Iterator[tuple[int, int, int, int, Equation]]:
+    """Parse explicit counts and shares without classifying the source."""
+    if "%" not in raw and "％" not in raw:
+        return
+    text = normalize_width(raw)
+    for match in _SHARE.finditer(text):
+        start, end = match.span()
+        if end - start > 200:
+            continue
+        left = max(0, start - 100)
+        prefix = text[left:start].rstrip()
+        if _PREFIX.search(prefix) or _ORDINAL.search(prefix):
+            continue
+        if _QUALIFIED.search(text, left, end + 100):
+            continue
+        before = re.split(r"[.!?;。；\n]", prefix)[-1]
+        after = re.split(r"[.!?;。；\n]", text[end : end + 100], maxsplit=1)[0]
+        if _CHANGE.search(before) or _CHANGE.search(after):
+            continue
+        part = int((match["part"] or match["subset"]).replace(",", ""))
+        whole = int((match["whole"] or match["total"]).replace(",", ""))
+        stated = Decimal(match["percent"])
+        if whole == 0 or part > whole or stated > 100:
+            continue
+        computed = Decimal(100 * part) / whole
+        equation = Equation("proportion", f"{part} ÷ {whole} × 100", computed, stated, "%")
+        yield start, end, part, whole, equation
+
+
 def proportion_findings(
     engine: EngineId, sources: Iterable[ProportionSource], *, include_verified: bool = False
 ) -> list[Finding]:
@@ -83,31 +112,11 @@ def proportion_findings(
     findings: list[Finding] = []
     seen: set[tuple[int, int, Decimal]] = set()
     for source in sources:
-        if "%" not in source.text and "％" not in source.text:
-            continue
-        text = normalize_width(source.text)
-        for match in _SHARE.finditer(text):
-            start, end = match.span()
-            if end - start > 200:
-                continue
-            left = max(0, start - 100)
-            prefix = text[left:start].rstrip()
-            if _PREFIX.search(prefix) or _ORDINAL.search(prefix):
-                continue
-            if _QUALIFIED.search(text, left, end + 100):
-                continue
-            before = re.split(r"[.!?;。；\n]", prefix)[-1]
-            after = re.split(r"[.!?;。；\n]", text[end : end + 100], maxsplit=1)[0]
-            if _CHANGE.search(before) or _CHANGE.search(after):
-                continue
-            part = int((match["part"] or match["subset"]).replace(",", ""))
-            whole = int((match["whole"] or match["total"]).replace(",", ""))
-            stated = Decimal(match["percent"])
+        for start, end, part, whole, equation in proportion_equations(source.text):
+            computed, stated = equation.computed, equation.stated
             key = (part, whole, stated)
-            if whole == 0 or part > whole or stated > 100 or key in seen:
+            if key in seen:
                 continue
-            computed = Decimal(100 * part) / whole
-            equation = Equation("proportion", f"{part} ÷ {whole} × 100", computed, stated, "%")
             if abs(computed - stated) <= TOLERANCE_POINTS:
                 if not include_verified or not equation.agrees:
                     continue

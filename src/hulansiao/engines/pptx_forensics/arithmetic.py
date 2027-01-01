@@ -8,7 +8,7 @@ to the comparison copy so that evidence remains an exact slice of the document.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -353,19 +353,25 @@ def _check(text: str) -> Equation | None:
     return None
 
 
+def arithmetic_equations(raw: str) -> Iterator[tuple[int, int, str, Equation]]:
+    """Parse a displayed calculation without assigning it a verdict or creating evidence."""
+    text = normalize_width(raw)
+    for sentence in _SENTENCE.finditer(text):
+        start, end = sentence.span()
+        if end - start > 300 or text[end : end + 1] == "?" or _UNCERTAIN.search(sentence[0]):
+            continue
+        compact = "".join(sentence[0].split()).rstrip(".")
+        if eq := _check(compact):
+            yield start, end, compact, eq
+
+
 def arithmetic_findings(sources: Iterable[ProportionSource]) -> list[Finding]:
     findings: list[Finding] = []
     # Different subjects can share a calculation. Collapse repeated captions only.
     seen: set[str] = set()
     for source in sources:
-        text = normalize_width(source.text)
-        for sentence in _SENTENCE.finditer(text):
-            start, end = sentence.span()
-            if end - start > 300 or text[end : end + 1] == "?" or _UNCERTAIN.search(sentence[0]):
-                continue
-            compact = "".join(sentence[0].split()).rstrip(".")
-            eq = _check(compact)
-            if eq is None or compact in seen:
+        for start, end, compact, eq in arithmetic_equations(source.text):
+            if compact in seen:
                 continue
             seen.add(compact)
             findings.append(
