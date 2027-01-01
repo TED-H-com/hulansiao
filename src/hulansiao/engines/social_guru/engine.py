@@ -38,6 +38,7 @@ from hulansiao.engines.social_guru.animation import (
     stuck_findings,
 )
 from hulansiao.engines.social_guru.bundle import Post, load_local
+from hulansiao.engines.social_guru.consistency import post_conflicts
 from hulansiao.engines.social_guru.image_checks import (
     BADGE_DETECTOR,
     BOX_DETECTOR,
@@ -72,6 +73,7 @@ def _proportions(view: PostView) -> list[Finding]:
 
 
 DETECTORS: Final[tuple[tuple[str, str, Detector], ...]] = (
+    ("social.internal_contradiction", "metric consistency", post_conflicts),
     ("social.proportion", "proportion", _proportions),
     (RETIRED_DETECTOR, "retired tools", retired_tool_findings),
     (CAPABILITY_DETECTOR, "tool capabilities", capability_findings),

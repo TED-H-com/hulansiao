@@ -70,6 +70,16 @@ def headline_figures(article: Article) -> list[Located]:
     ]
 
 
+def sentence_figures(sentence: BodySentence, year: int | None = None) -> list[Located]:
+    """Measured figures before any surrounding paragraph context is applied."""
+    text = sentence.text
+    return [
+        Located(f, figure_context(text, f, year), text, sentence, _forecast(text, f))
+        for f in extract_figures(text)
+        if measured(f)
+    ]
+
+
 def body_figures(article: Article) -> list[Located]:
     """Measured figures of every body sentence. A figure whose sentence states no period
     inherits the last period stated earlier in the same paragraph."""
@@ -77,16 +87,12 @@ def body_figures(article: Article) -> list[Located]:
     out: list[Located] = []
     for sentence in article.sentences:
         paragraph = article.paragraphs[sentence.paragraph]
-        for figure in extract_figures(sentence.text):
-            if not measured(figure):
-                continue
-            context = figure_context(sentence.text, figure, year)
+        for item in sentence_figures(sentence, year):
+            context = item.context
             if context.year is None and context.span is None:
                 inherited_year, inherited_span = period_in(
                     article.body, year, paragraph.start, sentence.start
                 )
                 context = replace(context, year=inherited_year, span=inherited_span)
-            out.append(
-                Located(figure, context, sentence.text, sentence, _forecast(sentence.text, figure))
-            )
+            out.append(replace(item, context=context))
     return out

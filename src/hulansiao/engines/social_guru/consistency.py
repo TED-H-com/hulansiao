@@ -1,0 +1,79 @@
+"""Compare statements within each post or caption, preserving its actual character spans."""
+
+from __future__ import annotations
+
+import re
+
+from hulansiao.core.models import Basis, EngineId, Finding, ImpactTier, Verdict
+from hulansiao.engines.base import make_finding
+from hulansiao.engines.news_forensics.article import BodySentence
+from hulansiao.engines.news_forensics.consistency import figure_conflicts
+from hulansiao.engines.news_forensics.facts import Located, sentence_figures
+from hulansiao.engines.social_guru.view import PostView
+
+_CORRECTION = re.compile(
+    r"更正|修正|誤植|重編|改列|應為|勘誤|原先|改為|correct(?:ed|ion)|revised|restated",
+    re.IGNORECASE,
+)
+_MAX_FIGURES = 128
+
+
+def post_conflicts(view: PostView) -> list[Finding]:
+    findings: list[Finding] = []
+    for doc in view.docs:
+        items: list[Located] = []
+        for index, sentence in enumerate(view.sentences(doc)):
+            if _CORRECTION.search(sentence.text):
+                continue
+            # A post has no structured paragraphs. Use a sentence as the unit of comparison.
+            unit = BodySentence(index, index, sentence.text, sentence.start, sentence.end)
+            if len(sentence.text) > 4096:
+                view.notices += (
+                    f"{doc.name}: metric comparison skipped a sentence over 4096 characters.",
+                )
+                continue
+            items.extend(item for item in sentence_figures(unit) if item.context.metric)
+            if len(items) > _MAX_FIGURES:
+                view.notices += (
+                    f"{doc.name}: metric comparison limited to {_MAX_FIGURES} figures.",
+                )
+                break
+        for match in figure_conflicts(items[:_MAX_FIGURES]):
+            a, b = match.a, match.b
+            ca, cb = a.context, b.context
+            # Suppress ambiguous comparisons between an annual total and a subperiod,
+            # or a named entity and another entity with a partially matching name.
+            if ca.span != cb.span or ca.year != cb.year or ca.subject != cb.subject:
+                continue
+            first, second = a.body_sentence, b.body_sentence
+            metric = ca.metric_word or ca.metric or ""
+            anchors = [view.span(doc, s.start, s.end) for s in (first, second)]
+            reason = (
+                "Both statements specify the subject and period."
+                if match.deterministic
+                else "Check the implied subject or reporting period before drawing a conclusion."
+            )
+            findings.append(
+                make_finding(
+                    engine=EngineId.SOCIAL,
+                    detector="social.internal_contradiction",
+                    title=f"Post gives two values for {metric}",
+                    claim_text=first.text,
+                    impact=ImpactTier.QUANTITATIVE_METRIC,
+                    verdict=Verdict.INTERNAL_CONTRADICTION,
+                    basis=Basis.DETERMINISTIC if match.deterministic else Basis.PROBABILISTIC,
+                    confidence=0.9 if match.deterministic else 0.65,
+                    explanation=(
+                        f"The post gives {a.figure.raw} and {b.figure.raw} for {metric}. {reason}"
+                    ),
+                    evidence=anchors,
+                    claim_anchors=anchors[:1],
+                    trace={
+                        "metric": metric,
+                        "values": [a.figure.raw, b.figure.raw],
+                        "implied": list(match.implied),
+                    },
+                    key=f"{doc.name}:{a.start}:{b.start}",
+                )
+            )
+    return findings

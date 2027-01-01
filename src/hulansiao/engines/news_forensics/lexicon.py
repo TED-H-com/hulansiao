@@ -247,11 +247,12 @@ METRIC_KEY: Final[dict[str, str]] = {
 
 #: Qualifiers that change what a figure measures (per household, cumulative, year on year).
 QUALIFIER: Final = re.compile(
+    r"海外|國內|境外|境內|合併|個體|母公司|子公司|內銷|外銷|"
     r"每(?:戶|人|月|年|股|日|天|台|件|名|位|家|間|坪|公斤|單位)|平均|人均|累計|單日|單月|單季|"
     r"年增|月增|季增|年減|月減|季減|最高|最低|上限|下限|總額|總計|總數|總共|合計|共計|"
     r"(?<![A-Za-z])(?:per [a-z]+|each|average|avg|cumulative|total|daily|monthly|annual|"
     r"annually|year[- ]on[- ]year|yoy|quarter[- ]on[- ]quarter|up to|at least|at most|maximum|"
-    r"minimum)(?![A-Za-z])",
+    r"domestic|overseas|international|consolidated|minimum)(?![A-Za-z])",
     re.IGNORECASE,
 )
 
