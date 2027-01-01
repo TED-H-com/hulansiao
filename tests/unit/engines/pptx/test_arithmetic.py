@@ -205,3 +205,59 @@ def test_large_product_is_safe_to_compare_at_fine_precision() -> None:
     (problem,) = arithmetic_findings([source])
     assert problem.verdict is Verdict.INTERNAL_CONTRADICTION
     assert problem.trace["computed"] == str(999_999_999_999**2)
+
+
+@pytest.mark.parametrize(
+    ("template", "rate"),
+    [
+        ("今年送驗的32件，佔本批80件的{}%。", 40),
+        ("技術人員80位，占所有員工250人的{}%。", 32),
+        ("回收了72份，共寄出120份，問卷回收率為{}%。", 60),
+        ("學員中有120人續訂，以全體300人為分母，續訂率為{}%。", 40),
+        ("本期資料核准36件，資料總數為120件，核准率達{}%。", 30),
+        (
+            "We sampled 450 items from our shipment of 1,500, accounting for {}% of the shipment.",
+            30,
+        ),
+        ("Our poll got 280 responses from 400 invitations, for a response rate of {}%.", 70),
+        ("Responses numbered 40 out of 400 responses, or {}%.", 10),
+        ("The team inspected 21 units out of 60 units, representing {}% of the units.", 35),
+        ("The panel approved 63 of the 90 applications, for an approval rate of {}%.", 70),
+        ("With 75 designers among 500 employees, designers account for {}% of staff.", 15),
+    ],
+)
+def test_subsets_before_denominators(template: str, rate: int) -> None:
+    for stated in (rate, rate + 8):
+        text = template.format(stated)
+        (finding,) = arithmetic_findings([_source(text)])
+        assert finding.trace["computed"] == str(rate)
+        assert finding.trace["operation"] == "proportion"
+        assert finding.verdict is (
+            Verdict.VERIFIED if stated == rate else Verdict.INTERNAL_CONTRADICTION
+        )
+        assert finding.claim.text in text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "去年挑選的100件占全部今年1000件的30%。",
+        "提案核准36件，申請總數為120件，核准率達30%。",
+        "學員中有120人續訂，以全體300人為分母，通過率為40%。",
+        "約300人，占全部員工1000人的40%。",
+        "討論100件，另有120件，核准率30%。",
+        "There were 40 responses from 120 invitations, for a weighted response rate of 50%.",
+        "They inspected 30 items out of 70 orders, representing 60%.",
+        "They inspected 30 items from a batch of 70, accounting for 60% of sales.",
+        "With 25 employees among 125 participants, employees represent 20% of staff.",
+        "Reviewers rejected 50 of 100 proposals, for an acceptance rate of 60%.",
+        "We received 80 replies to 100 surveys, a response rate of 70% for those under 25.",
+        "Sales grew in 35 out of 50 stores, or 50%.",
+        "We received 1.5 replies to 4 surveys, a response rate of 25%.",
+        "We received 0 replies to 0 surveys, a response rate of 50%.",
+        "An estimated 35 out of 50 people, or 50%.",
+        "We received 30 responses from 110 invitations, for a response rate of 50%?",
+    ],
+)
+def test_require_matching_subjects_populations_and_periods(text: str) -> None:
+    assert not arithmetic_findings([_source(text)])

@@ -103,6 +103,120 @@ def _linked_share(before: str, between: str, after: str) -> bool:
     )
 
 
+# A directly stated part can precede the total. Require either a denominator
+# phrase or the same named outcome in the subset and the rate.
+_DENOMINATOR = re.compile(r"#,?[占佔](?:整批|本批|全體|全部|整體|所有|總數)[^,#]{0,12}#的?$")
+_RETURN = re.compile(
+    r"(?:回收|收回|收到)了?#,(?:共)?(?:發出|發放|寄出|送出)了?#,(?:問卷)?(?:回收|回覆)(?:比例|率)[為達:]?$"
+)
+_EVENT = r"續約|續訂|通過|核准|錄取|出席|合格|成交|退貨|退回|完成|報名"
+_BASED_ON = re.compile(
+    rf"[中內]有?#(?P<event>{_EVENT}),以(?:全體|全部|總數|整體)#(?:計算|為基準|為分母),"
+    r"(?P=event)(?:率|比例)[為達:]?$"
+)
+_EVENT_TOTAL = re.compile(
+    rf"(?P<subject>[^,#]{{2,10}})(?P<event>{_EVENT})#,(?P=subject)(?:總數|總量|總計)[為:]?#,"
+    r"(?P=event)(?:率|比例)[為達:]?$"
+)
+
+
+def _part_first(text: str) -> bool:
+    periods = re.findall(r"去年|今年|本月|上月|本季|上季|前期|本期", text)
+    if len(set(periods)) > 1 or re.search("未|不合格", text):
+        return False
+    return any(rule.search(text) for rule in (_DENOMINATOR, _RETURN, _BASED_ON, _EVENT_TOTAL))
+
+
+def _share(
+    part: Decimal, whole: Decimal, stated: Decimal, tolerance: int = TOLERANCE_POINTS
+) -> Equation | None:
+    if whole <= 0 or not 0 <= part <= whole or not 0 <= stated <= 100:
+        return None
+    computed = 100 * part / whole
+    eq = Equation("proportion", f"{part} ÷ {whole} × 100", computed, stated, "%")
+    return eq if eq.agrees or abs(computed - stated) > tolerance else None
+
+
+_EN_UNCERTAIN = re.compile(
+    r"\b(?:adjusted|reweighted|unweighted|weighted|weighting|weights?|eligible|valid|"
+    r"estimated|about|approximately|nearly|around|roughly|almost|at least|at most|"
+    r"more than|less than|fewer than|no|not|never|if|excluding|exclude|except|"
+    r"projected|forecast|expected|planned|target|annualized|annualised|compound|"
+    r"cagr|rank(?:ing)?|organic|real|nominal|inflation|constant currency)\b|n['’]t\b"
+)
+_EN_NUMBER = re.compile(_NUMBER)
+_EN_COUNT = (
+    r"units|items|samples|parcels|orders|packages|tickets|cases|surveys|responses|"
+    r"proposals|applications|applicants|participants|subscribers|customers|clients|"
+    r"households|respondents|employees|people|members|users|students|patients|stores|votes"
+)
+_EN_BATCH = re.compile(
+    rf"# (?P<kind>{_EN_COUNT}) (?:from|in|out of) (?:a |the |our )?"
+    r"(?P<group>batch|pool|shipment|set|cohort|sample|group) of #(?: (?P=kind))?, "
+    r"(?:representing|making up|accounting for|or) #%(?: of (?:the |this )?(?P=group))?$"
+)
+_EN_SURVEY = re.compile(
+    r"# (?:replies|responses) (?:to|from|for) # (?:surveys|questionnaires|invitations), "
+    r"(?:for |with )?(?:a |the )?(?:response|reply) rate (?:of |was )?#%$"
+)
+_EN_PART = re.compile(
+    rf"# (?:(?P<kind>{_EN_COUNT}) )?(?:out of|of) (?:the )?# (?P<group>{_EN_COUNT}), "
+    r"(?:(?:or|representing|equivalent to|making up|accounting for) #%(?: of (?:the )?(?P=group))?"
+    r"|(?:for |with )?(?:an? )?(?P<event>acceptance|approval|renewal|completion|pass|"
+    r"response|rejection) rate of #%)$"
+)
+_EN_EVENT = {
+    "acceptance": r"accepted|acceptances?",
+    "approval": r"approved|approvals?",
+    "renewal": r"renewed|renewals?",
+    "completion": r"completed|completions?",
+    "pass": r"passed|passes",
+    "response": r"replied|responded|responses?",
+    "rejection": r"rejected|rejections?",
+}
+_EN_AMONG = re.compile(
+    rf"# (?P<part>[a-z]{{2,24}}) among # (?P<whole>{_EN_COUNT}), "
+    r"(?P=part) (?:represent|make up|account for) #% of (?:the )?(?P<denominator>[a-z]+)$"
+)
+
+
+def _english_share(pattern: str, numbers: list[Decimal]) -> Equation | None:
+    if re.search(
+        r"\b(?:grew|growth|rose|fell|increase|decrease|last|this year|previous|change)\b", pattern
+    ):
+        return None
+    if match := _EN_PART.search(pattern):
+        if match["kind"] and match["kind"] != match["group"]:
+            return None
+        if (event := match["event"]) and not re.search(
+            rf"\b(?:{_EN_EVENT[event]})\b", pattern[: match.start()]
+        ):
+            return None
+    elif match := _EN_AMONG.search(pattern):
+        whole, denominator = match["whole"], match["denominator"]
+        if whole != denominator and {whole, denominator} != {"employees", "staff"}:
+            return None
+    elif not (_EN_BATCH.search(pattern) or _EN_SURVEY.search(pattern)):
+        return None
+    part, whole_value, stated = numbers
+    if part != int(part) or whole_value != int(whole_value):
+        return None
+    return _share(part, whole_value, stated)
+
+
+def _english(text: str) -> Equation | None:
+    clean = " ".join(text.casefold().split()).rstrip(".")
+    if _EN_UNCERTAIN.search(clean):
+        return None
+    numbers = [Decimal(m[0].replace(",", "")) for m in _EN_NUMBER.finditer(clean)]
+    if len(numbers) != 3:
+        return None
+    pattern = _EN_NUMBER.sub("#", clean)
+    if pattern.count("%") != 1 or re.search(r"[0-9]|[$€£¥]|#(?:[.,]#|[a-z])", pattern):
+        return None
+    return _english_share(pattern, numbers)
+
+
 def _proportion(text: str) -> Equation | None:
     rates = list(_RATE.finditer(text))
     amounts = list(_AMOUNT.finditer(text))
@@ -111,8 +225,6 @@ def _proportion(text: str) -> Equation | None:
     rate = rates[0]
     total, subset = amounts
     whole, part = _amount(total), _amount(subset)
-    if not 0 <= part.value <= whole.value or whole.value == 0:
-        return None
     if (
         whole.unit != part.unit
         and not {whole.unit, part.unit} <= {"人", "位", "名"}
@@ -134,7 +246,9 @@ def _proportion(text: str) -> Equation | None:
     between = text[total.end() : subset.start()]
     if rate.start() > subset.end() and rate.end() == len(text):
         after = re.sub(r"[為達:]$", "", text[subset.end() : rate.start()])
-        if not _linked_share(text[: total.start()], between, after):
+        if _part_first(rest[:-1]):
+            whole, part = part, whole
+        elif not _linked_share(text[: total.start()], between, after):
             return None
     elif total.end() < rate.start() < subset.start() and subset.end() == len(text):
         if not re.fullmatch(
@@ -148,10 +262,8 @@ def _proportion(text: str) -> Equation | None:
     stated = _percent(rate)
     if stated is None or stated > 100:
         return None
-    computed = 100 * part.value / whole.value
-    eq = Equation("proportion", f"{part.value} ÷ {whole.value} × 100", computed, stated, "%")
     tolerance = 5 if rate["tenth"] or "約" in text else TOLERANCE_POINTS
-    return eq if eq.agrees or abs(computed - stated) > tolerance else None
+    return _share(part.value, whole.value, stated, tolerance)
 
 
 _PAST = r"(?P<past>去年|上年|上季|上月|上週|上期|前期|年初|月初|季初)"
@@ -361,7 +473,10 @@ def arithmetic_equations(raw: str) -> Iterator[tuple[int, int, str, Equation]]:
         if end - start > 300 or text[end : end + 1] == "?" or _UNCERTAIN.search(sentence[0]):
             continue
         compact = "".join(sentence[0].split()).rstrip(".")
-        if eq := _check(compact):
+        eq = _check(compact)
+        if eq is None and "%" in compact and re.search("[a-zA-Z]", compact):
+            eq = _english(sentence[0])
+        if eq is not None:
             yield start, end, compact, eq
 
 
