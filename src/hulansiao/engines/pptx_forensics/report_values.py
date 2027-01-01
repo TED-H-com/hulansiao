@@ -231,6 +231,7 @@ class ReportValues:
             if isinstance(a, SlideAnchor)
         }
         results: list[Finding] = []
+        matches: list[tuple[_Reading, _Reading]] = []
         for group in self.groups.values():
             pages: dict[int, _Reading] = {}
             ambiguous: set[int] = set()
@@ -249,15 +250,25 @@ class ReportValues:
             low = min(candidates, key=lambda r: r.amount + r.precision)
             high = max(candidates, key=lambda r: r.amount - r.precision)
             if all(r.amount == low.amount for r in candidates):
-                if not include_verified:
-                    continue
-                low, high = candidates[:2]
-            elif low.amount + low.precision >= high.amount - high.precision:
+                # An unresolved value elsewhere in this group prevents an
+                # agreement. Keep matching pairs cheap until all conflicts
+                # have had a chance to take the limited output slots.
+                if include_verified and not ambiguous:
+                    if len(matches) < REPORT_LIMIT:
+                        matches.append((candidates[0], candidates[1]))
+                    else:
+                        self.truncated = True
+                continue
+            if low.amount + low.precision >= high.amount - high.precision:
                 continue
             results.append(_comparison(low, high))
             if len(results) == REPORT_LIMIT:
                 self.truncated = True
                 break
+        available = REPORT_LIMIT - len(results)
+        if len(matches) > available:
+            self.truncated = True
+        results.extend(_comparison(left, right) for left, right in matches[:available])
         return results
 
 

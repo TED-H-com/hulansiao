@@ -118,3 +118,27 @@ def test_output_cap_disclosed(tmp_path: Path) -> None:
     result = _audit(tmp_path, page, page)
     assert len(result.verifications) == REPORT_LIMIT
     assert any("dated row comparison limit" in notice for notice in result.notices)
+
+
+def test_matching_rows_cannot_hide_late_discrepancy(tmp_path: Path) -> None:
+    common = "\n".join(f"{year}年投訴件數100件" for year in range(1900, 1900 + REPORT_LIMIT))
+    result = _audit(tmp_path, f"{common}\n2028年商品退貨100件", f"{common}\n2028年商品退貨900件")
+    (issue,) = result.findings
+    assert issue.trace["label"] == "商品退貨"
+    assert issue.trace["formula"] == "100件 ≠ 900件"
+    assert len(result.verifications) == REPORT_LIMIT - 1
+    assert any("dated row comparison limit" in notice for notice in result.notices)
+
+
+def test_ambiguous_page_prevents_false_agreement(tmp_path: Path) -> None:
+    repeated = "2025年投訴件數100件"
+    result = _audit(tmp_path, repeated, repeated, f"{repeated}\n2025年投訴件數38件")
+    assert not result.verifications
+
+
+def test_repeated_table_rows_count_once_per_unit_subject_and_period(tmp_path: Path) -> None:
+    row = "項目｜2025年（件）\n投訴件數｜100"
+    result = _audit(tmp_path, *(row for _ in range(30)))
+    (agreement,) = result.verifications
+    assert agreement.trace["operation"] == "cross_page"
+    assert not result.findings
