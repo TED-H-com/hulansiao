@@ -62,8 +62,10 @@ def test_tools_are_listed_with_schemas_and_hints(server: MCPServer) -> None:
     assert sorted(tools) == sorted(TOOLS)
     assert tools["audit_target"].input_schema["required"] == ["target"]
     assert "out_dir" in tools["audit_target"].input_schema["properties"]
+    assert tools["audit_target"].input_schema["properties"]["pdf_mode"]["default"] == "auto"
     assert tools["diff_pptx_forensics"].input_schema["required"] == ["path"]
     for name in TOOLS[1:]:
+        assert "pdf_mode" not in tools[name].input_schema["properties"]
         hints = tools[name].annotations
         assert hints is not None
         assert hints.read_only_hint is True
@@ -172,6 +174,26 @@ def test_pdf_tools_choose_the_right_checks_or_refuse(server: MCPServer, tmp_path
     ):
         message = error_text(call(server, tool, {arg: name}))
         assert "Use audit_target" in message
+
+
+def test_pdf_mode_is_scoped_to_one_audit(server: MCPServer, tmp_path: Path) -> None:
+    (tmp_path / "slides.pdf").write_bytes(pitch_deck_pdf())
+    (tmp_path / "article.pdf").write_bytes(citation_fixture_paper())
+    for args, engine in (
+        ({"target": "slides.pdf", "pdf_mode": "paper"}, "paper_forensics"),
+        ({"target": "article.pdf", "pdf_mode": "report"}, "pptx_forensics"),
+        ({"target": "article.pdf"}, "paper_forensics"),
+    ):
+        result = call(server, "audit_target", args)
+        assert result.structured_content is not None
+        assert result.structured_content["engine"] == engine
+
+
+def test_pdf_mode_rejects_invalid_choices(server: MCPServer) -> None:
+    invalid = call(server, "audit_target", {"target": "deck.pptx", "pdf_mode": "invalid"})
+    assert "pdf_mode" in error_text(invalid)
+    non_pdf = call(server, "audit_target", {"target": "deck.pptx", "pdf_mode": "report"})
+    assert "Choose a PDF" in error_text(non_pdf)
 
 
 def test_pdf_scan_tells_the_deck_tool_to_request_ocr(server: MCPServer, tmp_path: Path) -> None:

@@ -9,7 +9,7 @@ audit cooperatively.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Final
@@ -29,7 +29,7 @@ from hulansiao.core.ports import CancelToken, ProgressEvent
 from hulansiao.core.router import Target, route
 from hulansiao.report import files as report_files
 from hulansiao.report.summary import summarize
-from hulansiao.service.audit import AuditService
+from hulansiao.service.audit import AuditService, PdfMode
 
 INSTRUCTIONS: Final = """\
 hulansiao audits pitch decks (.pptx or PDF), guru posts (text, screenshots, short videos), code \
@@ -55,6 +55,13 @@ KIND_NAMES: Final = {
 TargetArg = Annotated[
     str,
     Field(description="Local path, URL, DOI, arXiv id, or the pasted text of a post."),
+]
+PdfModeArg = Annotated[
+    PdfMode,
+    Field(
+        description="Detect PDFs automatically or choose report for deck and business checks "
+        "or paper for scholarly checks. Use auto for non-PDF targets."
+    ),
 ]
 OutDirArg = Annotated[
     str | None,
@@ -109,11 +116,16 @@ def create_server(service: AuditService, *, base_dir: Path | None = None) -> MCP
         return routed
 
     async def run(
-        ctx: Context[Any, Any], routed: Target, expected: TargetKind | None = None
+        ctx: Context[Any, Any],
+        routed: Target,
+        expected: TargetKind | None = None,
+        *,
+        pdf_mode: PdfMode = "auto",
     ) -> AuditReport:
         token = CancelToken()
+        selected = service if pdf_mode == "auto" else replace(service, pdf_mode=pdf_mode)
         job = partial(
-            service.audit_target,
+            selected.audit_target,
             routed,
             progress=_ToolProgress(ctx),
             cancel=token,
@@ -145,9 +157,12 @@ def create_server(service: AuditService, *, base_dir: Path | None = None) -> MCP
         ),
     )
     async def audit_target(
-        target: TargetArg, ctx: Context[Any, Any], out_dir: OutDirArg = None
+        target: TargetArg,
+        ctx: Context[Any, Any],
+        out_dir: OutDirArg = None,
+        pdf_mode: PdfModeArg = "auto",
     ) -> dict[str, JsonValue]:
-        report = await run(ctx, resolve(target, "audit_target", None))
+        report = await run(ctx, resolve(target, "audit_target", None), pdf_mode=pdf_mode)
         summary = summarize(report)
         if out_dir:
             directory = Path(out_dir).expanduser()
