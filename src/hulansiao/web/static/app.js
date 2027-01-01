@@ -29,7 +29,9 @@ const I18N = {
     review_ready: "The provider receives source excerpts for both reviews. An incomplete review produces no report.",
     review_key: "Choose an online provider and add its API key to run both reviews.",
     review_unavailable: "Full review needs an online server without the Local Mock Upstream.",
-    review_config: "Waiting for review settings. Use the LLM key button to retry if necessary.",
+    review_config: "Waiting for the server's AI settings before sending any text or files.",
+    review_config_failed: "Unable to confirm where the server sends excerpts. Audits are paused. Reload the page or open LLM key to retry.",
+    review_provider: "When you start an audit, the selected provider receives source excerpts.",
     progress: "Audit in progress",
     cancel: "Cancel",
     findings: "Findings",
@@ -48,6 +50,8 @@ const I18N = {
     lang_button: "中文",
     key_button: "LLM key",
     chip_off: "LLM off",
+    chip_wait: "Checking AI settings",
+    chip_unknown: "AI settings unavailable",
     chip_server: (name) => `Server LLM: ${name}`,
     chip_own: (name) => `Your key: ${name}`,
     byok_title: "Bring your own LLM key",
@@ -131,7 +135,9 @@ const I18N = {
     review_ready: "兩輪複核都會將原文摘錄傳給供應商。任一輪未完成就不會產生報告。",
     review_key: "請選擇線上供應商，並輸入 API 金鑰以啟用雙審。",
     review_unavailable: "完整複核需要連線。請關閉伺服器的離線模式及本機模擬服務。",
-    review_config: "正在等候複核設定，若無法載入可用「LLM 金鑰」按鈕重試。",
+    review_config: "正在確認伺服器的 AI 設定，暫停送出文字和檔案。",
+    review_config_failed: "無法確認伺服器會將摘錄傳到哪裡，已暫停查核。請重新載入頁面或開啟「LLM 金鑰」重試。",
+    review_provider: "開始查核時，系統會將原文摘錄傳給所選的供應商。",
     progress: "查核進行中",
     cancel: "取消",
     findings: "發現",
@@ -150,6 +156,8 @@ const I18N = {
     lang_button: "English",
     key_button: "LLM 金鑰",
     chip_off: "LLM 未啟用",
+    chip_wait: "正在確認 AI 設定",
+    chip_unknown: "無法確認 AI 設定",
     chip_server: (name) => `伺服器 LLM：${name}`,
     chip_own: (name) => `你的金鑰：${name}`,
     byok_title: "自備 LLM 金鑰",
@@ -225,7 +233,7 @@ function initialLanguage() {
 const state = {
   lang: initialLanguage(), file: null, job: null, source: null, shown: null, config: null, drawer: null,
   // The /api/config request under way, and whether the key dialog is waiting for it to open.
-  configRequest: null, keyOpening: false,
+  configRequest: null, configFailed: false, keyOpening: false,
   // The audit history panel: mode is on, off or unavailable (null until /api/health answers).
   saved: { mode: null, query: "", reports: [], more: false, loaded: false, ticket: 0, timer: null },
 };
@@ -327,7 +335,10 @@ function renderChip() {
   const server = state.config && state.config.server_llm;
   let mode = "off";
   let text = t("chip_off");
-  if (own) {
+  if (!state.config) {
+    mode = "unknown";
+    text = t(state.configFailed ? "chip_unknown" : "chip_wait");
+  } else if (own) {
     mode = "own";
     text = t("chip_own")(own.model ? `${own.provider} · ${own.model}` : own.provider);
   } else if (server) {
@@ -362,18 +373,21 @@ function renderReview() {
   const own = readByok();
   const forced = Boolean(policy?.require_review);
   if (forced) box.checked = true;
-  box.disabled = forced;
+  box.disabled = forced || !policy;
   const keyed = own ? own.key && providerInfo(own.provider)?.needs_key : policy?.server_keyed;
   let hint = "review_optional";
-  if (box.checked) {
-    if (!policy) hint = "review_config";
-    else if (!policy.review_available) hint = "review_unavailable";
+  if (!policy) {
+    hint = state.configFailed ? "review_config_failed" : "review_config";
+  } else if (box.checked) {
+    if (!policy.review_available) hint = "review_unavailable";
     else hint = keyed ? "review_ready" : "review_key";
+  } else if (own || policy.server_llm) {
+    hint = "review_provider";
   }
   const note = $("review-hint");
   note.textContent = (forced ? t("review_forced") + " " : "") + t(hint);
-  $("review-key").hidden = hint !== "review_key" && hint !== "review_config";
-  return !box.checked || hint === "review_ready";
+  $("review-key").hidden = hint !== "review_key" && hint !== "review_config_failed";
+  return Boolean(policy) && (!box.checked || hint === "review_ready");
 }
 
 function keyError(message) {
@@ -485,20 +499,33 @@ function wireKeyDialog() {
 // One request at a time: whoever asks while one is under way waits for that one.
 function loadConfig() {
   if (!state.configRequest) {
+    state.configFailed = false;
+    $("submit").disabled = true;
+    renderChip();
     // A stalled request must not keep the user from opening the dialog to forget a key.
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10_000);
     state.configRequest = api("/api/config", { signal: controller.signal })
       .then((config) => {
+        if (!config || typeof config.server_keyed !== "boolean" ||
+            typeof config.require_review !== "boolean" ||
+            typeof config.review_available !== "boolean" || !Array.isArray(config.providers) ||
+            !config.providers.every(p => typeof p?.name === "string" && p.name) ||
+            (config.server_llm === null ? config.server_keyed :
+              !config.providers.some(p => p.name === config.server_llm))) {
+          throw new Error("Incomplete review settings");
+        }
         state.config = config;
       })
       .catch(() => {
-        state.config = null; // the chip shows "LLM off" and the key dialog says why it is empty
+        state.config = null;
+        state.configFailed = true;
       })
       .finally(() => {
         clearTimeout(timer);
         state.configRequest = null;
         renderChip();
+        $("submit").disabled = !state.config;
       });
   }
   return state.configRequest;
@@ -616,7 +643,7 @@ function startProgress(job) {
 }
 
 function finish() {
-  $("submit").disabled = false;
+  $("submit").disabled = !state.config;
   refreshSession();
   loadSaved(true);
 }
@@ -934,7 +961,11 @@ async function askQuestion(event) {
     drawerError(t("question_empty"));
     return;
   }
-  if (state.config && !readByok() && !state.config.server_llm) {
+  if (!state.config) {
+    drawerError(t(state.configFailed ? "review_config_failed" : "review_config"));
+    return;
+  }
+  if (!readByok() && !state.config.server_llm) {
     drawerError(t("no_llm"));
     return;
   }
@@ -1210,7 +1241,7 @@ function init() {
   wireKeyDialog();
   wireDrawer();
   wireSaved();
-  loadConfig();
+  const settings = loadConfig();
   loadHealth();
   $("drop-form").addEventListener("submit", submit);
   $("cancel").addEventListener("click", async () => {
@@ -1233,7 +1264,11 @@ function init() {
   if (fromPath) {
     $("target").value = fromPath;
     history.replaceState(null, "", "/");
-    submit();
+    // A link must never silently spend a key or share excerpts with a provider.
+    settings.then(() => {
+      if (state.config && !state.config.server_llm && !readByok() &&
+          !state.file && $("target").value === fromPath) submit();
+    });
   }
 }
 

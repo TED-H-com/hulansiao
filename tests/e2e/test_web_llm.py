@@ -365,6 +365,77 @@ def held_requests(page: Page, held: list[Route]) -> None:
         page.wait_for_timeout(20)
 
 
+@pytest.mark.parametrize("status", [503, 200], ids=["unavailable", "missing-policy"])
+def test_no_text_or_upload_before_review_policy_is_known(
+    server: RunningServer, browser: Browser, tmp_path: Path, status: int
+) -> None:
+    page = browser.new_page(viewport={"width": 390, "height": 844}, locale="en-US")
+    held: list[Route] = []
+    page.route(CONFIG, held.append, times=1)
+    posts: list[str] = []
+    page.on("request", lambda req: posts.append(req.url) if req.method == "POST" else None)
+    try:
+        page.goto(server.base_url)
+        held_requests(page, held)
+        hint = page.locator("#review-hint")
+        submit = page.locator("#submit")
+        expect(submit).to_be_disabled()
+        expect(page.locator("#llm-chip")).to_have_text("Checking AI settings")
+        page.fill("#target", "Fictional sample for review.")
+        page.locator("#drop-form").evaluate("form => form.requestSubmit()")
+        expect(hint).to_be_focused()
+        held[0].fulfill(status=status, json={})
+        expect(hint).to_contain_text("Reload the page")
+        expect(page.locator("#llm-chip")).to_have_text("AI settings unavailable")
+        page.click("#lang-toggle")
+        expect(hint).to_contain_text("重新載入")
+        expect(submit).to_be_disabled()
+        page.set_input_files("#file", str(deck_file(tmp_path, 390)))
+        page.locator("#drop-form").evaluate("form => form.requestSubmit()")
+        expect(page.locator("#review-key")).to_be_focused()
+        page.click("#review-key")
+        expect(page.locator("#key-dialog")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(submit).to_be_enabled()
+        expect(page.locator("#llm-chip")).to_have_text("LLM 未啟用")
+        assert not posts
+        assert_no_horizontal_overflow(page, 390)
+    finally:
+        page.close()
+
+
+def test_url_with_server_ai_waits_for_explicit_submission(
+    server: RunningServer, browser: Browser
+) -> None:
+    page = browser.new_page(locale="en-US")
+    held: list[Route] = []
+    page.route(CONFIG, held.append)
+    posts: list[str] = []
+    page.on("request", lambda req: posts.append(req.url) if req.method == "POST" else None)
+    page.route("**/api/audits", lambda route: route.fulfill(json={"audits": []}))
+    try:
+        target = "https://example.org/fictional"
+        page.goto(f"{server.base_url}/{target}")
+        held_requests(page, held)
+        expect(page.locator("#target")).to_have_value(target)
+        held[0].fulfill(
+            json={
+                "server_llm": "gemini",
+                "server_keyed": True,
+                "require_review": True,
+                "review_available": True,
+                "providers": [{"name": "gemini", "needs_key": True}],
+            }
+        )
+        expect(page.locator("#review-hint")).to_contain_text("source excerpts")
+        expect(page.locator("#submit")).to_be_enabled()
+        expect(page.locator("#require-review")).to_be_checked()
+        expect(page.locator("#llm-chip")).to_have_text("Server LLM: gemini")
+        assert not posts
+    finally:
+        page.close()
+
+
 def save_key_for_openai(page: Page) -> None:
     page.select_option("#key-provider", "openai")
     page.fill("#key-secret", KEY)

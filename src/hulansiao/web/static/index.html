@@ -12,7 +12,7 @@
 <header class="top">
   <div class="brand">hulansiao <span>唬爛洨</span></div>
   <nav class="top-actions">
-    <span id="llm-chip" class="llm-chip" role="status" data-state="off">LLM off</span>
+    <span id="llm-chip" class="llm-chip" role="status" data-state="unknown">Checking AI settings</span>
     <button type="button" id="key-button" class="ghost" aria-haspopup="dialog" aria-controls="key-dialog" data-i18n="key_button">LLM key</button>
     <button type="button" id="lang-toggle" class="ghost" aria-label="Switch language">中文</button>
   </nav>
@@ -127,7 +127,7 @@
         <input type="file" id="file" name="file" accept=".pptx,.pdf,.png,.jpg,.jpeg,.gif,.webp,.mp4,.mov,.webm,.html,.htm,.json,.md,.txt">
         <span data-i18n="choose_file">Choose file</span>
       </label>
-      <button type="submit" id="submit" class="primary" data-i18n="audit">Audit</button>
+      <button type="submit" id="submit" class="primary" data-i18n="audit" disabled>Audit</button>
     </div>
     <p id="form-error" class="error" role="alert" hidden></p>
   </form>
