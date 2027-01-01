@@ -56,6 +56,52 @@ def test_test_runners_are_recognised(line: str, expected: list[tuple[str, str]])
 
 
 @pytest.mark.parametrize(
+    ("line", "mode"),
+    [
+        ("py.test tests --collectonly", "pytest --collectonly"),
+        ("uv run --frozen python3 -m pytest -q --co", "python -m pytest --co"),
+        ('bash -ec "pytest --collect-only"', "pytest --collect-only"),
+        ("coverage run -m pytest -q --co", "coverage run -m pytest --co"),
+        ("python -m coverage run -m pytest --co", "coverage run -m pytest --co"),
+        ("coverage run --source app -m pytest --setup-plan", "coverage run -m pytest --setup-plan"),
+        ("python -m pytest --fixtures", "python -m pytest --fixtures"),
+        ("go test ./... -list .", "go test -list"),
+        ("go test -list=Test ./...", "go test -list"),
+        ("go test -c", "go test -c"),
+        ("dotnet test --list-tests", "dotnet test --list-tests"),
+        ("npx jest --listTests", "jest --listTests"),
+        ("npx jest --list-tests=true", "jest --list-tests=true"),
+        ("pnpm exec vitest list", "vitest list"),
+        ("npx playwright test --list", "playwright test --list"),
+        ("cargo test --workspace --no-run", "cargo test --no-run"),
+    ],
+)
+def test_non_executing_test_modes(line: str, mode: str) -> None:
+    assert _roles(line) == [("test-prep", mode)]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "pytest --cov=demo",
+        "go test ./... -args -list",
+        "coverage run tests.py -m pytest --collect-only",
+        "dotnet test -- --list-tests",
+        "pytest -- --collect-only",
+        "jest --listTests=false",
+        "jest --listTests false",
+        "jest --listTests --no-listTests",
+        "vitest run list",
+        "cargo test -- --no-run",
+        "npx playwright test --list-only.spec.ts",
+        "python scripts/run_tests.py --co",
+    ],
+)
+def test_arguments_that_do_not_select_a_discovery_mode(line: str) -> None:
+    assert analyze_line(line).parts[0].role is Role.TEST
+
+
+@pytest.mark.parametrize(
     ("line", "expected"),
     [
         ("pip install -r requirements.txt", [("setup", "pip install")]),

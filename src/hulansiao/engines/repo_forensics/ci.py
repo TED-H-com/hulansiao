@@ -3,7 +3,7 @@
 * repo.ci.ignored_tests: every test command CI runs has its failure discarded (`|| true`,
   continue-on-error, allow_failure, after_script) or never runs automatically.
 * repo.ci.echo_only: a job that presents itself as a check, by name or message, only prints.
-* repo.ci.no_tests: the repository has tests, yet no CI command runs a test runner.
+* repo.ci.no_tests: the repository has tests, yet no CI command appears to run test cases.
 * repo.ci.tests (VERIFIED): a test command whose failure fails the build.
 
 Conclusions that depend on everything CI runs (no test runs, all failures ignored) are made
@@ -413,28 +413,36 @@ def _no_tests(
         return None
     if not all(command.shell.complete for _, command in commands):
         return None
+    # A command allowed to fail can still run tests. _unknown_work deliberately ignores
+    # such steps when looking for commands that could fail the build.
+    prep: list[tuple[Command, Part]] = []
+    for _, command in commands:
+        for part in command.shell.parts:
+            if part.role is Role.OTHER:
+                return None
+            if part.role is Role.TEST_PREP and len(prep) < _SHOWN:
+                prep.append((command, part))
     files = ", ".join(sorted({f.path for f in config.files}))
     examples = ", ".join(f.path for f in tests[:2]) + _more(len(tests), 2)
-    ran = (
-        f"the only CI command in {files} does not run"
-        if len(commands) == 1
-        else f"none of the {len(commands)} CI commands in {files} runs"
-    )
     explanation = (
-        f"The repository has {counted(len(tests), 'test file')} ({examples}), but {ran} a test "
-        f"runner or a test script as of {snap.as_of}."
+        f"The repository has {counted(len(tests), 'test file')} ({examples}). "
+        f"As of {snap.as_of}, no command that executes test cases was identified in {files}."
     )
+    if prep:
+        modes = ", ".join(f"`{part.tool}` at {cmd.path}:{cmd.line_start}" for cmd, part in prep)
+        explanation += f" CI selects modes that only prepare, list or compile tests ({modes})."
     explanation += _commented_note(config.commented)
     explanation += (
-        " Commands were classified by program and script names, so a test run hidden behind "
-        "another name would be missed; flag for human review."
+        " Classification uses program names, script names and arguments. Review scripts that "
+        "may run tests under another name."
     )
-    spans: list[tuple[str, int, int]] = []
-    seen_jobs: set[int] = set()
-    for job, command in commands:
-        if id(job) not in seen_jobs and len(seen_jobs) < _SHOWN:
-            seen_jobs.add(id(job))
-            spans.append((command.path, command.line_start, command.line_end))
+    spans = [(cmd.path, cmd.line_start, cmd.line_end) for cmd, _ in prep]
+    if not prep:
+        seen_jobs: set[int] = set()
+        for job, command in commands:
+            if id(job) not in seen_jobs and len(seen_jobs) < _SHOWN:
+                seen_jobs.add(id(job))
+                spans.append((command.path, command.line_start, command.line_end))
     spans.extend((c.path, c.line, c.line) for c in config.commented[:2])
     first_test = tests[0]
     spans.append((first_test.path, 1, 3))
@@ -444,7 +452,7 @@ def _no_tests(
     return make_finding(
         engine=EngineId.REPO,
         detector="repo.ci.no_tests",
-        title="CI does not run the tests",
+        title="No test execution identified in CI" if prep else "CI does not run the tests",
         claim_text=_CLAIM_RUNS,
         impact=ImpactTier.SUPPORTING_DETAIL,
         verdict=Verdict.UNVERIFIED_BOAST,

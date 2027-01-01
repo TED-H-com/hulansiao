@@ -74,7 +74,7 @@ _HARMLESS_TARGETS: Final = frozenset(
 )
 _SEPARATORS: Final = frozenset({";", "&", ";;"})
 _ALWAYS_OK: Final = frozenset({"echo", "printf", "true", ":"})
-_QUIET: Final = frozenset({Role.PRINT, Role.SETUP, Role.WORK, Role.SHELL})
+_QUIET: Final = frozenset({Role.PRINT, Role.SETUP, Role.WORK, Role.TEST_PREP, Role.SHELL})
 _MAX_DEPTH: Final = 12
 _MAX_TOKENS: Final = 4000
 _MAX_JOIN: Final = 20

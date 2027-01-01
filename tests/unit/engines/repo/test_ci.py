@@ -252,6 +252,44 @@ def test_ci_without_a_test_command(tmp_path: Path) -> None:
     assert "Test commands are commented out" in finding.explanation
 
 
+def test_ci_that_prepares_tests_points_to_the_modes_and_test_file(tmp_path: Path) -> None:
+    workflow = _workflow(
+        "- run: pip install -e .",
+        "- run: uv run python -m pytest --collect-only",
+        "- run: cargo test --no-run",
+    )
+    found = _by_detector(_run(tmp_path, {WORKFLOW: workflow, **TEST_FILE}))
+    assert set(found) == {"no_tests"}
+    finding = found["no_tests"]
+    assert finding.basis is Basis.PROBABILISTIC
+    assert finding.verdict is Verdict.UNVERIFIED_BOAST
+    assert "prepare, list or compile" in finding.explanation
+    assert "python -m pytest --collect-only" in finding.explanation
+    assert "cargo test --no-run" in finding.explanation
+    assert _spans(finding) == [(WORKFLOW, 7, 7), (WORKFLOW, 8, 8), ("tests/test_ledger.py", 1, 2)]
+    anchor = finding.evidence[0]
+    assert isinstance(anchor, FileLinesAnchor)
+    assert anchor.quote == "- run: uv run python -m pytest --collect-only"
+
+
+@pytest.mark.parametrize(
+    ("command", "detector"),
+    [("pytest tests/", "tests"), ("pytest || true", "ignored_tests")],
+)
+def test_discovery_neither_proves_execution_nor_masks_failures(
+    tmp_path: Path, command: str, detector: str
+) -> None:
+    workflow = _workflow("- run: pytest --co", f"- run: {command}")
+    found = _by_detector(_run(tmp_path, {WORKFLOW: workflow, **TEST_FILE}))
+    assert set(found) == {detector}
+    assert _spans(found[detector]) == [(WORKFLOW, 7, 7)]
+
+
+def test_discovery_with_unknown_commands_abstains(tmp_path: Path) -> None:
+    workflow = _workflow("- run: pytest --co", "- run: ./scripts/verify-all.sh || true")
+    assert _run(tmp_path, {WORKFLOW: workflow, **TEST_FILE}).findings == []
+
+
 @pytest.mark.parametrize(
     "files",
     [

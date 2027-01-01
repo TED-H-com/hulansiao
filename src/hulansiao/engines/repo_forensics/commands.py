@@ -21,6 +21,7 @@ class Role(StrEnum):
     """What a simple command does, as far as the outcome of a CI job is concerned."""
 
     TEST = "test"
+    TEST_PREP = "test-prep"  # explicitly collect, list or compile without executing test cases
     PRINT = "print"
     SETUP = "setup"
     WORK = "work"
@@ -42,7 +43,7 @@ _TEST_WORDS: Final = frozenset(
         "cypress", "playwright", "tox", "nox", "ctest", "phpunit", "rspec", "karma",
     }
 )  # fmt: skip
-#: Programs that run a test suite whatever their arguments.
+#: Test programs, subject to the non-executing modes checked by _test_prep.
 _TEST_PROGRAMS: Final = frozenset(
     {
         "pytest", "nosetests", "nose2", "tox", "nox", "jest", "vitest", "mocha", "ava",
@@ -456,8 +457,72 @@ def resolve(words: Sequence[str]) -> Call | Nested:
         return Call(Role.SHELL if keyword else Role.SETUP, "")
     word, program, args = rest[0], _program(rest[0]), tuple(rest[1:])
     if via and is_test_name(word):
-        return Call(Role.TEST, f"{via} {word}", program, args)
-    return _classify(word, program, args)
+        return _test_prep(Call(Role.TEST, f"{via} {word}", program, args))
+    call = _classify(word, program, args)
+    return _test_prep(call) if isinstance(call, Call) and call.role is Role.TEST else call
+
+
+def _test_prep(call: Call) -> Call:
+    """Recognise runner-specific discovery and compile-only modes after stripping wrappers.
+
+    Keep a short label with the decisive option even when the full command is truncated.
+    A similarly named project script or an argument after `--` need not use these options.
+    """
+    tool, args = call.tool, call.args
+    runner = call.program
+    if "--" in args:
+        args = args[: args.index("--")]
+    if tool == "python -m pytest":
+        runner = "pytest"
+    elif tool in ("coverage run", "python -m coverage") and args[:1] == ("run",):
+        # Only follow an explicit module invocation, never a script's own arguments.
+        module = _positional(args[1:], frozenset({"--source", "--include", "--omit", "--rcfile"}))
+        if module is not None and module > 0 and args[module : module + 2] == ("-m", "pytest"):
+            runner, args = "pytest", args[module + 2 :]
+            tool = "coverage run -m pytest"
+    mode = ""
+    if runner == "pytest":
+        prep = (
+            "--co",
+            "--collect-only",
+            "--collectonly",
+            "--fixtures",
+            "--fixtures-per-test",
+            "--setup-plan",
+            "--setup-only",
+        )
+        mode = next((a for a in args if a in prep), "")
+    elif runner == "jest":
+        for i, arg in enumerate(args):
+            if arg in ("--listTests", "--list-tests"):
+                mode = "" if args[i + 1 : i + 2] == ("false",) else arg
+            elif arg in ("--listTests=true", "--list-tests=true"):
+                mode = arg
+            elif arg in (
+                "--no-listTests",
+                "--no-list-tests",
+                "--listTests=false",
+                "--list-tests=false",
+            ):
+                mode = ""
+    elif runner == "vitest" and args[:1] == ("list",):
+        mode = "list"
+    elif tool == "playwright test" and "--list" in args:
+        mode = "--list"
+    elif tool == "cargo test" and "--no-run" in args:
+        mode = "--no-run"
+    elif tool == "dotnet test" and "--list-tests" in args:
+        mode = "--list-tests"
+    elif tool == "go test":
+        if "-args" in args:
+            args = args[: args.index("-args")]
+        if "-c" in args:
+            mode = "-c"
+        elif any(a in ("-list", "--list") or a.startswith(("-list=", "--list=")) for a in args):
+            mode = "-list"
+    if mode:
+        return Call(Role.TEST_PREP, f"{tool} {mode}", call.program, call.args)
+    return call
 
 
 def _classify(word: str, program: str, args: tuple[str, ...]) -> Call | Nested:
