@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Final
 
@@ -141,11 +141,6 @@ def _statement(text: str, cells: tuple[SlideAnchor, ...]) -> _Reading | None:
     on both pages to match keeps entities, metrics, regions and units separate without
     inferring an entity from a page heading or a nearby sentence.
     """
-    if len(text) > 180:
-        return None
-    text = " ".join(normalize_width(text).split()).rstrip(".。")
-    if _IGNORE.search(text) or _UNCERTAIN.search(text):
-        return None
     text = re.sub(r"((?:19|20)[0-9]{2}) +(?=年|[Qq][1-4]\b)", r"\1", text)
     periods = list(_DATED.finditer(text))
     if len(periods) != 1:
@@ -191,6 +186,49 @@ def _statement(text: str, cells: tuple[SlideAnchor, ...]) -> _Reading | None:
     if unit == "%" or "." in amount[0] or unit.startswith(("百萬", "億", "萬", "千")):
         precision = Decimal("0.5").scaleb(int(number.as_tuple().exponent))
     return _Reading(label, _period(period), unit, number, precision, cells)
+
+
+# These surface variants change word order, never the scope or type of the date.
+_EN_YEAR_AT_END = re.compile(
+    r" (in (?:(?:calendar|fiscal) year )?(?:19|20)[0-9]{2})$", re.IGNORECASE
+)
+_YEAR_END = re.compile(r"(?:截至|於)?((?:19|20)[0-9]{2})年[底末](?:,|的)?")
+_STOCK = re.compile(
+    rf"(?P<subject>[\u3400-\u9fff]{{2,32}}?)(?:共有|共計|共|合計|總數(?:為)?|數為)"
+    rf"(?P<amount>{_NUMBER})(?P<unit>[家間輛件台戶人個張本箱份冊座所])"
+    r"(?P<item>[\u3400-\u9fff]{2,16})?"
+)
+_ACCOUNT = re.compile(r"(營業收入|營收|銷售額|支出|收入)(?:合計|總計|為)(?=(?:新[臺台]幣)?[0-9])")
+
+
+def _prose(text: str, cells: tuple[SlideAnchor, ...]) -> _Reading | None:
+    if len(text) > 180:
+        return None
+    text = " ".join(normalize_width(text).split()).rstrip(".。")
+    if re.search(r"[0-9] [0-9]", text) or _IGNORE.search(text) or _UNCERTAIN.search(text):
+        return None
+    if re.search(r"[a-zA-Z]", text):
+        if suffix := _EN_YEAR_AT_END.search(text):
+            text = f"{suffix[1]}, {text[: suffix.start()]}"
+        text = re.sub(r"\ba total of (?=[0-9])", "", text, flags=re.IGNORECASE)
+    else:
+        text = text.replace(" ", "")
+        # A year-end inventory is a point in time. Keep it distinct from
+        # yearly flows, and retain the entire company, region and item label.
+        if date := _YEAR_END.search(text):
+            rest = text[: date.start()] + text[date.end() :]
+            if stock := _STOCK.fullmatch(rest):
+                label = stock["subject"]
+                if stock["item"]:
+                    label += "的" + stock["item"]
+                label = re.sub(r"(在役|營運中|使用中|啟用中)的", r"\1", label)
+                value = _read(f"{date[1]}年{label}{stock['amount']}{stock['unit']}", cells)
+                if value:
+                    return replace(value, label=f"{value.label}（年底）")
+        if _ACCOUNT.search(text):
+            text = re.sub(r"^(?:依|依據|根據)(?:結算紀錄|決算紀錄|財務報表),", "", text)
+            text = _ACCOUNT.sub(r"\1", text).replace("新臺幣", "新台幣")
+    return _read(text, cells) or _statement(text, cells)
 
 
 def _anchor(slide: Slide, text: str, xpath: str) -> SlideAnchor:
@@ -260,7 +298,7 @@ def _page(slide: Slide) -> Iterator[_Reading]:
             if not _PERIOD.search(normalize_width(text)):
                 continue
             cells = (_anchor(slide, text, paragraph.xpath),)
-            if reading := _read(text, cells) or _statement(text, cells):
+            if reading := _prose(text, cells):
                 yield reading
 
 

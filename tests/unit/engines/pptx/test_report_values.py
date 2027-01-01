@@ -218,3 +218,57 @@ def test_repeated_template_does_not_turn_uncertainty_into_a_conflict(
 ) -> None:
     result = _audit(tmp_path, template.format(70), template.format(110))
     assert not (*result.findings, *result.verifications)
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        ("截至 2024 年底，北灣物流共有 72 輛冷凍貨車。", "北灣物流的冷凍貨車數於2024年底為96輛。"),
+        ("2023年末，海弦航運在役的補給車共21輛。", "海弦航運2023年底的在役補給車總數為32輛。"),
+        (
+            "珊石家飾2024年全年營收為新臺幣720萬元。",
+            "依據財務報表，珊石家飾2024年全年營收總計新台幣580萬元。",
+        ),
+        (
+            "In fiscal year 2023, Jetmist printed 420 posters at its south plant.",
+            "Jetmist printed a total of 750 posters at its south plant in fiscal year 2023.",
+        ),
+    ],
+)
+def test_dated_rewording_preserves_both_original_passages(
+    tmp_path: Path, left: str, right: str
+) -> None:
+    result = _audit(tmp_path, left, right)
+    (issue,) = result.findings
+    assert issue.verdict is Verdict.INTERNAL_CONTRADICTION
+    assert {(a.page, a.quote) for a in issue.evidence if isinstance(a, TextSpanAnchor)} == {
+        (1, left),
+        (2, right),
+    }
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        ("截至2024年底，北灣物流共有72輛冷凍貨車。", "南灣物流的冷凍貨車數於2024年底為96輛。"),
+        ("截至2024年底，北灣物流共有72輛冷凍貨車。", "北灣物流的冷凍貨車數於2024年初為96輛。"),
+        ("截至2024年底，北灣物流共有72輛冷凍貨車。", "北灣物流的冷凍貨車數於2023年底為96輛。"),
+        ("截至2024年底，北灣物流共有72輛冷凍貨車。", "北灣物流的冷凍貨車數於2024年底為96台。"),
+        ("截至2024年底，北灣物流共有72輛冷凍貨車。", "北灣物流的冷凍貨車數於2024年底為約96輛。"),
+        (
+            "珊石家飾2024年全年營收為新臺幣720萬元。",
+            "依據財務報表，珊石家飾2024年上半年營收總計新台幣580萬元。",
+        ),
+        (
+            "In fiscal year 2023, Jetmist printed 420 posters at its south plant.",
+            "Jetmist printed a total of 750 posters at its north plant in fiscal year 2023.",
+        ),
+        (
+            "In fiscal year 2023, Jetmist printed 420 posters at its south plant.",
+            "Jetmist printed a total of 750 posters at its south plant in calendar year 2023.",
+        ),
+    ],
+)
+def test_dated_rewording_does_not_erase_differences(tmp_path: Path, left: str, right: str) -> None:
+    result = _audit(tmp_path, left, right)
+    assert not (*result.findings, *result.verifications)
