@@ -25,15 +25,18 @@ import struct
 import warnings
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from typing import Final, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
-from PIL import Image, ImageChops, ImageSequence, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt, ValidationError
 
 from hulansiao.core.errors import InputError, LimitExceededError
 from hulansiao.core.limits import Limits
 from hulansiao.core.models import MediaItem
 from hulansiao.core.ports import CancelToken, OcrToken
+
+# Text-only checks run in Pyodide without the native image codecs.
+if TYPE_CHECKING:
+    from PIL import Image
 
 ALLOWED_FORMATS: Final = ("PNG", "JPEG", "GIF", "WEBP")
 STILL_PREVIEW_EDGE: Final = 1280
@@ -50,6 +53,8 @@ DECODE_ERRORS: Final = (OSError, ValueError, EOFError, IndexError, SyntaxError, 
 def open_image(data: bytes, name: str, limits: Limits) -> Image.Image:
     """Open an image and decode its (first) frame; refuse unknown formats, damaged pixel
     data and pixel counts above the limit, which is checked before anything is decoded."""
+    from PIL import Image, UnidentifiedImageError
+
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -94,6 +99,8 @@ def png_bytes(image: Image.Image) -> bytes:
 
 def media_item(media_id: str, image: Image.Image, *, caption: str, edge: int) -> MediaItem:
     """A downscaled PNG preview whose width/height stay in original pixels (anchor space)."""
+    from PIL import Image
+
     preview = image.convert("RGB")
     preview.thumbnail((edge, edge), Image.Resampling.LANCZOS)
     buffer = io.BytesIO()
@@ -110,6 +117,8 @@ def media_item(media_id: str, image: Image.Image, *, caption: str, edge: int) ->
 
 def signature(image: Image.Image) -> bytes:
     """A 32x32 grayscale thumbnail used to compare animation frames."""
+    from PIL import Image
+
     return image.convert("L").resize(_SIGNATURE_SIZE, Image.Resampling.BILINEAR).tobytes()
 
 
@@ -136,6 +145,8 @@ def animation_frames(
     and the last. The scan keeps frame numbers and one decoded frame, so memory stays flat
     however many frames the file has (a changed frame can cost a GIF as little as 23 bytes).
     """
+    from PIL import Image
+
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -162,6 +173,8 @@ def _frame_states(
     cancel: CancelToken,
 ) -> list[tuple[int, float]]:
     """(index, time_s) of every wanted frame, or of every frame that starts a new state."""
+    from PIL import ImageChops, ImageSequence
+
     wanted_set = set(wanted) if wanted is not None else None
     states: list[tuple[int, float]] = []
     last_kept: Image.Image | None = None

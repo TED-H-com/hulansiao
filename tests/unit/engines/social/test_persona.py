@@ -87,6 +87,21 @@ def test_scripts_are_not_compared_with_each_other() -> None:
     assert persona_findings(guru.view(post)) == []
 
 
+def test_latin_name_order_and_threshold_are_preserved() -> None:
+    for name in ("Smith John", "Joan Smitt", "John Smite"):
+        post = guru.post(f"Chairman John Smith. Chairman {name}.")
+        assert persona_findings(guru.view(post)) == []
+    other = guru.post("Chairman John Smith. Chairman Joan Smote.")
+    assert len(persona_findings(guru.view(other))) == 1
+
+
+def test_officer_comparison_is_bounded_and_disclosed() -> None:
+    view = guru.view(guru.post("Chairman John Smith. " * 1_000))
+    assert len(role_holders(view)) == 128
+    assert "first 128 officer mentions" in view.notices[-1]
+    assert clean_name("A" + "b" * 128, "latin") is None
+
+
 def test_clean_name() -> None:
     assert clean_name("王大明說", "han") == "王大明"
     assert clean_name("李明說", "han") == "李明"

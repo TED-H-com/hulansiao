@@ -11,9 +11,8 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from itertools import islice
 from typing import Final
-
-from rapidfuzz import fuzz
 
 from hulansiao.core.models import (
     Basis,
@@ -44,6 +43,8 @@ _ROLE_PATTERNS: Final = {role: re.compile(pattern) for role, pattern in OFFICER_
 _FIRST_PERSON_BEFORE: Final = re.compile(rf"(?:{FIRST_PERSON_ROLE.pattern})$")
 _SEPARATORS: Final = re.compile(r"[\s:：,，、|｜/]*")
 _SAME_LATIN_NAME: Final = 80
+_MAX_ROLE_HOLDERS: Final = 128
+_MAX_LATIN_NAME_CHARS: Final = 128
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,8 @@ def clean_name(candidate: str, script: str) -> str | None:
         while len(name) > 2 and name[-1] in NAME_STOP_CHARS:
             name = name[:-1]
         return name if len(name) >= 2 else None
+    if len(candidate) > _MAX_LATIN_NAME_CHARS:
+        return None
     first = candidate.split(" ", maxsplit=1)[0].split("-", maxsplit=1)[0].lower()
     return None if first in LATIN_NOT_NAMES else candidate
 
@@ -170,19 +173,40 @@ def _name_neighbour(picture: Picture, token: OcrToken) -> tuple[OcrToken, str, s
     return (best[1], best[2], best[3]) if best is not None else None
 
 
-def role_holders(view: PostView) -> list[RoleHolder]:
-    holders: list[RoleHolder] = []
+def _iter_holders(view: PostView) -> Iterator[RoleHolder]:
     for doc in view.docs:
-        holders.extend(_text_holders(view, doc))
+        yield from _text_holders(view, doc)
     for picture in view.pictures:
-        holders.extend(_image_holders(picture))
+        yield from _image_holders(picture)
+
+
+def role_holders(view: PostView) -> list[RoleHolder]:
+    # Bound the pairwise clustering work on large posts or OCR transcripts.
+    holders = list(islice(_iter_holders(view), _MAX_ROLE_HOLDERS + 1))
+    if len(holders) > _MAX_ROLE_HOLDERS:
+        holders.pop()
+        view.notices += (f"Only the first {_MAX_ROLE_HOLDERS} officer mentions were compared.",)
     return holders
 
 
 def same_person(a: RoleHolder, b: RoleHolder) -> bool:
     if a.script == "han":
         return a.name in b.name or b.name in a.name
-    return fuzz.token_sort_ratio(a.name.lower(), b.name.lower()) >= _SAME_LATIN_NAME
+    # Token-sort ratio is twice the longest common subsequence length divided
+    # by the combined length. Track increases in each LCS row as a bitset so
+    # the browser and native engine use the same threshold without RapidFuzz.
+    left = " ".join(sorted(a.name.lower().split()))
+    right = " ".join(sorted(b.name.lower().split()))
+    if left == right:
+        return True
+    masks: dict[str, int] = {}
+    for index, char in enumerate(left):
+        masks[char] = masks.get(char, 0) | (1 << index)
+    row = 0
+    for char in right:
+        matches = row | masks.get(char, 0)
+        row = matches & ~(matches - ((row << 1) | 1))
+    return 200 * row.bit_count() >= _SAME_LATIN_NAME * (len(left) + len(right))
 
 
 def _clusters(holders: Sequence[RoleHolder]) -> list[list[RoleHolder]]:

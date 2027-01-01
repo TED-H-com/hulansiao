@@ -29,9 +29,8 @@ import hashlib
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path, PurePosixPath
-from typing import Final, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
-from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from hulansiao.core.errors import (
@@ -59,6 +58,9 @@ from hulansiao.engines.social_guru.media import (
     read_json,
     signature,
 )
+
+if TYPE_CHECKING:
+    from PIL import Image
 
 POST_FORMAT: Final = "hulansiao.post/1"
 SIDECAR_SUFFIX: Final = ".ocr.json"
