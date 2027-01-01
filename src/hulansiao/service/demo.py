@@ -165,6 +165,20 @@ def _count(value: str, default: int) -> int:
     return int(value)
 
 
+def demo_budget(env: Mapping[str, str], *, clock: Clock | None = None) -> DemoBudget:
+    """Shared by the gateway and a separate operator process with no model access."""
+    configured = env.get("HULANSIAO_DEMO_DB", "").strip()
+    directory = Path.home() / ".local" / "share" / "hulansiao-demo"
+    path = Path(configured).expanduser() if configured else directory / "quota.sqlite3"
+    return DemoBudget(
+        path,
+        daily=_count(env.get("HULANSIAO_DEMO_DAILY", ""), 24),
+        per_client=_count(env.get("HULANSIAO_DEMO_PER_CLIENT", ""), 3),
+        concurrent=_count(env.get("HULANSIAO_DEMO_CONCURRENT", ""), 2),
+        clock=clock or SystemClock(),
+    )
+
+
 @dataclass(frozen=True)
 class DemoService:
     budget: DemoBudget
@@ -195,15 +209,7 @@ class DemoService:
             key = env.get("GEMINI_API_KEY", "").strip()
             mode = "live" if key and key.isascii() and key.isprintable() else "unavailable"
             base = "https://generativelanguage.googleapis.com"
-        configured = env.get("HULANSIAO_DEMO_DB", "").strip()
-        directory = Path.home() / ".local" / "share" / "hulansiao-demo"
-        path = Path(configured).expanduser() if configured else directory / "quota.sqlite3"
-        budget = DemoBudget(
-            path,
-            daily=_count(env.get("HULANSIAO_DEMO_DAILY", ""), 24),
-            per_client=_count(env.get("HULANSIAO_DEMO_PER_CLIENT", ""), 3),
-            clock=clock or SystemClock(),
-        )
+        budget = demo_budget(env, clock=clock)
         return cls(budget, origin, mode, base, key, transport)
 
     def _status(self, balance: Balance) -> DemoStatus:
