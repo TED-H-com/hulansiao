@@ -261,3 +261,78 @@ def test_subsets_before_denominators(template: str, rate: int) -> None:
 )
 def test_require_matching_subjects_populations_and_periods(text: str) -> None:
     assert not arithmetic_findings([_source(text)])
+
+
+@pytest.mark.parametrize(
+    ("template", "rate"),
+    [
+        ("庫存由 360 箱升至 450 箱，增幅 {}%。", 25),
+        ("用戶數從 90 戶擴增為 117 戶，成長 {}%。", 30),
+        ("上月售出 2,500 張，本月售出 3,000 張，較上月增加 {}%。", 20),
+        ("去年接待 2,500 人，今年接待 2,000 人，接待人數年減 {}%。", 20),
+        ("The inventory climbed from 350 to 420 packages, a gain of {}%.", 20),
+        ("Dispatches moved down from 250 to 175 parcels, a loss of {}%.", 30),
+        ("Shipments were 250 last month and 275 this month, up {}%.", 10),
+        ("Orders stood at 700 last week and 560 this week, down {}%.", 20),
+        (
+            "Hits went from 30 last quarter to 39 this quarter, a {}% quarter-over-quarter rise.",
+            30,
+        ),
+        (
+            "Customers moved from 5,000 last year to 4,000 this year, a {}% year-on-year decline.",
+            20,
+        ),
+        ("The network expanded from 200 to 290, growing by {}%.", 45),
+        ("Sales moved up from 800 items to 1,000 items, a gain of {}%.", 25),
+    ],
+)
+def test_growth_uses_the_same_time_basis_and_never_counts_twice(
+    tmp_path: Path, template: str, rate: int
+) -> None:
+    # Keep corrected and uncorrected results in separate reports. Putting
+    # contradictory annual rates together is itself a cross-page issue.
+    for stated in (rate, rate + 8):
+        text = template.format(stated)
+        result = PptxEngine().analyze_pdf(
+            PdfPages("changes.pdf", "f" * 64, 123, lines=((text,),), page_count=1),
+            EngineContext(tmp_path),
+        )
+        (check,) = (*result.findings, *result.verifications)
+        assert check.verdict is (
+            Verdict.VERIFIED if stated == rate else Verdict.INTERNAL_CONTRADICTION
+        )
+        assert check.trace["operation"] == "change"
+        assert abs(int(str(check.trace["computed"]))) == rate
+        (anchor,) = check.evidence
+        assert isinstance(anchor, TextSpanAnchor)
+        assert anchor.page == 1
+        assert anchor.quote == text[anchor.start : anchor.end]
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "上月售出120張，本月售出159張，較上季增加30%。",
+        "去年接待250人，今年接待200人，獲獎人數年減20%。",
+        "去年受理250件，今年受理200件，受理人數年減20%。",
+        "預計分店數從90家擴增為117家，成長30%。",
+        "Projected sales expanded from 200 to 290, growing by 45%.",
+        "Orders moved up from 700 to 940 thousand tickets, a gain of 50%.",
+        "Sales moved up from 700 crates to 940 packages, a gain of 50%.",
+        "Intake rose from 100 to 140 items, a decrease of 10%.",
+        "Clients served went from 200 last year to 250 this year, a 25% quarter-on-quarter rise.",
+        "Clients served went from 200 last year to 250 this month, a 25% year-on-year rise.",
+        "Clients served were 200 last year and 250 this year, up 10% among paid members.",
+        "Clients served were 200 last year and 250 this year, up 24%.",
+        "Clients served were 0 last year and 250 this year, up 24%.",
+        "Client rank moved up from 450 to 370, a gain of 25%.",
+        "Intake rose from 100 to -500 parcels, a gain of 10%.",
+        "Intake rose from 100 to 500 parcels, an increase of 10%?",
+    ],
+)
+def test_growth_guardrails(tmp_path: Path, claim: str) -> None:
+    result = PptxEngine().analyze_pdf(
+        PdfPages("statement.pdf", "e" * 64, 123, lines=((claim,),), page_count=1),
+        EngineContext(tmp_path),
+    )
+    assert not (*result.findings, *result.verifications)

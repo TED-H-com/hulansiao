@@ -204,6 +204,48 @@ def _english_share(pattern: str, numbers: list[Decimal]) -> Equation | None:
     return _share(part, whole_value, stated)
 
 
+_EN_COMPARISON = re.compile(
+    r"\b(year|week|month|quarter|period)[ -](?:on|over)[ -]\1\b", re.IGNORECASE
+)
+_EN_MOVE = re.compile(
+    r"\b(?:(?P<rise>rose|grew|moved up|increased|expanded|climbed)"
+    r"|fell|moved down|declined|decreased|dropped|contracted) from # to # "
+    rf"(?:{_EN_COUNT}|crates|boxes|visitors|downloads|orders|deliveries|books|bottles), "
+    r"(?:(?P<up>an increase of|a gain of|a rise of|up|growing by)"
+    r"|a decrease of|a loss of|a drop of|down|shrinking by) #%$"
+)
+_EN_PERIOD = re.compile(
+    r"\b(?:(?P<from>went from|moved from)|was|were|stood at) # "
+    r"(?:last|the previous) (?P<period>period|year|quarter|month|week) "
+    r"(?(from)to|and) # (?:this|the current) (?P=period), "
+    r"(?:(?:(?P<up>up|an increase of|a gain of)|down|a decrease of|a loss of) #%"
+    r"|an? #% (?P=period)[ -](?:on|over)[ -](?P=period)[ ]"
+    r"(?:(?P<rise>rise|increase|growth|gain)|drop|fall|decrease|decline))$"
+)
+
+
+def _growth(first: Decimal, last: Decimal, *, up: bool, rate: Decimal) -> Equation | None:
+    if first == 0:
+        return None
+    stated = rate if up else -rate
+    eq = Equation("change", f"({last} ÷ {first} − 1) × 100", (last / first - 1) * 100, stated, "%")
+    return eq if eq.agrees or change_discrepancy(first, last, up, stated) else None
+
+
+def _english_growth(pattern: str, numbers: list[Decimal]) -> Equation | None:
+    # A unit printed only after the second number must be an unscaled
+    # count. Do not infer that a monetary scale applies to both values.
+    if match := _EN_MOVE.search(pattern):
+        if bool(match["rise"]) != bool(match["up"]):
+            return None
+    elif not (match := _EN_PERIOD.search(pattern)):
+        return None
+    first, last, rate = numbers
+    if first != int(first) or last != int(last):
+        return None
+    return _growth(first, last, up=bool(match["up"] or match["rise"]), rate=rate)
+
+
 def _english(text: str) -> Equation | None:
     clean = " ".join(text.casefold().split()).rstrip(".")
     if _EN_UNCERTAIN.search(clean):
@@ -214,7 +256,7 @@ def _english(text: str) -> Equation | None:
     pattern = _EN_NUMBER.sub("#", clean)
     if pattern.count("%") != 1 or re.search(r"[0-9]|[$€£¥]|#(?:[.,]#|[a-z])", pattern):
         return None
-    return _english_share(pattern, numbers)
+    return _english_growth(pattern, numbers) or _english_share(pattern, numbers)
 
 
 def _proportion(text: str) -> Equation | None:
@@ -280,7 +322,7 @@ _INTERVALS = {
     ("月初", "月底"): "全月",
     ("季初", "季末"): "全季",
 }
-_UP = r"增加|成長|增長|提升|提高|上升|上漲|增|升|漲"
+_UP = r"擴增|增加|成長|增長|提升|提高|上升|上漲|增|升|漲"
 _DOWN = r"減少|下降|降低|下跌|減|降|跌"
 _MOVE = rf"(?P<move>{_UP}|{_DOWN})(?:至|到|為)"
 _STATED_MOVE = rf"(?:(?P<up>{_UP})|{_DOWN})(?:率|幅)?(?:了|為|達)?"
@@ -288,7 +330,9 @@ _POINTS = re.compile(
     rf"[從由](?P<period>(?:去年同期|上季|上月|上期)的?)?(?P<first>{_NUMBER})%{_MOVE}"
     rf"(?P<last>{_NUMBER})%,{_STATED_MOVE}(?P<points>{_NUMBER})個?百分點$"
 )
-_PERIOD_RATE = re.compile(rf"(?P<interval>全?[年月季週期])?{_STATED_MOVE}(?P<rate>{_NUMBER})%$")
+_PERIOD_RATE = re.compile(
+    rf"(?P<interval>(?<![上前去])全?[年月季週期])?{_STATED_MOVE}(?P<rate>{_NUMBER})%$"
+)
 # '#' denotes one amount with a recognised unit. Require either an explicit
 # directional comparison or the same subject in both period clauses.
 _PERIOD_PAIR = re.compile(
@@ -296,6 +340,7 @@ _PERIOD_PAIR = re.compile(
     + r"(?P<subject>[^,#]{0,12})#(?P<object>[^,#]{0,12}),"
     + _CURRENT
     + rf"(?:(?P=subject)|{_MOVE})#(?P=object)?,"
+    + r"(?:[比較](?P=past)|(?P=subject)(?P<count>[人家戶筆件張]數))?"
 )
 _FROM_PERIOD = re.compile(_CURRENT + r"[^,#]{0,12}[由從]" + _PAST + rf"的?#{_MOVE}#,")
 _WITHIN_PERIOD = re.compile(r"[由從]" + _PAST + rf"的?#{_MOVE}" + _CURRENT + r"的?#,")
@@ -350,17 +395,17 @@ def _period_change(text: str) -> Equation | None:
         interval = _INTERVALS.get((match["past"], match["current"]))
         if not interval or rate["interval"] not in (interval, None):
             return None
+        if rule is _PERIOD_PAIR and match["count"]:
+            noun = match["count"][0]
+            if not match["subject"] or (
+                noun != amounts[0].unit and not (noun == "人" and amounts[0].unit in {"位", "名"})
+            ):
+                return None
         if rule is _REVERSE:
             first, last = last, first
         elif match["move"] and bool(re.fullmatch(_UP, match["move"])) != up:
             return None
-        if first == 0:
-            return None
-        stated = Decimal(rate["rate"].replace(",", "")) * (1 if up else -1)
-        eq = Equation(
-            "change", f"({last} ÷ {first} − 1) × 100", (last / first - 1) * 100, stated, "%"
-        )
-        return eq if eq.agrees or change_discrepancy(first, last, up, stated) else None
+        return _growth(first, last, up=up, rate=Decimal(rate["rate"].replace(",", "")))
     return None
 
 
@@ -470,7 +515,9 @@ def arithmetic_equations(raw: str) -> Iterator[tuple[int, int, str, Equation]]:
     text = normalize_width(raw)
     for sentence in _SENTENCE.finditer(text):
         start, end = sentence.span()
-        if end - start > 300 or text[end : end + 1] == "?" or _UNCERTAIN.search(sentence[0]):
+        if end - start > 300 or text[end : end + 1] == "?":
+            continue
+        if _UNCERTAIN.search(_EN_COMPARISON.sub("", sentence[0])):
             continue
         compact = "".join(sentence[0].split()).rstrip(".")
         eq = _check(compact)

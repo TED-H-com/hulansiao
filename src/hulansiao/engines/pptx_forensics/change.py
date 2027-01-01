@@ -30,7 +30,8 @@ _END = r"(?=[ ]{0,4}(?:$|[!;。:()」]|[.,](?![0-9])))"
 _MOVE = re.compile(
     rf"""
     (?:
-        \b(?:(?P<up>rose|grew|increased|climbed)|fell|dropped|declined|decreased)
+        \b(?:(?P<up>rose|grew|increased|climbed|expanded|moved{_SPACE}up)
+           |fell|dropped|declined|decreased|contracted|moved{_SPACE}down)
         {_SPACE}(?:(?:by{_SPACE})?(?P<rate>{_RATE}){_GAP}%{_SPACE})?from{_SPACE}
       | (?P<zh>[從从由自]){_GAP}
     )
@@ -38,12 +39,13 @@ _MOVE = re.compile(
     (?P<first>{_NUMBER})(?:{_SPACE})?
     (?P<unit>
         (?:(?:千萬|百萬|十萬|十億|[千萬万億亿兆]|thousand|million|billion|mn|bn|[kMB])[ ]?)?
-        (?:美元|元|港元|日圓|[家名人件次筆個位間店份票例台輛項張戶]|公斤|公噸|公里|小時|分鐘|秒
+        (?:美元|元|港元|日圓|[家名人件次筆個位間店份票例台輛項張戶箱盒封套本支包]|公斤|公噸|公里|小時|分鐘|秒
           |users|people|stores|employees|cases|visitors|subscribers|orders|downloads|customers
-          |participants|respondents|patients|students|households|votes|units|tonnes|%)?
+          |participants|respondents|patients|students|households|votes|units|tonnes
+          |parcels|crates|packages|tickets|items|boxes|%)?
     )
     (?(zh)
-        {_GAP}(?:(?P<zh_up>增加|增長|增长|成長|提高|上升|上漲|增|升|漲)
+        {_GAP}(?:(?P<zh_up>擴增|增加|增長|增长|成長|提高|上升|上漲|增|升|漲)
         |減少|减少|下降|降低|下跌|減|降|跌)(?:至|到|為|为){_GAP}
       | {_SPACE}to{_SPACE}
     )
@@ -58,8 +60,10 @@ _AFTER = re.compile(
     {_GAP}(?:,|\(){_GAP}
     (?:
       (?:(?P<up>(?:成長|增長|增长)(?:率|幅度)?|增加|增幅|上升|漲幅
-        |up{_SPACE}|an{_SPACE}increase{_SPACE}of{_SPACE})
-      |減少|减少|下降|降幅|減幅|跌幅|down{_SPACE}|a{_SPACE}decrease{_SPACE}of{_SPACE})
+        |up{_SPACE}|an{_SPACE}increase{_SPACE}of{_SPACE}
+        |growing{_SPACE}by{_SPACE}|a{_SPACE}gain{_SPACE}of{_SPACE})
+      |減少|减少|下降|降幅|減幅|跌幅|down{_SPACE}|a{_SPACE}decrease{_SPACE}of{_SPACE}
+        |shrinking{_SPACE}by{_SPACE}|a{_SPACE}loss{_SPACE}of{_SPACE})
       {_GAP}(?:了|為|为|達|:)?{_GAP}(?P<rate>{_RATE}){_GAP}%
       | (?:a{_SPACE})?(?P<amount>{_RATE}){_GAP}%{_SPACE}
         (?:(?P<rise>increase|growth)|decrease|decline)
@@ -71,10 +75,11 @@ _AFTER = re.compile(
 # percentages need not be the simple change between the two printed levels.
 _QUALIFIER = re.compile(
     r"\b(?:rank(?:ing)?s?|position|not|never|no|neither|if|adjusted|organic|real|"
+    r"projected|expected|forecast|target|estimated|approximately|roughly|"
     r"annualized|annualised|compound|cagr|yoy|qoq|mom|per (?:year|month)|"
     r"(?:year|quarter|month)[ -]over[ -](?:year|quarter|month)|constant currency)\b|"
     r"n['’]t\b|排名|名次|排行|未|不|沒有|並非|是否|若|假設|調整|调整|複合|复合|年化|"
-    r"同比|環比|环比|[年月季][增減]|每年|實質|固定匯率",
+    r"同比|環比|环比|[年月季][增減]|每年|實質|固定匯率|預計|預估|估算|目標",
     re.IGNORECASE | re.ASCII,
 )
 
