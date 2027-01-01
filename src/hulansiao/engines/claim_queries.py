@@ -262,9 +262,25 @@ def inventory(result: EngineResult, findings: tuple[Finding, ...]) -> ClaimInven
     ranked = _ranked(material, for_search=False, linked=linked_quotes)
     maximum = 256
     entries = []
-    checks = (*findings, *result.verifications)
+    # A finding can link multiple pages or carry two anchors on the same page.
+    # Index each target once, retaining the report's order within each document.
+    by_document: dict[str, list[Finding]] = {}
+    for finding in (*findings, *result.verifications):
+        targets: set[str] = set()
+        for anchor in finding.evidence:
+            if isinstance(anchor, SlideAnchor) and "/slides/" in anchor.part:
+                targets.add(f"slide-{anchor.slide_index}")
+            elif isinstance(anchor, TextSpanAnchor):
+                targets.add(anchor.document)
+                if anchor.page is not None:
+                    targets.add(f"page-{anchor.page}")
+        for target in targets:
+            by_document.setdefault(target, []).append(finding)
+    references: dict[str, list[ClaimSource]] = {}
+    for ref in result.sources:
+        references.setdefault(ref.document, []).append(ref)
     for _, _, item in ranked[:maximum]:
-        linked = [f for f in checks if _matches(item, f)]
+        linked = [f for f in by_document.get(item.document, ()) if _matches(item, f)]
         passage = TextSpanAnchor(
             document=item.document,
             start=item.start,
@@ -274,8 +290,8 @@ def inventory(result: EngineResult, findings: tuple[Finding, ...]) -> ClaimInven
         )
         sources = tuple(
             source
-            for source in result.sources
-            if source.document == item.document and passage.start <= source.start < passage.end
+            for source in references.get(item.document, ())
+            if passage.start <= source.start < passage.end
         )
         entries.append(
             ClaimEntry(
