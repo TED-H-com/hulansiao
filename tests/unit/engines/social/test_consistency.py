@@ -82,3 +82,26 @@ def test_manual_scan_page_label_is_not_a_company(tmp_path: Path) -> None:
 def test_wrapped_heading_remains_with_amount(headings: tuple[str, str], tmp_path: Path) -> None:
     first, second = headings
     assert not _check(f"{first}\n營收 4,800 萬\n{second}\n營收 3,900 萬", tmp_path)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "營收從100萬元增加至120萬元，成長率50%。營收120萬元。",
+        "營收由120萬元下降至100萬元。營收100萬元。",
+        "Revenue grew from $100 to $120, up 20%. Revenue was $120.",
+        "營收為120億元，較去年同期的100億元增加20%。營收120億元。",
+    ],
+)
+def test_repeated_end_value_does_not_conflict_with_baseline(text: str, tmp_path: Path) -> None:
+    assert not _check(text, tmp_path)
+
+
+def test_compare_stated_end_value_with_other_figures(tmp_path: Path) -> None:
+    (problem,) = _check("營收從100萬元增加至120萬元，成長率20%。營收160萬元。", tmp_path)
+    assert problem.trace["values"] == ["120萬元", "160萬元"]
+
+
+def test_check_dated_baseline_against_its_year(tmp_path: Path) -> None:
+    (problem,) = _check("營收從2024年的100萬元增至2025年的120萬元。2024年營收90萬元。", tmp_path)
+    assert problem.trace["values"] == ["100萬元", "90萬元"]

@@ -18,6 +18,12 @@ _CORRECTION = re.compile(
     re.IGNORECASE,
 )
 _MAX_FIGURES = 128
+_BASELINE = re.compile(r"(?:[從从由自]|\bfrom)\s{0,8}$", re.IGNORECASE)
+_TO_LEVEL = re.compile(
+    r"(?:to|(?:擴增|增加|增長|增长|成長|提高|上升|上漲|增|升|漲|減少|减少|下降|降低|下跌|減|降|跌)"
+    r"(?:至|到|為|为))",
+    re.IGNORECASE,
+)
 # Keep wrapped company names, dates and forecast qualifiers with their amounts.
 # A printed percentage or currency amount can end a line without punctuation.
 _LINE_END = re.compile(
@@ -38,6 +44,24 @@ def _metric_units(sentences: list[Sentence]) -> Iterator[Sentence]:
             yield Sentence(sentence.text[start:], sentence.start + start, sentence.end)
 
 
+def _reported_figures(sentence: BodySentence) -> Iterator[Located]:
+    """Compare the ending amount of a change, keeping explicitly dated baselines."""
+    figures = sentence_figures(sentence)
+    for index, item in enumerate(figures):
+        if not item.context.metric:
+            continue
+        if index + 1 < len(figures):
+            other = figures[index + 1]
+            between = sentence.text[item.figure.end : other.figure.start].strip()
+            if (
+                item.context.metric == other.context.metric
+                and _TO_LEVEL.fullmatch(between)
+                and _BASELINE.search(sentence.text, 0, item.figure.start)
+            ):
+                continue
+        yield item
+
+
 def post_conflicts(view: PostView) -> list[Finding]:
     findings: list[Finding] = []
     for doc in view.docs:
@@ -52,7 +76,7 @@ def post_conflicts(view: PostView) -> list[Finding]:
                     f"{doc.name}: metric comparison skipped a sentence over 4096 characters.",
                 )
                 continue
-            items.extend(item for item in sentence_figures(unit) if item.context.metric)
+            items.extend(_reported_figures(unit))
             if len(items) > _MAX_FIGURES:
                 view.notices += (
                     f"{doc.name}: metric comparison limited to {_MAX_FIGURES} figures.",
