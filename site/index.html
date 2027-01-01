@@ -127,7 +127,7 @@
       <div class="container">
         <div class="section-header">
           <h2 id="how-heading" class="section-title" data-i18n="how.title">How it works</h2>
-          <p class="section-lead" data-i18n="how.lead">Every input passes through deterministic parsers before any optional model review.</p>
+          <p class="section-lead" data-i18n="how.lead">Local checks come first. Two completed, authenticated AI passes are required for double review.</p>
         </div>
 
         <ol class="flow-diagram" aria-label="Audit pipeline" data-i18n-attr="aria-label:how.flowAria">
@@ -157,7 +157,7 @@
           </li>
           <li class="flow-step">
             <span class="flow-step-num">04</span>
-            <span class="flow-step-text" data-i18n="how.step4">Adversarial LLM second stage (optional, bring your own key)</span>
+            <span class="flow-step-text" data-i18n="how.step4">AI review and independent challenge with the same provider</span>
           </li>
           <li class="flow-arrow" aria-hidden="true">
             <span class="flow-arrow-h">→</span>
@@ -192,7 +192,7 @@
       <div class="container">
         <div class="section-header">
           <h2 id="score-heading" class="section-title" data-i18n="score.title">The Hulan Score</h2>
-          <p class="section-lead" data-i18n="score.lead">0 = rock-solid, 100 = pure hulansiao.</p>
+          <p class="section-lead" data-i18n="score.lead">Higher scores indicate stronger concerns among the checks performed. A zero cannot certify a document.</p>
         </div>
 
         <div class="score-grid">
@@ -282,7 +282,7 @@
       <div class="container">
         <div class="section-header">
           <h2 id="try-heading" class="section-title" data-i18n="try.title">Try it in your browser</h2>
-          <p class="section-lead" data-i18n="try.lead">Check a PPTX or PDF report locally. The file stays in this tab. Only selectable PDF text is checked. You can also look up keywords below without a file.</p>
+          <p class="section-lead" data-i18n="try.lead">Get a preliminary check of a PPTX or PDF. The file stays in this tab. The checker reads selectable PDF text. Keyword lookup is optional.</p>
           <p id="try-size" class="section-lead try-size" data-i18n="try.size" hidden>The first check downloads the Python runtime, its packages and hulansiao, so it takes a moment; later checks in this tab reuse them.</p>
         </div>
 
@@ -298,7 +298,7 @@
               <polyline points="9 15 12 12 15 15"/>
             </svg>
             <span class="dropzone-title" data-i18n="try.dropTitle">Drop a PPTX or PDF report here, or click to choose</span>
-            <span class="dropzone-hint"><span data-i18n="try.dropHint">For scanned pages, run OCR first.</span> <span id="try-limit" data-i18n="try.limit" hidden>Up to the size limit of the checker.</span></span>
+            <span class="dropzone-hint"><span data-i18n="try.dropHint">Scanned pages need the OCR extra in the local app.</span> <span id="try-limit" data-i18n="try.limit" hidden>Up to the size limit of the checker.</span></span>
           </label>
         </div>
 
@@ -395,7 +395,7 @@
       <div class="container">
         <div class="section-header">
           <h2 id="install-heading" class="section-title" data-i18n="install.title">Install</h2>
-          <p class="section-lead" data-i18n="install.lead">Run a single check with uvx, install the CLI, start the local web UI, or connect an agent.</p>
+          <p class="section-lead" data-i18n="install.lead">These commands use the current main branch preview. Try an audit, start the local app or connect an agent.</p>
         </div>
 
         <div class="install-list">
@@ -412,7 +412,7 @@
               <h3 data-i18n="install.shTitle">Install the command (Linux/macOS, needs uv)</h3>
               <button type="button" class="copy-btn" data-copy-target="cmd-sh" data-i18n="install.copy">Copy</button>
             </div>
-            <pre><code id="cmd-sh">curl -LsSf https://raw.githubusercontent.com/TED-H-com/hulansiao/v0.1.0/scripts/install.sh | sh</code></pre>
+            <pre><code id="cmd-sh">curl -LsSf https://raw.githubusercontent.com/TED-H-com/hulansiao/main/scripts/install.sh | sh -s -- --ref main</code></pre>
           </article>
 
           <article class="card install-item">
@@ -420,7 +420,7 @@
               <h3 data-i18n="install.uvToolTitle">Install the command (any OS with uv)</h3>
               <button type="button" class="copy-btn" data-copy-target="cmd-uv-tool" data-i18n="install.copy">Copy</button>
             </div>
-            <pre><code id="cmd-uv-tool">uv tool install "hulansiao @ git+https://github.com/TED-H-com/hulansiao@v0.1.0"</code></pre>
+            <pre><code id="cmd-uv-tool">uv tool install "hulansiao @ git+https://github.com/TED-H-com/hulansiao@main"</code></pre>
           </article>
 
           <article class="card install-item">
@@ -441,7 +441,7 @@
                 <span class="cmd-label" data-i18n="install.dockerBuildLabel">Build image</span>
                 <button type="button" class="copy-btn" data-copy-target="cmd-docker-build" data-i18n="install.copy">Copy</button>
               </div>
-              <pre><code id="cmd-docker-build">docker build -t hulansiao https://github.com/TED-H-com/hulansiao.git#v0.1.0</code></pre>
+              <pre><code id="cmd-docker-build">docker build -t hulansiao https://github.com/TED-H-com/hulansiao.git#main</code></pre>
             </div>
             <div class="cmd-box">
               <div class="cmd-toolbar">
@@ -469,8 +469,10 @@
         </div>
 
         <aside class="card keys-callout" aria-labelledby="keys-heading">
-          <h3 id="keys-heading" data-i18n="install.keysTitle">Keys are optional</h3>
-          <p><span data-i18n="install.keysPre">All deterministic checks work without any API key. An LLM second stage can use Gemini, Anthropic, OpenAI, OpenRouter or a local Ollama, with keys read from your environment or </span><code>~/.config/hulansiao/.env</code><span data-i18n="install.keysPost">, never sent anywhere except the provider you chose.</span></p>
+          <p><a href="https://github.com/TED-H-com/hulansiao/blob/main/docs/VALIDATION.zh-TW.md" data-i18n="install.validation">200 synthetic examples matched after tuning. Real-world accuracy is still unknown. See the first run and the repeated tests.</a></p>
+          <p><a href="https://github.com/TED-H-com/hulansiao/blob/main/docs/DEMO.zh-TW.md" data-i18n="install.setup">Demo setup and local quota management</a></p>
+          <h3 id="keys-heading" data-i18n="install.keysTitle">Local checks work offline. AI double review needs a key.</h3>
+          <p><span data-i18n="install.keysPre">Use --require-review with a keyed provider to withhold incomplete reports. For the web app or MCP, set HULANSIAO_REQUIRE_REVIEW=1. Read provider keys from the environment or </span><code>~/.config/hulansiao/.env</code><span data-i18n="install.keysPost">. Only the provider you select receives the key.</span></p>
         </aside>
       </div>
     </section>

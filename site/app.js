@@ -60,12 +60,12 @@
       "catches.news.3": "Source ratings from a dataset the user supplies.",
 
       "how.title": "How it works",
-      "how.lead": "Every input passes through deterministic parsers before any optional model review.",
+      "how.lead": "Local checks come first. Two completed, authenticated AI passes are required for double review.",
       "how.flowAria": "Audit pipeline",
       "how.step1": "Universal drop (URL, file, screenshot, text)",
       "how.step2": "Target router",
       "how.step3": "Deterministic forensics: 5 engines",
-      "how.step4": "Adversarial LLM second stage (optional, bring your own key)",
+      "how.step4": "AI review and independent challenge with the same provider",
       "how.step5": "Evidence-grounded report: HTML, JSON, Markdown, PNG share card",
       "how.p1.title": "Evidence or it did not happen",
       "how.p1.bodyA": "Every finding carries an anchor you can open: slide + XML path, ",
@@ -76,7 +76,7 @@
       "how.p3.body": "Findings say what the evidence shows (\"not corroborated as of 2026-12-30\") and flag items for human review; no insults, no guessing at intent.",
 
       "score.title": "The Hulan Score",
-      "score.lead": "0 = rock-solid, 100 = pure hulansiao.",
+      "score.lead": "Higher scores indicate stronger concerns among the checks performed. A zero cannot certify a document.",
       "score.weightsTitle": "Impact weights",
       "score.wThesis": "Core thesis",
       "score.wMetric": "Quantitative metric",
@@ -113,7 +113,7 @@
       "findings.other": "{n} findings",
 
       "try.title": "Try it in your browser",
-      "try.lead": "Check a PPTX or PDF report locally. The file stays in this tab. Only selectable PDF text is checked. You can also look up keywords below without a file.",
+      "try.lead": "Get a preliminary check of a PPTX or PDF. The file stays in this tab. The checker reads selectable PDF text. Keyword lookup is optional.",
       "audit.onlyOpen": "Only show open statements",
       "audit.claims": "Candidate statements · {n} · Readable pages {read}/{total} · Select a passage to look it up",
       "audit.truncated": "List truncated",
@@ -165,7 +165,7 @@
       "check.fallback": "Search on the TFC website ↗",
       "try.size": "The first check downloads about {mb} MB (the Python runtime, its packages and hulansiao), so it takes a moment; later checks in this tab reuse them.",
       "try.dropTitle": "Drop a PPTX or PDF report here, or click to choose",
-      "try.dropHint": "For scanned pages, run OCR first.",
+      "try.dropHint": "Scanned pages need the OCR extra in the local app.",
       "try.limit": "Up to {mb} MB.",
       "try.unavailable": "The in-browser checker is not available here. Use the command line instead.",
       "try.stage.file": "Reading the file…",
@@ -198,7 +198,7 @@
       "try.iframeTitle": "Audit report preview",
 
       "install.title": "Install",
-      "install.lead": "Run a single check with uvx, install the CLI, start the local web UI, or connect an agent.",
+      "install.lead": "These commands use the current main branch preview. Try an audit, start the local app or connect an agent.",
       "install.copy": "Copy",
       "install.copied": "Copied",
       "install.uvxTitle": "One-off run with uv",
@@ -216,9 +216,11 @@
       "install.skillMid": " into ",
       "install.skillOr": " or ",
       "install.skillPost": ".",
-      "install.keysTitle": "Keys are optional",
-      "install.keysPre": "All deterministic checks work without any API key. An LLM second stage can use Gemini, Anthropic, OpenAI, OpenRouter or a local Ollama, with keys read from your environment or ",
-      "install.keysPost": ", never sent anywhere except the provider you chose.",
+      "install.validation": "200 synthetic examples matched after tuning. Real-world accuracy is still unknown. See the first run and the repeated tests.",
+      "install.setup": "Demo setup and local quota management",
+      "install.keysTitle": "Local checks work offline. AI double review needs a key.",
+      "install.keysPre": "Use --require-review with a keyed provider to withhold incomplete reports. For the web app or MCP, set HULANSIAO_REQUIRE_REVIEW=1. Read provider keys from the environment or ",
+      "install.keysPost": ". Only the provider you select receives the key.",
 
       "perf.title": "Performance",
       "perf.colLabel": "Benchmark",
@@ -288,12 +290,12 @@
       "catches.news.3": "依據使用者自備的資料集標註來源評級。",
 
       "how.title": "運作方式",
-      "how.lead": "所有輸入皆先經過確定性剖析器與規則檢驗，之後才進入選用的語言模型複審。",
+      "how.lead": "先做檔內初查。要取得雙審完成標記，必須使用金鑰並完成兩輪 AI 審查。",
       "how.flowAria": "稽核流程",
       "how.step1": "萬用輸入（網址、檔案、截圖、文字）",
       "how.step2": "目標路由器",
       "how.step3": "確定性鑑識：5 大引擎",
-      "how.step4": "對抗式 LLM 第二階段（選用，自備金鑰）",
+      "how.step4": "同一供應商審查兩次，第二輪獨立找反證",
       "how.step5": "附證據錨點的報告：HTML、JSON、Markdown、PNG 分享卡",
       "how.p1.title": "沒證據就不算數",
       "how.p1.bodyA": "每項發現都附帶可開啟查驗的證據錨點：投影片與 XML 路徑、",
@@ -304,7 +306,7 @@
       "how.p3.body": "報告只陳述證據顯示的結果（例如「截至 2026-12-30 查無佐證」），並標記項目供人工複核；不謾罵，也不臆測動機。",
 
       "score.title": "唬爛指數（Hulan Score）",
-      "score.lead": "0 = 紮實可靠，100 = 純唬爛。",
+      "score.lead": "分數越高，已查項目中的疑點越多或越嚴重。零分仍無法保證整份文件正確。",
       "score.weightsTitle": "影響權重",
       "score.wThesis": "核心論點",
       "score.wMetric": "量化指標",
@@ -341,7 +343,7 @@
       "findings.other": "{n} 項發現",
 
       "try.title": "在瀏覽器中試用",
-      "try.lead": "在本機檢查 PPTX 或 PDF 報告，檔案不會上傳。PDF 只檢查可選取的文字。也可以直接在下方輸入關鍵字查證。",
+      "try.lead": "在瀏覽器初查 PPTX 或 PDF，檔案不會上傳。PDF 只檢查可選取的文字。選定關鍵字後可另行查證。",
       "audit.onlyOpen": "只看待複核或查證的原句",
       "audit.claims": "查核清單 {n} 項 · 可讀頁數 {read}/{total} · 點選原句帶入查證",
       "audit.truncated": "清單已截斷",
@@ -393,7 +395,7 @@
       "check.fallback": "前往 TFC 官網搜尋 ↗",
       "try.size": "第一次檢驗會下載約 {mb} MB（Python 執行環境、相關套件與 hulansiao），需要一點時間；同一分頁之後的檢驗會直接沿用。",
       "try.dropTitle": "拖放 PPTX 或 PDF 報告，或點擊選擇檔案",
-      "try.dropHint": "掃描頁面請先做文字辨識（OCR）。",
+      "try.dropHint": "本機版可安裝 OCR 套件，辨識掃描頁後逐項核對。",
       "try.limit": "上限 {mb} MB。",
       "try.unavailable": "這裡無法使用瀏覽器內建檢驗器，請改用命令列工具。",
       "try.stage.file": "正在讀取檔案…",
@@ -426,7 +428,7 @@
       "try.iframeTitle": "稽核報告預覽",
 
       "install.title": "安裝與執行",
-      "install.lead": "可透過 uvx 單次執行、安裝命令列工具、啟動本機網頁介面，或串接 AI 代理。",
+      "install.lead": "以下指令使用 main 分支的預覽版。可單次查核、安裝本機網頁版或串接 AI 代理。",
       "install.copy": "複製",
       "install.copied": "已複製",
       "install.uvxTitle": "使用 uv 單次執行",
@@ -444,9 +446,11 @@
       "install.skillMid": " 複製到 ",
       "install.skillOr": " 或 ",
       "install.skillPost": "。",
-      "install.keysTitle": "金鑰為選用項目",
-      "install.keysPre": "所有確定性檢驗無須任何 API 金鑰即可運作。LLM 第二階段可使用 Gemini、Anthropic、OpenAI、OpenRouter 或本機 Ollama，金鑰會從環境變數或 ",
-      "install.keysPost": " 讀取，除了你所選的服務供應商之外，絕不傳送至其他地方。",
+      "install.validation": "200 份合成範例經調整後皆符合預期。真實報告準確率仍待驗證。查看初測和回歸結果。",
+      "install.setup": "Demo 設定及本機額度管理",
+      "install.keysTitle": "離線可初查，AI 雙審須有金鑰",
+      "install.keysPre": "命令列加上 --require-review，未完成雙審就不匯出。本機網頁與 MCP 可設定 HULANSIAO_REQUIRE_REVIEW=1。金鑰由環境變數或 ",
+      "install.keysPost": " 讀取，只會交給你選定的供應商。",
 
       "perf.title": "效能實測",
       "perf.colLabel": "測試項目",
@@ -1256,7 +1260,7 @@
     });
     const notices = Array.isArray(report.notices) ? report.notices : [];
     byId("try-notices").replaceChildren(...notices.map((text) => el("li", null, text)));
-    byId("try-coverage").hidden = notices.length === 0;
+    byId("try-coverage").hidden = !checks.length && !notices.length;
 
     const items = [];
     for (const finding of findings) {
