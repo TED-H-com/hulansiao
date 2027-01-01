@@ -41,3 +41,21 @@ uv run --frozen pytest -q tests/e2e/test_challenge_files.py
 ~~~
 
 原始合成資料 SHA-256 為 `bc8869c63ffbf8a6c500a1580af1bc1424b62633da376706a8f3f793dea7c50a`。合成資料的 `release_criteria_met` 應為 `false`。真實文件請依[離線人工標註流程](REPORT_LABELS.zh-TW.md)另行評測。
+
+## 第二組獨立出題的營運報告
+
+第一組調整完成後，另請未讀過程式、原測試或範例的模型撰寫 [20 份合成營運報告](../tests/fixtures/business_reports.jsonl)。題目包含年度比較、費率、總額、跨頁庫存及資料不足的敘述。以 `bf49411` 先測一次，記錄結果後才開啟題目。20 個目標都能找到原句，10 個明確錯誤只抓到 1 個。這說明「找到一句話」和「查出錯誤」必須分開統計。
+
+| 項目 | 新題首次測量 | 依題目補強後重跑 |
+| --- | ---: | ---: |
+| 同頁算式有誤 | 0 / 5 | 5 / 5 |
+| 跨頁數字矛盾 | 1 / 5 | 5 / 5 |
+| 正確算式明示吻合 | 1 / 5 | 5 / 5 |
+| 資料不足保留待查證 | 5 / 5 | 5 / 5 |
+| 對照文件出現誤報 | 0 / 10 | 0 / 10 |
+
+兩次各有 2 / 2、15 / 15 項判讀可回到原文。修正後另將同一批資料轉為 20 份 PDF 和 20 份 PPTX，40 次測試均符合標註。對新題的效能仍須另外評估。可用以下指令重現目前版本。
+
+~~~sh
+uv run --frozen python scripts/evaluate_claims.py tests/fixtures/business_reports.jsonl
+~~~

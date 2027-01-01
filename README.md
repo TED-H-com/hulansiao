@@ -99,9 +99,10 @@ The steps above install the current preview. The older v0.1.0 tag predates these
   Other opt-in searches can send text to third parties as described below.
 - The [excerpt Demo and local quota console](docs/DEMO.zh-TW.md) use a separate service.
   The public page disables AI requests when no gateway is configured.
-- The tuned rules matched the 200 synthetic development labels, including the same material
-  rendered to 200 PDFs and 200 slide decks. [Measured results](docs/VALIDATION.zh-TW.md)
-  include the much lower first run. Independent real-world accuracy remains unmeasured.
+- On a second set of 20 synthetic reports, the first run caught **1 of 10 errors**.
+  After tuning, 10 of 10 were caught with no alerts on the 10 controls. The earlier 200
+  development examples also pass. [Both sets and the results](docs/VALIDATION.zh-TW.md)
+  cover the same text rendered as slides and PDFs. Real-world accuracy remains unmeasured.
   See [offline labelling and release criteria](docs/REPORT_LABELS.zh-TW.md).
 
 ## What it checks
