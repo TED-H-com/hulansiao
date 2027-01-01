@@ -17,11 +17,11 @@ part, a file and line range, a PDF page, an image region, a workbook cell, a dat
 entry or a URL, always with the quoted text. Each audit ends in a 0–100 **Hulan Score**, a
 self-contained HTML report, JSON, Markdown and a share card.
 
-No API key is needed: the deterministic checks give the full verdict on their own. An optional
-second stage lets a language model you choose (Gemini, Anthropic, OpenAI, OpenRouter or a local
-Ollama) re-read the same material as a skeptical reviewer. Its findings are labelled as model
-output, must quote the audited text verbatim, are capped at confidence 0.6 and can never trigger
-a score floor.
+**Local checks are preliminary.** They work without a key. A completed AI review requires
+a key and two passes by the selected provider. The second pass looks for counterevidence
+without seeing the first answer. Only agreement on the evidence and issue can add a model
+finding. These findings cite the input, have confidence capped at 0.6 and cannot trigger a
+score floor. An unfinished review, a mock or an unkeyed local model stays preliminary.
 
 ![Share card for the fictional pitch-deck fixture](https://ted-h-com.github.io/hulansiao/reports/pitch-deck/hulan-card.png)
 
@@ -30,7 +30,7 @@ a score floor.
 1. **Install** with [uv](https://docs.astral.sh/uv/):
 
    ```sh
-   uv tool install git+https://github.com/TED-H-com/hulansiao@v0.1.0
+   uv tool install git+https://github.com/TED-H-com/hulansiao@main
    ```
 
 2. **Audit** a file, a URL, a DOI, an arXiv id, a repository or pasted text:
@@ -83,6 +83,27 @@ wrote hulansiao-out/hulan-report.md
 wrote hulansiao-out/hulan-card.png
 ```
 
+## Evidence review preview on main
+
+The steps above install the current preview. The older v0.1.0 tag predates these features.
+
+- Run `hulansiao check report.pdf --llm gemini --require-review` with `GEMINI_API_KEY` set.
+  Use `HULANSIAO_REQUIRE_REVIEW=1` to enforce this policy for the CLI, web service and MCP.
+  A failed required review stops before export or history. Check `review_status` in JSON.
+- Check the inventory for unresolved statements, exact passages and readable pages.
+  A pasted post can flag two revenue figures and recompute explicit shares, totals and products.
+  The local web app supports uploads, streaming follow-ups, reading evidence and searching
+  report passages. Scans can be transcribed locally with the OCR extra and reviewed before reuse.
+- Use `--official-data` or `HULANSIAO_OFFICIAL_DATA=1` to compare eligible Taiwan monthly
+  revenue or population statements against fixed public tables. Matching runs locally.
+  Other opt-in searches can send text to third parties as described below.
+- The [excerpt Demo and local quota console](docs/DEMO.zh-TW.md) use a separate service.
+  The public page disables AI requests when no gateway is configured.
+- The tuned rules matched the 200 synthetic development labels, including the same material
+  rendered to 200 PDFs and 200 slide decks. [Measured results](docs/VALIDATION.zh-TW.md)
+  include the much lower first run. Independent real-world accuracy remains unmeasured.
+  See [offline labelling and release criteria](docs/REPORT_LABELS.zh-TW.md).
+
 ## What it checks
 
 | Target | What hulansiao looks for |
@@ -98,7 +119,8 @@ wrote hulansiao-out/hulan-card.png
 - Decks, social posts, news and papers support explicit counts followed by a percentage.
   For example, `12 of 50 participants (60%)` gives 24%. The report quotes the original span
   and shows the calculation. It allows a one percentage point difference, skips ambiguous
-  forms such as weighted estimates and reports up to five distinct discrepancies.
+  forms such as weighted estimates and caps each proportion check at 256 distinct results
+  for presentations and posts or five discrepancies for news and papers.
 - For ordinary 2D bar and column charts in PPTX, a cached value beyond an explicit axis
   bound gets a review notice with the slide, XML part and both XPaths. It adds no score.
 - CI checks distinguish test execution from commands such as `pytest --collect-only`,
@@ -111,7 +133,7 @@ wrote hulansiao-out/hulan-card.png
 `hulansiao serve` or give it to the MCP tool `audit_target`. For files and direct `.pdf` links,
 hulansiao uses the content to choose between deck and paper checks. Check the report notices
 to see which checks ran. PDF findings point to the page and quote the selectable text.
-For image-only scans, run OCR first or export a PDF with selectable text.
+The native OCR extra can recover unverified scan excerpts for manual confirmation.
 
 Findings describe what the evidence shows, in neutral words ("printed numbers skip pages
 16–19", "not corroborated as of 2026-12-30"), and flag the claim for human review. They never
@@ -126,7 +148,7 @@ score = 100 · Σ(wᵢ · cᵢ · fᵢ) / Σ(wᵢ · cᵢ)
 Each finding has an impact weight wᵢ (core thesis 5.0, quantitative metric 3.0, supporting
 detail 1.0, background trivia 0.2), a confidence cᵢ and a verdict factor fᵢ (verified 0,
 unverified boast 0.55, cherry-picked 0.75, internal contradiction or contradicted by a source
-0.9, fabricated or anachronistic 1.0). Verified findings stay in the denominator. The score summarizes
+0.9, fabricated or anachronistic 1.0). Verified arithmetic stays in the denominator. Matching repeated values and reference labels carry no weight. The score summarizes
 the findings that were recorded. It does not measure the fraction of the document checked
 or the probability that a claim is false. See the report stages for coverage.
 

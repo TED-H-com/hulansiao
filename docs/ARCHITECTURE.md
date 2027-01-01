@@ -71,11 +71,15 @@ flowchart LR
    token, a progress sink and the injected ports (fetcher, LLM, OCR, frame extractor,
    repository cloner, page capturer). An engine returns deterministic findings and the
    material a second stage may read.
-3. **Second stage (optional).** With a language model configured, `engines.adversarial`
+3. **Review stage.** With a language model configured, `engines.adversarial`
    re-reads that material in the voice of the engine's persona (a VC analyst for decks, a peer
    reviewer for papers, a code auditor for repositories, an investigative journalist for news,
    a social-media skeptic for guru posts). Its findings must quote the material verbatim, are
    `Basis.PROBABILISTIC`, are capped at confidence 0.6, and can never confirm a veto floor.
+   A separate challenge pass looks for rebuttals without the first answer. Both passes must
+   finish on an authenticated provider for a completed review. The same quotation and verdict
+   must survive both passes to add a probabilistic finding. Incomplete source extraction,
+   malformed replies and mock responses cannot qualify.
 4. **Assemble.** `core.assemble` scores, ranks and labels the findings and stamps the report
    with the version, the engine, the audit date and the timings.
 5. **Render and keep.** The report is written as self-contained HTML, Markdown, JSON and a PNG
@@ -83,7 +87,8 @@ flowchart LR
 
 A per-audit time limit (`HULANSIAO_AUDIT_TIMEOUT`, `check --timeout`) bounds the whole run;
 the LLM stage only gets what is left after the deterministic stage, and a deadline during it
-keeps the deterministic report.
+keeps the preliminary report unless required review is enabled. In that case the service
+fails before export and persistence.
 
 ## Evidence model
 
@@ -117,8 +122,8 @@ score = 100 · Σ(wᵢ · cᵢ · fᵢ) / Σ(wᵢ · cᵢ)
 | cᵢ | confidence of the finding | 0–1 |
 | fᵢ | verdict factor | verified 0.0, unverified boast 0.55, cherry-picked 0.75, internal contradiction 0.9, contradicted by source 0.9, fabricated or anachronism 1.0 |
 
-Verified claims stay in the denominator, so a document full of checked, true numbers scores
-low, and a core claim weighs 25 times a piece of trivia. Veto floors then lift the score when
+Verified arithmetic stays in the denominator. Repeated values, citation labels and
+external inventory sources are unscored. A core claim weighs 25 times a piece of trivia. Veto floors then lift the score when
 proof is confirmed (non-probabilistic basis, confidence at least 0.9):
 
 - any confirmed fabrication or anachronism: score at least 70;
@@ -202,6 +207,11 @@ news, and for decks, papers and posts only with `HULANSIAO_FACTCHECK_REPORTS=1`.
 The latter path adds stages and notices while preserving deterministic scores.
 Conflicting news ratings, indexed Google reviews and vTaiwan suggestions remain unscored.
 Google, Cofacts and vTaiwan use the single-attempt fetcher without redirects or caching.
+
+The local inventory retains up to 256 candidate statements, with direct evidence and optional
+provider links. The official-data option downloads fixed TWSE and MOI tables for local joins.
+The [separate Demo](DEMO.zh-TW.md) accepts only an excerpt and uses a fixed lightweight model.
+Its loopback-only operator console uses a separate credential and a shared SQLite quota store.
 
 ## Storage and configuration
 
