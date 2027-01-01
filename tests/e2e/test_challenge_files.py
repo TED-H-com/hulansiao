@@ -93,3 +93,24 @@ def test_each_development_document_in_pptx_and_pdf() -> None:
             page.set_content(f'<html lang="zh-Hant"><style>{_STYLE}</style>{sections}</html>')
             _assert_file(page.pdf(prefer_css_page_size=True), "pdf", doc)
         browser.close()
+
+
+@pytest.mark.browser
+def test_pdf_with_running_headers_and_a_wrapped_result() -> None:
+    """Do not let page furniture displace a period or sever a printed equation."""
+    corpus = Path(__file__).parents[1] / "fixtures" / "business_reports.jsonl"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(locale="zh-TW")
+        for row in corpus.read_bytes().splitlines():
+            doc: generate_challenge.Document = json.loads(row)
+            sections = []
+            for n, text in enumerate(doc["pages"], 1):
+                body = html.escape(text).replace("combined total of ", "combined total\nof ")
+                sections.append(
+                    f"<section>Operating results<p>{body}</p>Printed copy · Page {n}</section>"
+                )
+            markup = "".join(sections)
+            page.set_content(f'<html lang="zh-Hant"><style>{_STYLE}</style>{markup}</html>')
+            _assert_file(page.pdf(prefer_css_page_size=True), "pdf", doc)
+        browser.close()
