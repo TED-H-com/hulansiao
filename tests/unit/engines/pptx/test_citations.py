@@ -123,3 +123,38 @@ def test_report_cap_prioritizes_unresolved_label(tmp_path: Path) -> None:
     assert problem.trace["label"] == 120
     assert len(result.verifications) == CITATION_LIMIT - 1
     assert any("distinct labels" in n for n in result.notices)
+
+
+def test_formatting_variations_do_not_create_duplicate_sources(tmp_path: Path) -> None:
+    result = _audit(
+        tmp_path,
+        "報告內容[1]。",
+        ("參考資料", "[1] 星橋研究室，年度研究報告", "【１】 星 橋 研究室, 年度研究報告"),
+    )
+    assert not result.findings
+    (check,) = result.verifications
+    assert check.trace["label"] == 1
+
+
+def test_flattened_reference_lines_do_not_create_false_gaps(tmp_path: Path) -> None:
+    result = _audit(
+        tmp_path,
+        "報告內容[3]。",
+        ("參考資料", "[1] 星橋研究室，年度研究報告", "[2] 石井研究所財務資料 [3] 暖江年報"),
+    )
+    assert not (*result.findings, *result.verifications)
+
+
+def test_one_missing_range_is_not_many_separate_accusations(tmp_path: Path) -> None:
+    result = _audit(tmp_path, "請參閱年度工作紀錄[3-20]。")
+    (issue,) = result.findings
+    assert issue.trace["labels"] == list(range(3, 21))
+    assert issue.trace["status"] == "missing"
+
+
+@pytest.mark.parametrize(
+    "claim", ["樣本數範圍為[3-40]。", "總數落在[4-15]人。", "95% CI = [3-40].", "請檢查矩陣[5]。"]
+)
+def test_bracketed_ranges_and_indices_are_not_missing_sources(tmp_path: Path, claim: str) -> None:
+    result = _audit(tmp_path, claim)
+    assert not (*result.findings, *result.verifications)

@@ -26,7 +26,8 @@ _ENTRY = re.compile(
     r"(?:\[(?P<bracket>[1-9][0-9]{0,2})\]|(?P<plain>[1-9][0-9]{0,2})[.、])\s*(?P<name>.+)"
 )
 _OTHER = re.compile(
-    r"(?:\[|表|圖|章節|附錄|範圍|區間|區段|序號|索引|陣列|(?:table|fig(?:ure)?|appendix|ci|range|array|index)\.?)\s*$",
+    r"(?:\[|表|圖|章節|附錄|範圍|區間|區段|序號|索引|陣列|矩陣|公式|步驟|頁碼|題號|"
+    r"(?:table|fig(?:ure)?|appendix|ci|range|array|index)\.?)\s*(?:[:=]|of|is|為|为)?\s*$",
     re.IGNORECASE,
 )
 _BRACKETS = str.maketrans("【】", "[]")
@@ -48,7 +49,7 @@ def _labels(text: str) -> set[int]:
         before = text[: match.start()].strip()
         if len(before) < 2 or not any(ch.isalpha() for ch in before) or _OTHER.search(before):
             continue
-        if re.match(r"\s*(?:\(|%|[a-zA-Z0-9])", text[match.end() :]):
+        if re.match(r"\s*(?:\(|%|[a-zA-Z0-9人件天歲公斤元])", text[match.end() :]):
             continue
         labels.update(n for n in values if n <= _MAX_ENTRIES)
     return labels
@@ -58,6 +59,7 @@ def citation_findings(deck: Deck) -> list[Finding]:
     heading = False
     citations: dict[int, SlideAnchor] = {}
     entries: dict[int, SlideAnchor] = {}
+    names: dict[int, str] = {}
     collisions: dict[int, SlideAnchor] = {}
     styles: set[str] = set()
     complete = not deck.problems
@@ -101,13 +103,20 @@ def citation_findings(deck: Deck) -> list[Finding]:
                 ):
                     complete = False
                     continue
+                # A PDF can flatten several entries into one line. Their
+                # boundaries are uncertain, so do not infer a missing label.
+                if re.search(r"\[[1-9][0-9]{0,2}\]|\s[1-9][0-9]{0,2}(?:\.\s|、)", match["name"]):
+                    complete = False
+                    continue
                 label = int(match["bracket"] or match["plain"])
                 if label > _MAX_ENTRIES:
                     return []
                 styles.add("bracket" if match["bracket"] else "plain")
                 anchor = _location(slide, p)
-                first = entries.setdefault(label, anchor)
-                if first.quote.strip() != p.text.strip():
+                entries.setdefault(label, anchor)
+                name = re.sub(r"\s*([,:。.;、])\s*", r"\1", " ".join(match["name"].split()))
+                name = re.sub(r"(?<=[\u3400-\u9fff]) (?=[\u3400-\u9fff])", "", name)
+                if names.setdefault(label, name) != name:
                     collisions.setdefault(label, anchor)
     if not heading or not entries or len(styles) != 1:
         return []
@@ -118,20 +127,35 @@ def citation_findings(deck: Deck) -> list[Finding]:
         findings.append(_link(label, entries[label], other, "duplicate"))
         if len(findings) == CITATION_LIMIT:
             return findings
-    # Keep unresolved labels ahead of matches when a long list hits the cap.
-    for label, claim in sorted(citations.items(), key=lambda item: item[0] in entries):
-        if label in collisions:
-            continue
-        if label in entries:
+    # One unresolvable range is one gap, even when it spans many labels.
+    # Report gaps before matches so a long bibliography cannot hide one.
+    if complete and not collisions:
+        missing: dict[SlideAnchor, list[int]] = {}
+        for label, claim in citations.items():
+            if label not in entries:
+                missing.setdefault(claim, []).append(label)
+        for claim, labels in missing.items():
+            findings.append(
+                _link(labels[0], claim, entries[max(entries)], "missing", extra=labels[1:])
+            )
+            if len(findings) == CITATION_LIMIT:
+                return findings
+    for label, claim in citations.items():
+        if label in entries and label not in collisions:
             findings.append(_link(label, claim, entries[label], "linked"))
-        elif complete and not collisions:
-            findings.append(_link(label, claim, entries[max(entries)], "missing"))
         if len(findings) == CITATION_LIMIT:
             break
     return findings
 
 
-def _link(label: int, first: SlideAnchor, second: SlideAnchor, status: str) -> Finding:
+def _link(
+    label: int,
+    first: SlideAnchor,
+    second: SlideAnchor,
+    status: str,
+    *,
+    extra: list[int] | None = None,
+) -> Finding:
     if status == "duplicate":
         title = f"Reference [{label}] identifies two different entries"
         detail = "Check which entry a reader should use for this label."
@@ -139,7 +163,11 @@ def _link(label: int, first: SlideAnchor, second: SlideAnchor, status: str) -> F
         title = f"Citation [{label}] has a matching reference label"
         detail = "Only the label was matched. The cited source and its contents were not verified."
     else:
-        title = f"Citation [{label}] has no matching entry in the numbered list"
+        title = (
+            f"Citation [{label}] and {len(extra)} other labels have no matching entries"
+            if extra
+            else f"Citation [{label}] has no matching entry in the numbered list"
+        )
         detail = "Check the numbering against the final listed source and supply the missing entry."
     return make_finding(
         engine=EngineId.PPTX,
@@ -153,6 +181,11 @@ def _link(label: int, first: SlideAnchor, second: SlideAnchor, status: str) -> F
         explanation=f"{title}. {detail}",
         evidence=[first, second],
         claim_anchors=[first],
-        trace={"operation": "citation_label", "label": label, "status": status},
+        trace={
+            "operation": "citation_label",
+            "label": label,
+            "status": status,
+            "labels": [label, *(extra or ())],
+        },
         key=f"{status}|{label}",
     )
