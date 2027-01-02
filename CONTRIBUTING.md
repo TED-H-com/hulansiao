@@ -87,3 +87,23 @@ quote is still there; run it when you add or change an entry.
 Security problems go through private reporting, see [SECURITY.md](SECURITY.md).
 
 By contributing you agree that your contribution is licensed under the [MIT License](LICENSE).
+
+## Publish a release
+
+A push to `main` deploys Pages. To publish a versioned CLI and downloadable packages,
+prepare a release commit and tag the same revision.
+
+1. Update `pyproject.toml`, `src/hulansiao/__init__.py` and the default ref in
+   `scripts/install.sh`. Run `uv lock`. Pin the install examples and release links in
+   both READMEs, the agent skill and Pages to the new tag.
+2. Move changes from Unreleased to a dated section in `CHANGELOG.md` and update the
+   comparison links. Run `scripts/check.sh`. The release tests check package metadata,
+   the lockfile, the tag in CI, install commands and the changelog.
+3. On the tested commit, create an annotated tag named `v` followed by the package version.
+   Push the commit and tag together. Check the CI runs for both refs and the Pages deployment.
+4. Download the tag run's `dist` artifact into an empty directory. Check the wheel and source
+   archive versions, install the wheel in isolation and run the sample deck. Generate
+   `SHA256SUMS` with `sha256sum *.whl *.tar.gz > SHA256SUMS` in that directory.
+5. Publish a GitHub Release for the existing tag with the two packages, checksums, install
+   instructions, highlights and known limits. Verify the latest release, both published
+   checksums, the tagged install command and the version in Pages' `try.json`.
