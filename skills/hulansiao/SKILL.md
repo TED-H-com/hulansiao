@@ -1,31 +1,42 @@
 ---
 name: hulansiao
-description: Audit a pitch deck (.pptx or PDF), guru or social post, code repository, paper (PDF, DOI, arXiv id) or news article for hype and unsupported claims with hulansiao, then report evidence-anchored findings in neutral wording. Use when the user asks whether a deck, post, README, paper or article is credible, inflated, cherry-picked or self-contradictory.
+description: Audit a pitch deck (PPTX or PDF), document (DOCX, XLSX), social post, screenshot, text export, code repository, paper (PDF, DOI, arXiv id) or news article for hype and unsupported claims with hulansiao. Use when the user asks whether figures agree, a source supports a claim, or a presentation, post, README, paper or article is credible. Report findings with evidence and neutral wording.
 ---
 
 # hulansiao: evidence-grounded hype audits
 
-hulansiao (唬爛洨) runs deterministic forensic checks on a target and returns a 0–100 Hulan
-Score plus findings. Every finding names where its evidence is (slide and XML part, file and
-line range, PDF page, image box, URL or registry entry) and quotes the audited text.
+hulansiao (唬爛洨) runs deterministic checks first. It gives a 0–100 Hulan Score when the
+evidence is sufficient. Every finding points back to its evidence, such as a slide, file and
+line range, PDF page, paragraph, spreadsheet cell, image region, URL or registry entry.
 
 ## Run an audit
 
-One-off, without installing (needs [uv](https://docs.astral.sh/uv/)):
+For a one-off check of a local file with [uv](https://docs.astral.sh/uv/), run
 
 ```bash
-uvx --from git+https://github.com/TED-H-com/hulansiao hulansiao check <target> -f json,md -o hulansiao-out
+uvx --from git+https://github.com/TED-H-com/hulansiao@v0.2.0 hulansiao check deck.pptx --offline --llm none -f json,md -o hulansiao-out
 ```
 
-With hulansiao installed, the command is `hulansiao check <target> -f json,md -o hulansiao-out`.
+The first `uvx` run downloads the tool and dependencies. With hulansiao already installed,
+use `hulansiao check TARGET -f json,md -o hulansiao-out`. For private material, use a local
+file with `--offline --llm none --no-history` and keep the generated files private.
 
-- `<target>` is a local file or directory, a URL, a DOI, an arXiv id, or the pasted text of a
-  post (quote it).
+- Replace `TARGET` with a local file or directory, a URL, a DOI, an arXiv id, or the quoted
+  text of a post (at least 12 characters).
+- TXT, Markdown, CSV and TSV use the post checks. DOCX checks cover body paragraphs
+  and tables. XLSX checks read stored values on visible sheets, including potentially stale
+  formula results. Cite the paragraph or cell. Check drawings and formulas separately.
+  Convert legacy PPT, DOC and XLS files to PPTX, DOCX and XLSX first.
 - For a PDF file or direct `.pdf` link, check the selected engine and the report notices.
-  hulansiao chooses deck or paper checks from the content. A PDF deck provides only
-  selectable text. Cite the PDF page and quote. For image-only scans, request a searchable
-  PDF or run OCR locally. Use the original `.pptx` to check speaker notes, hidden slides,
-  cropped pictures and embedded workbooks.
+  The default `--pdf-mode auto` uses the content. Choose `--pdf-mode report` for a
+  business report or deck, or `--pdf-mode paper` for scholarly checks. Cite the PDF page
+  and quote. The local `ocr` extra can transcribe excerpts from up to six candidate PDF
+  pages for manual review. Check them against the scan before reuse. Use the original
+  `.pptx` for speaker notes, hidden slides, cropped pictures and embedded workbooks.
+- `--official-data` compares eligible dated claims against public Taiwanese datasets
+  locally after downloading the tables. With permission, `HULANSIAO_FACTCHECK_REPORTS=1`
+  enables separate external lookups for decks, papers and posts. These can send excerpts
+  or keywords to configured providers. External leads in the claim inventory are unscored.
 - `-f/--format` takes any of `html,json,md,png` (default: all four). `-o/--out` is the output
   directory (default `hulansiao-out`). `--card portrait` renders a portrait share card.
   `--timeout SECONDS` stops a long audit (default 600; `0` for no limit). `--offline` makes
@@ -37,7 +48,7 @@ With hulansiao installed, the command is `hulansiao check <target> -f json,md -o
   human-readable version. `hulan-report.html` is self-contained; `hulan-card.png` is a share card.
 - Exit codes: `0` audited (whatever the score), `2` bad input, `3` configuration error,
   `4` network error, `5` timeout, `6` missing optional dependency, `130` cancelled.
-- Every finished report is saved to the local audit history (unless `--no-history`).
+- By default the tool saves finished reports to local history when the store is available.
   `hulansiao history list` shows saved reports newest first (`--query TEXT` filters by target,
   title, report id or SHA-256 prefix; `--json` for machine-readable output);
   `hulansiao history show <id> -f md -o DIR` writes a saved report's files again without
@@ -48,11 +59,15 @@ With hulansiao installed, the command is `hulansiao check <target> -f json,md -o
   is broken; `--json` gives the same as JSON.
 - API keys and settings come from environment variables or `~/.config/hulansiao/.env`
   (see `.env.example`); `--env-file PATH` picks another file. Never put keys on the command line.
-- The adversarial LLM review is opt-in. `HULANSIAO_LLM` selects its provider; for one run of
+- The optional AI review sends extracted material to the chosen provider. Confirm permission
+  before enabling it. `HULANSIAO_LLM` selects the provider. For one run of
   `check`, `serve` or `mcp`, `--llm PROVIDER` overrides it (`gemini`, `anthropic`, `openai`,
   `openrouter`, `ollama`, or `none` to turn the review off) and `--model MODEL` replaces the
-  selected provider's model. The provider's key is still read from the environment or the
-  `.env` file; a missing key stops the run with exit code `3` and names the variable.
+  selected provider's model. A missing required key stops the run with exit code `3`.
+- Add `--require-review` to `check` or set `HULANSIAO_REQUIRE_REVIEW=1` for the CLI, web
+  app or MCP to require two complete passes with a keyed provider. If either pass fails,
+  strict mode withholds the report and history entry. A mock or unkeyed provider cannot
+  satisfy this requirement. An offline run requires preliminary checks to be allowed.
 - `hulansiao mock-upstream` serves keyless stand-ins for the LLM providers, scholarly
   indexes and fact-check services for offline demos and tests. It listens on `127.0.0.1` port
   8791 (`--port 0` picks a free port; `--host` accepts loopback addresses only) and prints the
@@ -62,15 +77,24 @@ With hulansiao installed, the command is `hulansiao check <target> -f json,md -o
 
 ## Use it as an MCP server
 
-`hulansiao mcp` serves four tools over stdio: `audit_target` (any target, optional `out_dir`
-for the report files), `diff_pptx_forensics` (.pptx or PDF decks), `verify_citations` (papers only)
-and `trace_repo_claims` (repositories only). Relative paths resolve against the server's
-working directory, so prefer absolute paths.
+`hulansiao mcp` serves four tools over stdio. Use absolute paths because relative paths
+resolve against the server's working directory.
+
+- `audit_target` accepts any supported `target`. It defaults to `pdf_mode="auto"`.
+  For a PDF file or direct PDF link, use `"report"` or `"paper"` to override detection.
+  Supply `out_dir` to write all four report formats.
+- `diff_pptx_forensics` checks a PPTX or PDF deck supplied as `path`.
+- `verify_citations` checks a paper supplied as `target`.
+- `trace_repo_claims` checks a repository supplied as `target`.
+
+Each summary includes up to 25 findings, 25 verifications and 25
+inventory entries. Check `omitted_findings`, `omitted_verifications`, `inventory.omitted`
+and `inventory.truncated` before describing coverage.
 
 Claude Code:
 
 ```bash
-claude mcp add hulansiao -- uvx --from git+https://github.com/TED-H-com/hulansiao hulansiao mcp
+claude mcp add hulansiao -- uvx --from git+https://github.com/TED-H-com/hulansiao@v0.2.0 hulansiao mcp
 ```
 
 Codex (`~/.codex/config.toml`):
@@ -78,7 +102,7 @@ Codex (`~/.codex/config.toml`):
 ```toml
 [mcp_servers.hulansiao]
 command = "uvx"
-args = ["--from", "git+https://github.com/TED-H-com/hulansiao", "hulansiao", "mcp"]
+args = ["--from", "git+https://github.com/TED-H-com/hulansiao@v0.2.0", "hulansiao", "mcp"]
 ```
 
 To install this skill, copy the `skills/hulansiao` folder to `~/.claude/skills/` (Claude
@@ -94,9 +118,14 @@ Code) or `~/.codex/skills/` (Codex).
 | 60–79 | Hype 過度炒作 |
 | 80–100 | Pure hulansiao 純唬爛 |
 
-`INSUFFICIENT` means the findings carry too little weight to give a score (impact weight ×
-confidence sums to less than 0.5), for example when nothing in a deck was flagged; say so
-instead of quoting a number.
+Read `score.band` in the JSON report or `band` in the MCP summary first. If it is
+`INSUFFICIENT`, report insufficient evidence and omit the numeric score. For example,
+verified arithmetic alone may justify a zero, while an empty set of checks cannot.
+
+Include `review_status`. `PRELIMINARY` means the full keyed review did not complete.
+`DOUBLE_REVIEWED` records two completed keyed passes. Only matching verdicts with the
+same validated evidence can contribute model findings to the score. Their confidence is
+capped at 0.6. Check `notices` for disagreements and `inventory` for unresolved claims.
 
 Each finding has:
 

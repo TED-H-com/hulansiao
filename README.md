@@ -3,7 +3,9 @@
 **The open-source bullshit, hype and forensics auditor for pitch decks, guru posts, code
 repositories, papers and news articles. It accuses only with evidence.**
 
-English · [繁體中文](README.zh-TW.md) · [Website and in-browser demo](https://ted-h-com.github.io/hulansiao/)
+English · [繁體中文](README.zh-TW.md) · [Website and in-browser demo](https://ted-h-com.github.io/hulansiao/?lang=en#try)
+
+**[Release v0.2.0](https://github.com/TED-H-com/hulansiao/releases/tag/v0.2.0)** · [Changelog](CHANGELOG.md)
 
 [![CI](https://github.com/TED-H-com/hulansiao/actions/workflows/ci.yml/badge.svg)](https://github.com/TED-H-com/hulansiao/actions/workflows/ci.yml)
 [![Pages](https://github.com/TED-H-com/hulansiao/actions/workflows/pages.yml/badge.svg)](https://ted-h-com.github.io/hulansiao/)
@@ -14,26 +16,30 @@ English · [繁體中文](README.zh-TW.md) · [Website and in-browser demo](http
 the way a skeptical analyst would. It parses the file itself, redoes the arithmetic, checks
 the dates and the citations, and records exactly where each problem is: a slide and its XML
 part, a file and line range, a PDF page, an image region, a workbook cell, a dated registry
-entry or a URL, always with the quoted text. Each audit ends in a 0–100 **Hulan Score**, a
-self-contained HTML report, JSON, Markdown and a share card.
+entry or a URL. With enough checkable evidence, you get a 0–100 **Hulan Score**.
+Otherwise the report says **Insufficient evidence**. The CLI writes a self-contained HTML
+report, JSON, Markdown and a share card.
 
 **Local checks are preliminary.** They work without a key. A completed AI review requires
 a key and two passes by the selected provider. The second pass looks for counterevidence
 without seeing the first answer. Only agreement on the evidence and issue can add a model
-finding. These findings cite the input, have confidence capped at 0.6 and cannot trigger a
-score floor. An unfinished review, a mock or an unkeyed local model stays preliminary.
+finding. These findings cite the input and can affect the local score, with confidence
+capped at 0.6. They cannot trigger a score floor. An unfinished review, a mock or an
+unkeyed local model stays preliminary.
 
 ![Share card for the fictional pitch-deck fixture](https://ted-h-com.github.io/hulansiao/reports/pitch-deck/hulan-card.png)
 
 ## Quickstart
 
-1. **Install** with [uv](https://docs.astral.sh/uv/):
+1. **Install** with [uv](https://docs.astral.sh/uv/) and check the installed version.
 
    ```sh
-   uv tool install git+https://github.com/TED-H-com/hulansiao@main
+   uv tool install git+https://github.com/TED-H-com/hulansiao@v0.2.0
+   hulansiao --version
    ```
 
-2. **Audit** a file, a URL, a DOI, an arXiv id, a repository or pasted text:
+2. **Audit** a file, a URL, a DOI, an arXiv id, a repository or pasted text. To follow this
+   example, save the [fictional pitch deck](tests/fixtures/fixture_pitch_deck_forensics.pptx) as `deck.pptx`.
 
    ```sh
    hulansiao check deck.pptx
@@ -42,16 +48,18 @@ score floor. An unfinished review, a mock or an unkeyed local model stays prelim
 3. **Read** `hulansiao-out/hulan-report.html` (next to it: `.json`, `.md` and `hulan-card.png`),
    or start the web app with `hulansiao serve` and open <http://127.0.0.1:8790>.
 
-To try it without installing: `uvx --from git+https://github.com/TED-H-com/hulansiao hulansiao check deck.pptx`.
+For a single run, use `uvx --from git+https://github.com/TED-H-com/hulansiao@v0.2.0 hulansiao check deck.pptx`.
 
-On the fictional pitch deck in `tests/fixtures` (`fixture_pitch_deck_forensics.pptx`, copied
-to `deck.pptx`), with no model configured, it prints this; progress lines go to standard
-error:
+The offline check of the fictional pitch deck found eight issues and read all 18 slides.
+This excerpt omits the list of open statements. [Open the full report](https://ted-h-com.github.io/hulansiao/reports/pitch-deck/hulan-report.html).
 
 ```text
 $ hulansiao check deck.pptx
 霧角烘焙 A 輪募資簡報
 Hulan Score 80/100 · Pure hulansiao (純唬爛) · 8 findings
+初查 · Preliminary
+查核清單 · Candidate statements 25 · 待複核或查證 / open 23 · 可讀頁面 / readable pages 18/18
+…
 ┏━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ Severity ┃ Finding                                 ┃ Where                                   ┃
 ┡━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
@@ -83,9 +91,9 @@ wrote hulansiao-out/hulan-report.md
 wrote hulansiao-out/hulan-card.png
 ```
 
-## Evidence review preview on main
+## Evidence review
 
-The steps above install the current preview. The older v0.1.0 tag predates these features.
+Start with the local checks. For an AI review, choose a provider and configure its key.
 
 - Run `hulansiao check report.pdf --llm gemini --require-review` with `GEMINI_API_KEY` set.
   Use `HULANSIAO_REQUIRE_REVIEW=1` to enforce this policy for the CLI, web service and MCP.
@@ -138,7 +146,7 @@ between report and paper checks. Read the scope notice to see which checks ran. 
 operations report, use `hulansiao check report.pdf --pdf-mode report` to check numbers across
 pages. Use `--pdf-mode paper` for citations. The local web app offers the same choice per file.
 The REST form and MCP tool `audit_target` accept `pdf_mode` (`auto`, `report`, or `paper`).
-The browser preview on GitHub Pages always checks reports. PDF findings quote the page text.
+GitHub Pages always checks PDFs as reports. PDF findings quote the page text.
 The native OCR extra can recover unverified scan excerpts for manual confirmation.
 
 Findings describe what the evidence shows, in neutral words ("printed numbers skip pages
@@ -192,19 +200,19 @@ JSON keeps the numeric fields for compatibility. Check `score.band` before using
   `trace_repo_claims`.
 
   ```sh
-  claude mcp add hulansiao -- uvx --from git+https://github.com/TED-H-com/hulansiao hulansiao mcp
+  claude mcp add hulansiao -- uvx --from git+https://github.com/TED-H-com/hulansiao@v0.2.0 hulansiao mcp
   ```
 
   ```toml
   # ~/.codex/config.toml
   [mcp_servers.hulansiao]
   command = "uvx"
-  args = ["--from", "git+https://github.com/TED-H-com/hulansiao", "hulansiao", "mcp"]
+  args = ["--from", "git+https://github.com/TED-H-com/hulansiao@v0.2.0", "hulansiao", "mcp"]
   ```
 
   The agent skill in [`skills/hulansiao`](skills/hulansiao/SKILL.md) teaches an agent to run
   audits and report findings responsibly.
-- **In your browser.** [Drop a file or paste text or a screenshot](https://ted-h-com.github.io/hulansiao/#try).
+- **In your browser.** [Drop a file or paste text or a screenshot](https://ted-h-com.github.io/hulansiao/?lang=en#try).
   Local checks run in this tab. Selecting an excerpt lets you edit it before sending it
   for a separate keyword search or AI review.
 - **Container.** `docker build -t hulansiao .` then
@@ -219,7 +227,7 @@ JSON keeps the numeric fields for compatibility. Check `score.band` before using
 | --- | --- | --- |
 | PPTX, PDF | Presentation checks for PPTX and report checks for selectable PDF text. Use the local app for scanned PDFs and paper citations. | 50 MiB |
 | DOCX, XLSX | Word body paragraphs and tables, or stored cell values from visible sheets. Findings include paragraph or cell references. Cached values can be stale. Hidden rows or columns may appear. No formula execution, charts or macros. | 50 MiB file, 1 MiB extracted text |
-| Pasted text, TXT, MD, Markdown, CSV, TSV | Post checks on the original text. Delimiters and Markdown are read literally. Supports UTF-8, UTF-16 with BOM and round-trippable Big5 Chinese. | 1 MiB |
+| Pasted text, TXT, MD, Markdown, CSV, TSV | Post checks on the original text. Markdown stays as plain text. CSV and TSV metric comparisons respect quoted records and preserve source positions. Supports UTF-8, UTF-16 with BOM and round-trippable Big5 Chinese. | 1 MiB |
 | JPG, JPEG, PNG, WebP, pasted screenshot | Local Traditional Chinese and English OCR. Compare against the image and correct the text before confirming. The report covers the confirmed text. | 15 MiB, 16 megapixels, 8,192 pixels per side |
 
 The CLI and local web app use the same document extractor and post checks.
@@ -238,11 +246,11 @@ The hosted **AI Demo** sends only the excerpt you explicitly submit (4–1,000 c
 Two passes use the same Gemini Flash-Lite model. In one live test, both passes flagged
 the same revenue discrepancy. The current service allows up to three checks per visitor
 and 24 total per UTC day. The key stays on the server. Local checks work independently
-of the AI service and its quota.
+of the AI service and its quota. The Demo leaves the score and report downloads unchanged.
 
 ## Following up on an unscored report
 
-[Open the browser checker](https://ted-h-com.github.io/hulansiao/#try). The deck rules
+[Open the browser checker](https://ted-h-com.github.io/hulansiao/?lang=en#try). The deck rules
 recalculate explicit proportions and changes. For example, a rise from 100 to 120 is 20%.
 Insufficient evidence means the score has too little support. Claims remain open for review.
 PDFs need selectable text.
@@ -256,11 +264,11 @@ opens a blank form. Searches leave the local score and report downloads unchange
 ### Optional lookups in the local service
 
 Configured sources apply to news by default. To let them process selected passages from
-decks, papers and posts, enable `HULANSIAO_FACTCHECK_REPORTS=1`. The following example uses
-the current source checkout and assumes other providers are unset.
+decks, papers and posts, enable `HULANSIAO_FACTCHECK_REPORTS=1`. This example assumes
+you installed the CLI above and left other providers unset.
 
 ```sh
-HULANSIAO_OFFLINE=0 HULANSIAO_FACTCHECK_REPORTS=1 HULANSIAO_FACTCHECK_SITES=tfc uv run --frozen hulansiao check report.pdf
+HULANSIAO_OFFLINE=0 HULANSIAO_FACTCHECK_REPORTS=1 HULANSIAO_FACTCHECK_SITES=tfc hulansiao check report.pdf
 ```
 
 The service selects up to three passages, skipping notes, hidden slides, comments and
@@ -336,28 +344,26 @@ audits. The deck engine, the core and the report renderers stay importable in Py
 
 ## Performance
 
-Measured with `scripts/bench.py` on 2026-12-30 on a shared Linux x86_64 machine (56 CPUs,
-Python 3.12.13) whose 1-minute load average was 85–97 during the run, so other work competed
-for the CPUs. The inputs are the five fictional demo fixtures; `ozzlewick` is the vaporware
-fixture built as a git repository by `tests/hulansiao_testkit/repos.py`. Lookups are skipped
-(offline) and the LLM stage is off, so these numbers cover the deterministic engines alone.
-Each row is the median and range of 10 timed runs after 2 untimed warm-up runs.
+Measured with `scripts/bench.py` on 2027-01-02 UTC at [a9f5432](https://github.com/TED-H-com/hulansiao/commit/a9f5432)
+on Linux x86_64 with Python 3.12.13 and 56 CPUs. The inputs are the five fictional demos,
+including the `ozzlewick` repository built by `tests/hulansiao_testkit/repos.py`.
+Lookups and AI review were off. Each row shows 10 timed runs after two warm-up runs.
 
 | Measurement | Runs | Median | Range |
 |---|---:|---:|---:|
-| Audit fixture_pitch_deck_forensics.pptx in-process (warm) | 10 | 83.7 ms | 64.0–131.9 ms |
-| Audit guru_25d_office in-process (warm) | 10 | 459.0 ms | 415.1–753.6 ms |
-| Audit ozzlewick in-process (warm) | 10 | 77.9 ms | 61.0–166.9 ms |
-| Audit paper.pdf in-process (warm) | 10 | 13.5 ms | 10.9–86.3 ms |
-| Audit article.html in-process (warm) | 10 | 18.3 ms | 15.8–19.1 ms |
-| Render the HTML and Markdown reports | 10 | 2.4 ms | 2.2–3.9 ms |
-| Render the PNG share card (1200×630) | 10 | 248.9 ms | 242.1–271.3 ms |
-| CLI start-up: hulansiao --version (new process) | 10 | 813.2 ms | 705.6–1051.1 ms |
-| CLI: hulansiao check fixture_pitch_deck_forensics.pptx -f json (new process) | 10 | 1451.8 ms | 1364.6–1523.0 ms |
-| CLI: hulansiao check guru_25d_office -f json (new process) | 10 | 1672.9 ms | 1557.9–2225.6 ms |
-| CLI: hulansiao check ozzlewick -f json (new process) | 10 | 1444.3 ms | 1199.6–2031.9 ms |
-| CLI: hulansiao check paper.pdf -f json (new process) | 10 | 1270.4 ms | 1178.6–1488.5 ms |
-| CLI: hulansiao check article.html -f json (new process) | 10 | 1127.2 ms | 991.5–1435.0 ms |
+| Audit fixture_pitch_deck_forensics.pptx in-process (warm) | 10 | 43.4 ms | 42.5–45.5 ms |
+| Audit guru_25d_office in-process (warm) | 10 | 246.4 ms | 242.0–252.1 ms |
+| Audit ozzlewick in-process (warm) | 10 | 34.9 ms | 26.5–71.6 ms |
+| Audit paper.pdf in-process (warm) | 10 | 6.1 ms | 5.9–6.6 ms |
+| Audit article.html in-process (warm) | 10 | 8.4 ms | 8.3–8.6 ms |
+| Render the HTML and Markdown reports | 10 | 1.4 ms | 1.4–1.5 ms |
+| Render the PNG share card (1200×630) | 10 | 164.0 ms | 157.8–170.9 ms |
+| CLI start-up: hulansiao --version (new process) | 10 | 368.1 ms | 362.8–388.7 ms |
+| CLI: hulansiao check fixture_pitch_deck_forensics.pptx -f json (new process) | 10 | 774.9 ms | 764.2–790.2 ms |
+| CLI: hulansiao check guru_25d_office -f json (new process) | 10 | 1158.4 ms | 1141.2–1169.8 ms |
+| CLI: hulansiao check ozzlewick -f json (new process) | 10 | 529.6 ms | 520.1–549.2 ms |
+| CLI: hulansiao check paper.pdf -f json (new process) | 10 | 789.9 ms | 777.7–802.6 ms |
+| CLI: hulansiao check article.html -f json (new process) | 10 | 454.0 ms | 446.3–485.1 ms |
 
 The performance section of the site is measured again on the GitHub runner every time the
 site is built. To measure on your own machine, run `uv run python scripts/bench.py` in a

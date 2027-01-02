@@ -411,7 +411,8 @@
       <div class="container">
         <div class="section-header">
           <h2 id="install-heading" class="section-title" data-i18n="install.title">Install</h2>
-          <p class="section-lead" data-i18n="install.lead">These commands use the current main branch preview. Try an audit, start the local app or connect an agent.</p>
+          <p class="section-lead" data-i18n="install.lead">Try an audit, install the local app or connect an agent.</p>
+          <a href="https://github.com/TED-H-com/hulansiao/releases/tag/v0.2.0"><span data-i18n="install.release">Downloads and release notes</span> · v0.2.0</a>
         </div>
 
         <div class="install-list">
@@ -420,7 +421,7 @@
               <h3 data-i18n="install.uvxTitle">One-off run with uv</h3>
               <button type="button" class="copy-btn" data-copy-target="cmd-uvx" data-i18n="install.copy">Copy</button>
             </div>
-            <pre><code id="cmd-uvx">uvx --from git+https://github.com/TED-H-com/hulansiao hulansiao check deck.pptx</code></pre>
+            <pre><code id="cmd-uvx">uvx --from git+https://github.com/TED-H-com/hulansiao@v0.2.0 hulansiao check deck.pptx</code></pre>
           </article>
 
           <article class="card install-item">
@@ -428,7 +429,7 @@
               <h3 data-i18n="install.shTitle">Install the command (Linux/macOS, needs uv)</h3>
               <button type="button" class="copy-btn" data-copy-target="cmd-sh" data-i18n="install.copy">Copy</button>
             </div>
-            <pre><code id="cmd-sh">curl -LsSf https://raw.githubusercontent.com/TED-H-com/hulansiao/main/scripts/install.sh | sh -s -- --ref main</code></pre>
+            <pre><code id="cmd-sh">curl -LsSf https://raw.githubusercontent.com/TED-H-com/hulansiao/v0.2.0/scripts/install.sh | sh</code></pre>
           </article>
 
           <article class="card install-item">
@@ -436,7 +437,7 @@
               <h3 data-i18n="install.uvToolTitle">Install the command (any OS with uv)</h3>
               <button type="button" class="copy-btn" data-copy-target="cmd-uv-tool" data-i18n="install.copy">Copy</button>
             </div>
-            <pre><code id="cmd-uv-tool">uv tool install "hulansiao @ git+https://github.com/TED-H-com/hulansiao@main"</code></pre>
+            <pre><code id="cmd-uv-tool">uv tool install git+https://github.com/TED-H-com/hulansiao@v0.2.0</code></pre>
           </article>
 
           <article class="card install-item">
@@ -457,7 +458,7 @@
                 <span class="cmd-label" data-i18n="install.dockerBuildLabel">Build image</span>
                 <button type="button" class="copy-btn" data-copy-target="cmd-docker-build" data-i18n="install.copy">Copy</button>
               </div>
-              <pre><code id="cmd-docker-build">docker build -t hulansiao https://github.com/TED-H-com/hulansiao.git#main</code></pre>
+              <pre><code id="cmd-docker-build">docker build -t hulansiao https://github.com/TED-H-com/hulansiao.git#v0.2.0</code></pre>
             </div>
             <div class="cmd-box">
               <div class="cmd-toolbar">
@@ -473,7 +474,7 @@
               <h3 data-i18n="install.mcpTitle">MCP server for agents</h3>
               <button type="button" class="copy-btn" data-copy-target="cmd-mcp" data-i18n="install.copy">Copy</button>
             </div>
-            <pre><code id="cmd-mcp">claude mcp add hulansiao -- uvx --from git+https://github.com/TED-H-com/hulansiao hulansiao mcp</code></pre>
+            <pre><code id="cmd-mcp">claude mcp add hulansiao -- uvx --from git+https://github.com/TED-H-com/hulansiao@v0.2.0 hulansiao mcp</code></pre>
           </article>
 
           <article class="card install-item">

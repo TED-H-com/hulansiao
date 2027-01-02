@@ -6,54 +6,85 @@ All notable changes to hulansiao are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2027-01-02
+
+Local checks still work without an API key. Reports now show which statements were
+checked, which ones remain open and whether two independent AI passes completed.
+
 ### Added
 
-- Suggest page-linked claims from reports and search TFC on request in the browser.
-  Add editable searches for Google Fact Check Explorer and Cofacts, and a vTaiwan link.
-- Offer optional Google Fact Check Tools and vTaiwan lookups, support the registered
-  Cofacts GraphQL app secret, and let users opt reports and posts into unscored lookups.
-- Compare explicit start and end values with the stated direction and percentage change
-  in PPTX and PDF reports.
+- Check PDF reports by page. The CLI, local web app and MCP can choose between report
+  and paper checks automatically or accept an explicit choice. Use `--pdf-mode report` for
+  numbers or `--pdf-mode paper` for citations. The browser checker uses report mode.
+- Check pasted text, TXT, Markdown, CSV, TSV, DOCX and XLSX in the browser and locally.
+  Word findings cite body paragraphs, including those in tables. Excel findings cite
+  stored cell values on visible sheets. Formulas are never executed, and embedded
+  visuals need separate inspection.
+- Read English and Traditional Chinese text from JPG, PNG, WebP and pasted screenshots
+  in the browser. Review and correct the transcription before checking it. The native
+  `ocr` extra can recover unverified text from scanned PDF pages for separate review.
+- Compare repeated figures across report pages and tables or within a single post.
+  Check percentages from counts in decks, posts, papers and news. Report checks also
+  cover totals, averages, unit prices, percentage points, changes from two baselines
+  and growth against figures in speaker notes.
+- Inspect open statements, linked references, verified calculations and coverage gaps
+  in reports. PowerPoint checks flag cached bar values outside explicit axis bounds for
+  manual review and can compare monthly targets with another slide's reference store.
+- Use `--official-data` to compare eligible Taiwanese monthly revenue and population claims
+  locally with public TWSE and Ministry of the Interior tables. Reports include dates
+  and sources.
+- Search editable keywords with TFC, Google Fact Check Explorer or Cofacts in the
+  browser, or open vTaiwan. Local audits can opt into Google Fact Check Tools, registered
+  Cofacts GraphQL access and vTaiwan lookups. External searches may share selected text.
+  Search results for reports and posts leave scores unchanged.
+- Ask follow-up questions about a finding in the local app. Stream answers with cited
+  passages and recent conversation context.
+- Try two Gemini Flash-Lite passes on an excerpt you explicitly submit. The separate
+  [Demo service](docs/DEMO.zh-TW.md) keeps the key on the server, enforces shared quotas
+  and provides a local operator console. Excerpt reviews leave the file score unchanged.
+- Label exact passages and physical pages for private, offline evaluation with the
+  [report labelling tool](docs/REPORT_LABELS.zh-TW.md).
 
-- Recalculate explicit percentages from counts in decks, posts, papers and news.
-- Show review notices for cached values outside explicit PPTX bar chart bounds.
-- Record detector coverage in deck, social and news reports, including skipped checks.
+### Changed
 
-- Check PDF pitch decks in the browser, on the command line, in the local web app and
-  through MCP. Findings cite the PDF page and the extracted text. Scans need OCR first.
-- Compare monthly targets with a reference store named on another slide. Check combined
-  growth against changes in monthly figures disclosed in the speaker notes.
-- The browser checker shows what it read, including pages without readable text and gaps in
-  cached PowerPoint slide numbers that need confirmation.
+- A completed AI review requires an API key and two passes with the same provider. The
+  second pass cannot see the first answer. Only issues both passes identify at the same
+  source location become model findings. Their confidence is capped at 0.6 and they
+  cannot trigger score floors.
+- Use `--require-review` for one CLI check or `HULANSIAO_REQUIRE_REVIEW=1` for the CLI,
+  web app and MCP. An incomplete required review stops before export or history. JSON
+  clients can check `review_status` for `DOUBLE_REVIEWED`.
+- Verified arithmetic contributes to the score denominator. Matching repeated values and
+  reference labels carry no weight. When evidence is insufficient, the CLI, web app and
+  rendered reports hide the number. JSON clients should check `score.band` for
+  `INSUFFICIENT` before using `score.value`.
 
 ### Fixed
 
-- Skip whole-document conclusions when relevant text was cut off. Keep complete references,
-  avoid treating confidence intervals as citations and leave repeated labels unlinked.
-- Preserve PDF page numbers on model quotes and exclude derived context from quote matching.
-- Distinguish CI discovery and compile-only modes from test runs. Repeated Python expressions
-  with calls, property reads or custom equality no longer count as tautologies.
-- Hide numeric scores when evidence is insufficient and surface audit notices in the CLI.
-
-- PowerPoint decks using package-root paths could appear to contain zero slides. These
-  paths now resolve to the slides and their supporting parts. An unreadable slide stops
-  the check before later slides can be misnumbered.
-- Recognize figures and reporting windows in separate labels, including stacked text boxes.
-  Keep store counts for a promotion separate from company-wide totals.
-
-- Pressing Ctrl+C while git started or just after cancellation or timeout could leave git
-  and its helpers running. The cloner and repository history reader now defer Ctrl+C during
-  startup and clean-up. The exit handler also waits up to five seconds for a worker thread
-  to register a git process and defers Ctrl+C while stopping registered groups.
-- On Windows, taskkill now runs in its own process group so a console Ctrl+C cannot
-  interrupt it while it stops git and its helpers.
-- The web app's key dialog now waits for the provider list and retries failed requests
-  when reopened. If loading takes longer than ten seconds, the dialog displays an error
-  and still lets the user remove a saved key.
+- Require a click before auditing a URL opened in the local app when an AI provider
+  is active. Block submission until the server's review policy is known. The key dialog
+  retries provider loading when reopened and allows key removal after a timeout.
+- Resolve PowerPoint links rooted at the package. Stop on unreadable slides to preserve
+  numbering. Keep figures aligned with split labels, date ranges and wrapped PDF text.
+  Preserve PDF page numbers on model quotes and exclude derived summaries from evidence.
+- Withhold full review for incomplete extraction. Skip conclusions that depend on missing
+  text or an incomplete repository inventory. Keep ambiguous citations unlinked and
+  distinguish confidence intervals from citations.
+- Distinguish CI test discovery and compilation from test execution. Repeated Python
+  expressions involving calls, properties or custom equality no longer imply a tautology.
+- Omit unavailable page counts from the statement list when checking text in the browser.
+- Recover from stalled browser checks, close disconnected streams and release cancelled
+  uploads and Demo reservations. Handle concurrent SQLite startup and quota updates.
+- Defer Ctrl+C while starting or stopping git processes. Give Windows `taskkill` its
+  own process group so the same interrupt cannot stop cleanup.
 
 ### Known issues
 
-- If Python exits without running clean-up, for example on SIGTERM or SIGHUP with their
+- Repeated low-severity findings for apparently inactive UI handlers can inflate a
+  repository score. Check the handlers in the running app before drawing conclusions.
+- Real-world accuracy remains unmeasured. The [validation results](docs/VALIDATION.zh-TW.md)
+  describe synthetic examples used during development, including misses before tuning.
+- If Python exits without running cleanup, for example on SIGTERM or SIGHUP with their
   default handlers, git can keep running. A clone can then exceed the size limit and leave
   files in a temporary directory. Stopping the systemd service stops its whole control group,
   including git.
@@ -155,5 +186,6 @@ First release.
 - CI runs the test suite on Linux only. On Windows and macOS it installs the wheel and audits a
   deck; repository audits, which run git, are not tested there.
 
-[Unreleased]: https://github.com/TED-H-com/hulansiao/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/TED-H-com/hulansiao/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/TED-H-com/hulansiao/releases/tag/v0.2.0
 [0.1.0]: https://github.com/TED-H-com/hulansiao/releases/tag/v0.1.0

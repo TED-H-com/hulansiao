@@ -2,7 +2,7 @@
 # Install hulansiao for the current user with uv; optionally run the web app as a
 # systemd --user service bound to 127.0.0.1.
 #
-#   sh install.sh                        install release v0.1.0 from GitHub as a uv tool
+#   sh install.sh                        install this release from GitHub as a uv tool
 #   sh install.sh --ref main             install another tag or branch
 #   sh install.sh --wheel FILE_OR_URL    install a wheel, e.g. a GitHub release asset
 #   sh install.sh --extras ocr,browser   add optional features (browser also fetches Chromium)
@@ -12,7 +12,7 @@
 set -eu
 
 REPO_URL="https://github.com/TED-H-com/hulansiao"
-REF="v0.1.0"
+REF="v0.2.0"
 WHEEL=""
 EXTRAS=""
 SERVICE=0
@@ -25,10 +25,10 @@ say() { printf '%s\n' "$*"; }
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 
 usage() {
-  cat <<'USAGE'
+  cat <<USAGE
 Usage: sh install.sh [options]
 
-  --ref REF              tag or branch to install from GitHub (default: v0.1.0)
+  --ref REF              tag or branch to install from GitHub (default: $REF)
   --wheel FILE_OR_URL    install this wheel instead, e.g. a GitHub release asset
   --extras LIST          optional features: ocr, browser (browser also fetches Chromium)
   --service              also install, start and health-check a systemd --user service

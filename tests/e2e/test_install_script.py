@@ -71,7 +71,7 @@ def test_dry_run_shows_the_plan_and_changes_nothing(tmp_path: Path) -> None:
     result = install(tmp_path, "--dry-run", "--service", "--port", "8799", "--extras", "ocr")
     assert result.returncode == 0, result.stderr
     out = result.stdout
-    spec = "hulansiao[ocr] @ git+https://github.com/TED-H-com/hulansiao@v0.1.0"
+    spec = f"hulansiao[ocr] @ git+https://github.com/TED-H-com/hulansiao@v{__version__}"
     assert f"+ uv tool install --force --python 3.12 {spec}" in out
     assert f"ExecStart={tmp_path / 'bin' / 'hulansiao'} serve --host 127.0.0.1 --port 8799" in out
     assert "+ systemctl --user enable hulansiao.service" in out

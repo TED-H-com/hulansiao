@@ -221,7 +221,8 @@
       "try.iframeTitle": "Audit report preview",
 
       "install.title": "Install",
-      "install.lead": "These commands use the current main branch preview. Try an audit, start the local app or connect an agent.",
+      "install.lead": "Try an audit, install the local app or connect an agent.",
+      "install.release": "Downloads and release notes",
       "install.copy": "Copy",
       "install.copied": "Copied",
       "install.uvxTitle": "One-off run with uv",
@@ -474,7 +475,8 @@
       "try.iframeTitle": "稽核報告預覽",
 
       "install.title": "安裝與執行",
-      "install.lead": "以下指令使用 main 分支的預覽版。可單次查核、安裝本機網頁版或串接 AI 代理。",
+      "install.lead": "單次查核、安裝本機網頁版或串接 AI 代理。",
+      "install.release": "下載與版本說明",
       "install.copy": "複製",
       "install.copied": "已複製",
       "install.uvxTitle": "使用 uv 單次執行",

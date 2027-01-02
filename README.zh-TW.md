@@ -2,28 +2,31 @@
 
 **開源的唬爛、炒作與鑑識稽核工具，檢查募資簡報、大師貼文、程式碼庫、論文與新聞報導。只憑證據下結論。**
 
-[English](README.md) · 繁體中文 · [網站與瀏覽器內試用](https://ted-h-com.github.io/hulansiao/)
+[English](README.md) · 繁體中文 · [網站與瀏覽器內試用](https://ted-h-com.github.io/hulansiao/?lang=zh-TW#try)
+
+**[下載 v0.2.0](https://github.com/TED-H-com/hulansiao/releases/tag/v0.2.0)** · [版本紀錄](CHANGELOG.md)
 
 [![CI](https://github.com/TED-H-com/hulansiao/actions/workflows/ci.yml/badge.svg)](https://github.com/TED-H-com/hulansiao/actions/workflows/ci.yml)
 [![Pages](https://github.com/TED-H-com/hulansiao/actions/workflows/pages.yml/badge.svg)](https://ted-h-com.github.io/hulansiao/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)
 
-hulansiao 用多疑分析師的方式讀資料：直接解析檔案本身，重算數字、核對日期與引用，並且精確記下每個問題的位置——投影片與其 XML 部件、檔案與行號範圍、PDF 頁碼、圖片區域、試算表儲存格、有日期的登錄資料或網址，而且一定附上原文引述。每次稽核產出 0–100 的 **唬爛指數（Hulan Score）**、自成一檔的 HTML 報告、JSON、Markdown 與分享卡。
+hulansiao 用多疑分析師的方式讀資料：直接解析檔案本身，重算數字、核對日期與引用，並且精確記下每個問題的位置——投影片與其 XML 部件、檔案與行號範圍、PDF 頁碼、圖片區域、試算表儲存格、有日期的登錄資料或網址。可查證的證據足夠時，報告會顯示 0–100 的 **唬爛指數（Hulan Score）**，否則會標示「證據不足」。命令列預設輸出自成一檔的 HTML 報告、JSON、Markdown 與分享卡。
 
-**無金鑰可以離線初查。要取得「AI 雙審完成」，必須提供金鑰並完成兩輪審查。** 同一供應商的第二輪會獨立找反證，看不到第一輪答案。只有兩輪都指出相同問題與原文位置，才會加入模型發現。模型信心值上限 0.6，不能單獨觸發分數下限。模擬服務、免金鑰的本機模型與未完成的審查都保留初查標記。
+**無金鑰可以離線初查。要取得「AI 雙審完成」，必須提供金鑰並完成兩輪審查。** 同一供應商的第二輪會獨立找反證，看不到第一輪答案。只有兩輪都指出相同問題與原文位置，才會加入模型發現。模型發現會納入本機計分，信心值上限為 0.6，無法觸發分數下限。模擬服務、免金鑰的本機模型與未完成的審查都保留初查標記。
 
 ![虛構募資簡報範例的分享卡](https://ted-h-com.github.io/hulansiao/reports/pitch-deck/hulan-card.png)
 
 ## 三步驟快速開始
 
-1. **安裝**（需要 [uv](https://docs.astral.sh/uv/)）：
+1. 用 [uv](https://docs.astral.sh/uv/) **安裝**並確認版本。
 
    ```sh
-   uv tool install git+https://github.com/TED-H-com/hulansiao@main
+   uv tool install git+https://github.com/TED-H-com/hulansiao@v0.2.0
+   hulansiao --version
    ```
 
-2. **稽核**檔案、網址、DOI、arXiv 編號、程式碼庫或貼上的文字：
+2. **稽核**檔案、網址、DOI、arXiv 編號、程式碼庫或貼上的文字。若要重現下方範例，請將[虛構募資簡報](tests/fixtures/fixture_pitch_deck_forensics.pptx)另存為 `deck.pptx`。
 
    ```sh
    hulansiao check deck.pptx
@@ -31,14 +34,17 @@ hulansiao 用多疑分析師的方式讀資料：直接解析檔案本身，重�
 
 3. **閱讀** `hulansiao-out/hulan-report.html`（同目錄還有 `.json`、`.md` 與 `hulan-card.png`），或執行 `hulansiao serve` 後開啟 <http://127.0.0.1:8790> 使用網頁版。
 
-不安裝直接試：`uvx --from git+https://github.com/TED-H-com/hulansiao hulansiao check deck.pptx`。
+單次試用可以執行 `uvx --from git+https://github.com/TED-H-com/hulansiao@v0.2.0 hulansiao check deck.pptx`。
 
-以 `tests/fixtures` 中虛構的募資簡報（`fixture_pitch_deck_forensics.pptx`，複製為 `deck.pptx`）執行、且未設定語言模型時，會印出以下內容；進度訊息輸出到標準錯誤：
+這份虛構簡報經過離線初查，18 張投影片都能讀取，共找到 8 個問題。以下節錄命令列輸出，省略待查證的原句清單。[查看完整報告](https://ted-h-com.github.io/hulansiao/reports/pitch-deck/hulan-report.html)。
 
 ```text
 $ hulansiao check deck.pptx
 霧角烘焙 A 輪募資簡報
 Hulan Score 80/100 · Pure hulansiao (純唬爛) · 8 findings
+初查 · Preliminary
+查核清單 · Candidate statements 25 · 待複核或查證 / open 23 · 可讀頁面 / readable pages 18/18
+…
 ┏━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ Severity ┃ Finding                                 ┃ Where                                   ┃
 ┡━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
@@ -70,9 +76,9 @@ wrote hulansiao-out/hulan-report.md
 wrote hulansiao-out/hulan-card.png
 ```
 
-## main 預覽版的查核流程
+## 查核流程
 
-上方指令安裝目前的預覽版。較早的 v0.1.0 標籤尚未包含下列更新。
+先在本機初查。需要 AI 複核時，再選擇供應商並設定金鑰。
 
 - 設好 `GEMINI_API_KEY` 後執行 `hulansiao check report.pdf --llm gemini --require-review`。設定 `HULANSIAO_REQUIRE_REVIEW=1` 可讓 CLI、本機網頁與 MCP 都強制雙審。未完成會停止匯出及儲存。JSON 請讀取 `review_status`。
 - 從查核清單查看可讀頁面與原句，篩選待查證項目。純文字貼文能比對前後營收，並重算比例、增減幅、合計與單價乘積。英文財報若列出同幣別、同單位的本期與兩個基期金額，可分別核對兩個增減幅。本機網頁可上傳、串流多輪追問、讀取證據與搜尋段落。掃描頁可用本機 OCR 辨識，核對後再送出。
@@ -99,7 +105,7 @@ wrote hulansiao-out/hulan-card.png
 
 [五輪討論與驗收案例](docs/AUDIT_REVIEW.zh-TW.md)
 
-**查核 PDF 時怎麼選模式？** 執行 `hulansiao check report.pdf` 時，系統會依 PDF 檔案或 `.pdf` 直連網址的內容自動分類。先看結果列出的查核範圍。核對營運數字與跨頁差異時可指定 `hulansiao check report.pdf --pdf-mode report`，查論文引文則用 `--pdf-mode paper`。本機網頁可逐檔選擇。REST 表單和 MCP 工具 `audit_target` 接受 `pdf_mode`，可填 `auto`、`report` 或 `paper`。每項 PDF 發現附上頁碼與可選取的原文。本機可安裝 OCR 套件擷取掃描頁文字供人核對。
+**查核 PDF 時怎麼選模式？** 執行 `hulansiao check report.pdf` 時，系統會依 PDF 檔案或 `.pdf` 直連網址的內容自動分類。先看結果列出的查核範圍。核對營運數字與跨頁差異時可指定 `hulansiao check report.pdf --pdf-mode report`，查論文引文則用 `--pdf-mode paper`。本機網頁可逐檔選擇。REST 表單和 MCP 工具 `audit_target` 接受 `pdf_mode`，可填 `auto`、`report` 或 `paper`。GitHub Pages 一律以報告模式查核 PDF。每項 PDF 發現附上頁碼與可選取的原文。本機可安裝 OCR 套件擷取掃描頁文字供人核對。
 
 發現只描述證據呈現的事實，措辭中性（「印出的頁碼從 15 跳到 20」、「截至 2026-12-30 未獲佐證」），並標記為需要人工複核，從不揣測動機。
 
@@ -130,14 +136,14 @@ score = 100 · Σ(wᵢ · cᵢ · fᵢ) / Σ(wᵢ · cᵢ)
 - **MCP 伺服器。** `hulansiao mcp` 提供 `audit_target`、`diff_pptx_forensics`（PowerPoint 或 PDF 簡報）、`verify_citations`（論文）與 `trace_repo_claims` 四個工具。
 
   ```sh
-  claude mcp add hulansiao -- uvx --from git+https://github.com/TED-H-com/hulansiao hulansiao mcp
+  claude mcp add hulansiao -- uvx --from git+https://github.com/TED-H-com/hulansiao@v0.2.0 hulansiao mcp
   ```
 
   ```toml
   # ~/.codex/config.toml
   [mcp_servers.hulansiao]
   command = "uvx"
-  args = ["--from", "git+https://github.com/TED-H-com/hulansiao", "hulansiao", "mcp"]
+  args = ["--from", "git+https://github.com/TED-H-com/hulansiao@v0.2.0", "hulansiao", "mcp"]
   ```
 
   [`skills/hulansiao`](skills/hulansiao/SKILL.md) 裡的代理技能會教代理程式執行稽核，並負責任地轉述發現。
@@ -151,7 +157,7 @@ score = 100 · Σ(wᵢ · cᵢ · fᵢ) / Σ(wᵢ · cᵢ)
 | --- | --- | --- |
 | PPTX、PDF | PPTX 用簡報規則，PDF 查可選取的報告文字。掃描版 PDF 和論文引文請用本機版。 | 50 MiB |
 | DOCX、XLSX | Word 正文段落及表格、Excel 可見工作表的儲存值。發現附段落或儲存格位置。公式快取可能過期，可能讀到隱藏列或欄。不執行公式、巨集或檢查圖表。 | 檔案 50 MiB，擷取文字 1 MiB |
-| 貼上文字、TXT、MD、Markdown、CSV、TSV | 用貼文規則查原文，保留分隔符號與標記。支援 UTF-8、有 BOM 的 UTF-16，以及可無損還原的 Big5 中文。 | 1 MiB |
+| 貼上文字、TXT、MD、Markdown、CSV、TSV | 用貼文規則查原文，Markdown 視為純文字。比對 CSV、TSV 指標時會辨識引號包住的紀錄，並保留原文位置。支援 UTF-8、有 BOM 的 UTF-16，以及可無損還原的 Big5 中文。 | 1 MiB |
 | JPG、JPEG、PNG、WebP、貼上截圖 | 在本機辨識繁中和英文。請對照原圖修正數字與單位，再按「確認文字並查核」。報告只涵蓋確認過的文字。 | 15 MiB、1,600 萬畫素，長寬各 8,192 像素以內 |
 
 命令列和本機網頁版共用文件擷取與貼文檢查規則。可執行 `hulansiao check report.docx` 或 `hulansiao check figures.xlsx`。雙審只涵蓋擷取到的文字。試算表若把數字放在截圖裡，儲存格就沒有這些數字。遇到偵測出的未讀圖形或嵌入物件時，系統會提示人工核對，無法完成強制雙審。
@@ -160,7 +166,7 @@ score = 100 · Σ(wᵢ · cᵢ · fᵢ) / Σ(wᵢ · cᵢ)
 
 瀏覽器回歸測試在同一篇虛構貼文中找出三項問題，包括同季營收 4,800 萬與 3,900 萬不一致、12／50 誤寫為 60%，以及已停用工具仍被描述為執行中。這組測試無法推估真實報告的準確率。
 
-公開 **AI Demo** 只送出你確認提交的 4 至 1,000 字摘錄。兩輪都用同一款 Gemini Flash-Lite，金鑰留在伺服器。實測一段虛構營收報告，兩輪都指出同一處矛盾。現行上限為每位訪客每日 3 次、全站每日 24 次，以 UTC 換日。即使 AI 額度用完，仍可在分頁內初查。
+公開 **AI Demo** 只送出你確認提交的 4 至 1,000 字摘錄。兩輪都用同一款 Gemini Flash-Lite，金鑰留在伺服器。實測一段虛構營收報告，兩輪都指出同一處矛盾。現行上限為每位訪客每日 3 次、全站每日 24 次，以 UTC 換日。Demo 不會更改本機分數與下載報告。即使 AI 額度用完，仍可在分頁內初查。
 
 ## 報告沒有列出問題時，如何繼續查證
 
@@ -172,10 +178,10 @@ score = 100 · Σ(wᵢ · cᵢ · fᵢ) / Σ(wᵢ · cᵢ)
 
 ### 在本機服務啟用查核來源
 
-已設定的來源預設只用於新聞。若願意讓指定服務收到報告或貼文節錄，可在目前原始碼版本執行一次下列命令。這個例子只啟用 TFC 站內搜尋，無須金鑰。使用前請確認其他查核來源均未設定。
+已設定的來源預設只用於新聞。若願意讓指定服務收到簡報、論文或貼文節錄，可在安裝命令列工具後執行下列指令。這個例子只啟用 TFC 站內搜尋，無須金鑰。使用前請確認其他查核來源均未設定。
 
 ```sh
-HULANSIAO_OFFLINE=0 HULANSIAO_FACTCHECK_REPORTS=1 HULANSIAO_FACTCHECK_SITES=tfc uv run --frozen hulansiao check report.pdf
+HULANSIAO_OFFLINE=0 HULANSIAO_FACTCHECK_REPORTS=1 HULANSIAO_FACTCHECK_SITES=tfc hulansiao check report.pdf
 ```
 
 報告和貼文最多選出 3 句，略過隱藏投影片、備忘稿、註解與衍生摘要。搜尋線索和網址列在報告說明中，不計分。用 `hulansiao doctor` 檢視設定。離線模式會停用所有查詢。
@@ -235,23 +241,23 @@ flowchart TD
 
 ## 效能
 
-以 `scripts/bench.py` 於 2026-12-30 在一台共用的 Linux x86_64 機器（56 顆 CPU、Python 3.12.13）上量測；量測期間 1 分鐘平均負載為 85–97，有其他工作同時佔用 CPU。輸入是五個虛構的示範 fixture，其中 `ozzlewick` 是由 `tests/hulansiao_testkit/repos.py` 建成 git 程式碼庫的空殼軟體 fixture。查詢一律略過（離線），也不啟用語言模型階段，所以這些數字只涵蓋確定性引擎。每列是 2 次不計時的暖機之後、10 次計時執行的中位數與範圍。
+2027-01-02（UTC）以 `scripts/bench.py` 在 [a9f5432](https://github.com/TED-H-com/hulansiao/commit/a9f5432) 量測，環境為 Linux x86_64、Python 3.12.13、56 顆 CPU。輸入是五個虛構範例，其中 `ozzlewick` 是由 `tests/hulansiao_testkit/repos.py` 建立的 Git 程式碼庫。測試時關閉網路查詢與 AI 複核，每個項目先暖機 2 次，再計時 10 次。
 
 | 項目 | 次數 | 中位數 | 範圍 |
 |---|---:|---:|---:|
-| 程序內稽核 fixture_pitch_deck_forensics.pptx（暖機後） | 10 | 83.7 ms | 64.0–131.9 ms |
-| 程序內稽核 guru_25d_office（暖機後） | 10 | 459.0 ms | 415.1–753.6 ms |
-| 程序內稽核 ozzlewick（暖機後） | 10 | 77.9 ms | 61.0–166.9 ms |
-| 程序內稽核 paper.pdf（暖機後） | 10 | 13.5 ms | 10.9–86.3 ms |
-| 程序內稽核 article.html（暖機後） | 10 | 18.3 ms | 15.8–19.1 ms |
-| 產生 HTML 與 Markdown 報告 | 10 | 2.4 ms | 2.2–3.9 ms |
-| 產生 PNG 分享卡（1200×630） | 10 | 248.9 ms | 242.1–271.3 ms |
-| CLI 啟動：hulansiao --version（新程序） | 10 | 813.2 ms | 705.6–1051.1 ms |
-| CLI：hulansiao check fixture_pitch_deck_forensics.pptx -f json（新程序） | 10 | 1451.8 ms | 1364.6–1523.0 ms |
-| CLI：hulansiao check guru_25d_office -f json（新程序） | 10 | 1672.9 ms | 1557.9–2225.6 ms |
-| CLI：hulansiao check ozzlewick -f json（新程序） | 10 | 1444.3 ms | 1199.6–2031.9 ms |
-| CLI：hulansiao check paper.pdf -f json（新程序） | 10 | 1270.4 ms | 1178.6–1488.5 ms |
-| CLI：hulansiao check article.html -f json（新程序） | 10 | 1127.2 ms | 991.5–1435.0 ms |
+| 程序內稽核 fixture_pitch_deck_forensics.pptx（暖機後） | 10 | 43.4 ms | 42.5–45.5 ms |
+| 程序內稽核 guru_25d_office（暖機後） | 10 | 246.4 ms | 242.0–252.1 ms |
+| 程序內稽核 ozzlewick（暖機後） | 10 | 34.9 ms | 26.5–71.6 ms |
+| 程序內稽核 paper.pdf（暖機後） | 10 | 6.1 ms | 5.9–6.6 ms |
+| 程序內稽核 article.html（暖機後） | 10 | 8.4 ms | 8.3–8.6 ms |
+| 產生 HTML 與 Markdown 報告 | 10 | 1.4 ms | 1.4–1.5 ms |
+| 產生 PNG 分享卡（1200×630） | 10 | 164.0 ms | 157.8–170.9 ms |
+| CLI 啟動：hulansiao --version（新程序） | 10 | 368.1 ms | 362.8–388.7 ms |
+| CLI：hulansiao check fixture_pitch_deck_forensics.pptx -f json（新程序） | 10 | 774.9 ms | 764.2–790.2 ms |
+| CLI：hulansiao check guru_25d_office -f json（新程序） | 10 | 1158.4 ms | 1141.2–1169.8 ms |
+| CLI：hulansiao check ozzlewick -f json（新程序） | 10 | 529.6 ms | 520.1–549.2 ms |
+| CLI：hulansiao check paper.pdf -f json（新程序） | 10 | 789.9 ms | 777.7–802.6 ms |
+| CLI：hulansiao check article.html -f json（新程序） | 10 | 454.0 ms | 446.3–485.1 ms |
 
 網站的效能區塊會在每次建置網站時，於 GitHub 的執行環境重新量測。要在自己的機器上量測，請在 clone 下來的目錄執行 `uv run python scripts/bench.py`（稽核一份產生的簡報），或傳入要稽核的檔案與資料夾。
 

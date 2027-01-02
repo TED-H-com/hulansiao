@@ -8,7 +8,8 @@ and so is every URL found inside it.
 
 | Version | Supported |
 |---|---|
-| 0.1.x | yes |
+| 0.2.x | yes |
+| 0.1.x | yes, upgrade for the URL confirmation change below |
 
 ## Reporting a vulnerability
 
@@ -25,7 +26,7 @@ otherwise.
 
 **Files.** Files larger than 200 MB are refused, except that the CLI and the MCP server accept a
 video file, or the clip a post bundle names as its `video`, of up to 300 MB; from a repository
-at most 200 MB of file content is read, and the files beyond that are skipped. `.pptx` and
+at most 200 MB of file content is read, and the files beyond that are skipped. `.pptx`, `.docx` and
 `.xlsx` containers are read through `core.zipsafe.SafeZip` without extracting anything to disk:
 entry count, member size, total size and compression ratio are capped, and a member that lies
 about its size is stopped by the read cap. XML parts that declare a DTD or entities are refused
@@ -42,7 +43,8 @@ time limit. Limits live in `core.limits.Limits`.
 **PDF files.** The CLI, local web app and MCP server read the text layer of a PDF file or
 direct `.pdf` link once, then use its content to select deck or paper checks. The reader
 processes at most 400 pages, with text limits of 200,000 characters per page and 2,000,000
-per document by default. It does not run OCR. Only the paper checks query scholarly indexes.
+per document by default. The optional native OCR extra can transcribe scanned pages for
+manual review. Only the paper checks query scholarly indexes.
 Automatic detection can misclassify a document. For confidential material, use a local file
 with `hulansiao check deck.pdf --offline --llm none --no-history` to disable network lookups,
 model review and history storage. The command still writes report files to the output directory.
@@ -96,9 +98,10 @@ page that itself ends on one is refused. It does not resolve host names or restr
 hulansiao never handles credentials, never logs in for you and does not try to hide from bot
 detection. The profile is never used in offline mode.
 
-**Language models.** No key is needed: the deterministic engines produce the full verdict. When
-you configure a provider, the model stage sends the audited text to that provider and to no
-other model service. Requests to the provider go through the `http://` or `https://` proxy that
+**Language models.** Local preliminary checks work without a key. A completed AI review
+requires two passes with a keyed provider. The second pass receives the audited material
+independently. Agreed findings can affect the local score. Only the selected provider
+receives the model input. Requests to the provider go through the `http://` or `https://` proxy that
 the environment names for its URL (`HTTP_PROXY` or `HTTPS_PROXY` by scheme, else `ALL_PROXY`),
 unless `NO_PROXY` lists its host or the host is a loopback address; any other kind of proxy,
 such as SOCKS, is a configuration error. On macOS and Windows, when no `*_PROXY` variable is set
@@ -109,10 +112,10 @@ enable. With `HULANSIAO_FACTCHECK_REPORTS=1` these services also process up to t
 passages from decks, papers and posts. TFC, MyGoPen and Google receive keywords, Cofacts
 receives claim text and vTaiwan receives the first claim only. A configured vTaiwan gateway
 can forward the text to third parties and incur charges. Use only trusted service settings.
-Leave this option off for confidential reports. Model output is marked probabilistic, its confidence is capped, every finding must quote
-the audited text verbatim (quotes are checked), and it can never trigger a veto floor, so a
-prompt hidden in a document can at worst add capped, labelled findings that you can check
-against their quotes. The model is never given tools.
+Leave this option off for confidential reports. Model findings are marked probabilistic,
+require verified quotes, carry confidence of at most 0.6 and cannot trigger a score floor.
+The two review passes have no tools. In a separate follow-up conversation users can allow
+the model to read evidence and search passages in the current report.
 
 **Keys.** API keys are read from environment variables by name, from
 `$XDG_CONFIG_HOME/hulansiao/.env` (`~/.config/hulansiao/.env` when XDG_CONFIG_HOME is not set),
@@ -122,7 +125,11 @@ its choosing. Keys are never logged, echoed, written to reports, saved in the hi
 the response cache. In the web app, a key you enter stays in your browser's localStorage and is
 sent only to the local server, in request headers, with the audit or question it is meant for.
 The server uses it for that request only, always with the provider URL from its own settings,
-and does not store or log it. Known issue in 0.1.0: opening a `/<target_url>` link starts the
+and does not store or log it. In 0.2.0 a `/<target_url>` link fills in the URL and waits for
+a click when a server provider or browser key is configured. No audit starts until the
+configuration is available. With neither configured the app can audit the URL automatically.
+
+**Earlier versions.** In 0.1.0 opening a `/<target_url>` link starts the
 audit at once, with the key saved in the browser or, without one, with the provider
 `hulansiao serve` was started with, so a page on another site can open such a link and spend
 your provider credit on a URL of its choosing. While you are not using the web app, stop it, or
@@ -144,13 +151,16 @@ that is removed afterwards, and text input never names a server-side path.
 **MCP server.** `hulansiao mcp` speaks MCP over stdio and runs as the local user, so it accepts
 local file paths, exactly like the CLI. URLs go through the same guarded fetcher.
 
-**Pages site.** The in-browser deck check runs Python in WebAssembly (Pyodide) on your device.
-It treats both `.pptx` and PDF files as presentations and runs deterministic checks only.
-The deck is never uploaded. Selecting a passage prepares editable keywords in memory.
+**Pages site.** Local document, text and image checks run in the browser. PDF checks use
+report mode. Image OCR requires confirmation of the text. Files stay on your device.
+Selecting a passage prepares editable keywords in memory.
 Searching sends the field to the selected site. Search URLs can enter browser history or
 provider logs. The vTaiwan link opens a blank form. Review and redact keywords before
-searching. The site's content security policy allows direct cross-origin fetches only to
-TFC's WordPress report search. No API credentials are embedded in the site.
+searching. The site's content security policy allows direct cross-origin fetches to TFC's
+report search and, when configured, the excerpt Demo gateway. Sending an excerpt explicitly
+submits the displayed text to that gateway for two Gemini Flash-Lite passes. Remove sensitive
+data first. The Demo leaves file scores unchanged. No API keys are embedded in the site.
+See [Demo data handling and quotas](docs/DEMO.zh-TW.md).
 
 **Supply chain.** Dependencies are locked with hashes in `uv.lock`; the CI gates install them
 with `uv sync --frozen` (the wheel and install-script smoke tests install the built wheel with

@@ -1,6 +1,6 @@
 [project]
 name = "hulansiao"
-version = "0.1.0"
+version = "0.2.0"
 description = "Evidence-grounded hype and bullshit auditor for pitch decks, guru posts, repositories, papers and news articles."
 readme = "README.md"
 license = "MIT"
@@ -92,6 +92,9 @@ include = [
   "/skills",
   "/docs",
   "/scripts",
+  "/site",
+  "/Dockerfile",
+  "/.dockerignore",
   "/README.md",
   "/README.zh-TW.md",
   "/AGENTS.md",

@@ -50,18 +50,20 @@ flowchart LR
     pdf --> engine["deterministic engine<br/>findings + material"]
     router -- "other inputs" --> engine
     engine --> llm{"LLM configured?"}
-    llm -- yes --> adversarial["engines.adversarial<br/>persona review, quotes checked"]
+    llm -- yes --> adversarial["engines.adversarial<br/>independent review and challenge"]
     llm -- no --> assemble
     adversarial --> assemble["core.assemble<br/>score · rank · label · stamp"]
-    assemble --> report["AuditReport"]
+    assemble --> policy{"Required review satisfied<br/>or optional?"}
+    policy -- yes --> report["AuditReport"]
+    policy -- no --> stop["Withhold report and skip history"]
     report --> renderers["report: HTML · Markdown · JSON · PNG card"]
     report --> history["store: SQLite history"]
 ```
 
-1. **Route.** `core.router.route` turns the raw input into a `Target`. Local files are routed
-   by their magic bytes, so a renamed file still reaches the right engine. Input from the web
-   app is routed with `allow_local=False`: text typed into a browser never names a file on the
-   server.
+1. **Route.** `core.router.route` turns the raw input into a `Target`. It inspects file
+   signatures for PDF and media and requires a single recognized root in Office archives.
+   DOCX and XLSX must also have matching extensions. The web app routes pasted text with
+   `allow_local=False` so it cannot select files on the server.
 2. **Run the engine.** `service.audit` normally picks the engine for the target kind and calls
    `engine.analyze(target, ctx)`. For PDF files and direct `.pdf` links, the worker reads the
    pages once with `engines.pdf.read_pages`. It uses `is_pdf_deck` to check for pitch language,
@@ -78,14 +80,18 @@ flowchart LR
    reviewer for papers, a code auditor for repositories, an investigative journalist for news,
    a social-media skeptic for guru posts). Its findings must quote the material verbatim, are
    `Basis.PROBABILISTIC`, are capped at confidence 0.6, and can never confirm a veto floor.
-   A separate challenge pass looks for rebuttals without the first answer. Both passes must
-   finish on an authenticated provider for a completed review. The same quotation and verdict
-   must survive both passes to add a probabilistic finding. Incomplete source extraction,
-   malformed replies and mock responses cannot qualify.
+   A separate challenge pass looks for rebuttals without the first answer. The same provider
+   gets up to three requests per pass. Both passes must agree on the verdict and exact evidence
+   anchors, including any counter-quote. The lower of the two confidence values applies.
+   Only two completed passes on a keyed provider yield `DOUBLE_REVIEWED`. Incomplete replies,
+   skipped passes and mocks leave the status at `PRELIMINARY`.
 4. **Assemble.** `core.assemble` scores, ranks and labels the findings and stamps the report
    with the version, the engine, the audit date and the timings.
-5. **Render and keep.** The report is written as self-contained HTML, Markdown, JSON and a PNG
-   share card, and saved to the history unless `--no-history` is given.
+5. **Validate and deliver.** Strict mode (`check --require-review` or
+   `HULANSIAO_REQUIRE_REVIEW=1`) checks for a keyed provider up front and requires
+   `DOUBLE_REVIEWED` before saving or returning the report. The service archives the report
+   when history is enabled. The CLI writes the requested formats from self-contained HTML,
+   Markdown, JSON and a PNG share card.
 
 A per-audit time limit (`HULANSIAO_AUDIT_TIMEOUT`, `check --timeout`) bounds the whole run;
 the LLM stage only gets what is left after the deterministic stage, and a deadline during it
@@ -134,7 +140,8 @@ proof is confirmed (non-probabilistic basis, confidence at least 0.9):
 
 Bands: below 20 `SOLID`, below 40 `MOSTLY_SOLID`, below 60 `MIXED`, below 80 `HYPE`, otherwise
 `PURE_HULANSIAO`. With too little evidence to weigh (total mass below 0.5) the band is
-`INSUFFICIENT`.
+`INSUFFICIENT`. Machine-readable results retain numeric fields for compatibility. Check
+the band before displaying a score.
 
 ## Engines
 
@@ -148,9 +155,17 @@ Bands: below 20 `SOLID`, below 40 `MOSTLY_SOLID`, below 60 `MIXED`, below 80 `HY
 
 PDF deck checks use selectable text and preserve printed numbers. Each physical PDF page
 corresponds to one slide. Findings use `TextSpanAnchor` with the page and character offsets
-in its normalized text. The PDF reader performs no OCR and has no access to the PowerPoint
-OOXML parts. The paper reader separately removes running headers and footers and rejoins
-wrapped sentences.
+in its normalized text. The PDF reader has no access to the original PowerPoint OOXML
+parts. The paper reader separately removes running headers and footers and rejoins wrapped
+sentences. With the local `ocr` extra, `vision.pdf_ocr.PdfiumOcr` can transcribe excerpts
+from up to six candidate pages. The excerpts stay separate from selectable text and are
+presented for manual review.
+
+`engines.office_text` extracts DOCX body paragraphs (including tables) and stored cell
+values from visible XLSX sheets. It passes text to the social engine, keeping source
+labels separate from claim text. Findings and verifications retain paragraph or cell
+locations. Cached values may be stale and formulas are never executed. Detected drawings
+or embedded objects that require visual review block the model stage.
 
 ## Ports and adapters
 
@@ -163,6 +178,7 @@ adapters from the settings and injects them.
 | `LLMClient` | `llm.gemini`, `llm.anthropic`, `llm.openai`, `llm.openrouter`, `llm.ollama` | streaming and non-streaming; tested against the Local Mock Upstream |
 | `RepoCloner` | `net.clone.GitCloner` | shallow, partial https clones from allowlisted hosts |
 | `OcrEngine` | `vision.ocr.RapidOcrEngine` | only with the `ocr` extra; OCR sidecar files need no adapter |
+| `PdfOcr` | `vision.pdf_ocr.PdfiumOcr` | local PDFium rendering and OCR for manual review when an OCR engine is available |
 | `FrameExtractor` | `vision.frames.FfmpegFrames` | GIFs in-process, videos through `ffmpeg` |
 | `PageCapturer` | `vision.capture.PlaywrightCapture` | only with `--browser-profile` or `HULANSIAO_BROWSER_PROFILE`, never offline |
 | `ReportArchive` | `store.audits.AuditStore` | SQLite in WAL mode: history and HTTP cache |
@@ -182,8 +198,10 @@ that terminates the process directly), git can keep running.
 
 ## Entry points
 
-- **CLI** (`cli.app`): `check`, `serve`, `mcp`, `history list|show|delete`, `cache purge`,
-  `registry list|show|verify`, `doctor`, `mock-upstream`.
+- **CLI** (`cli.app`) exposes `check`, `serve`, `mcp`, `history list|show|delete`, `cache purge`,
+  `registry list|show|verify`, `doctor` and `mock-upstream`. Use `check --pdf-mode report`
+  or `check --pdf-mode paper` to override automatic PDF routing. The `--official-data`
+  option enables local comparisons with public tables during an online check.
 - **Web app** (`web.app`): REST endpoints under `/api`, progress over Server-Sent Events and
   WebSocket, a bounded pool of background jobs, and a static UI. A path that is itself an
   http(s) URL is treated as a target, so `http://127.0.0.1:8790/https://example.com/post`
@@ -196,9 +214,11 @@ that terminates the process directly), git can keep running.
   a panel lists, searches and deletes saved reports.
 - **MCP server** (`mcp.server`): `audit_target`, `diff_pptx_forensics`, `verify_citations` and
   `trace_repo_claims` over stdio. For a PDF, `audit_target` defaults to `pdf_mode="auto"`.
-  The deck and citation tools reject a mismatched document before running checks.
-  Each summary includes up to 25 findings with all their anchors and quotes, plus the number
-  left out.
+  Use `pdf_mode="report"` or `pdf_mode="paper"` to override detection for a PDF file or
+  direct PDF link. The deck and citation tools reject a mismatched document before running
+  checks. Each summary includes review status, notices and up to 25 entries each for
+  findings, verifications and claim inventory, with omission counts. Pass `out_dir` to
+  `audit_target` for all four report files.
 - **Pages site** runs `hulansiao.browser.audit_pptx` in a cancellable Pyodide worker.
   PPTX and PDF use the deck engine. Text, Markdown and delimited files use the social
   engine. DOCX and XLSX are read through bounded Office extractors with separate source
@@ -218,8 +238,11 @@ Google, Cofacts and vTaiwan use the single-attempt fetcher without redirects or 
 
 The local inventory retains up to 256 candidate statements, with direct evidence and optional
 provider links. The official-data option downloads fixed TWSE and MOI tables for local joins.
-The [separate Demo](DEMO.zh-TW.md) accepts only an excerpt and uses a fixed lightweight model.
-Its loopback-only operator console uses a separate credential and a shared SQLite quota store.
+The [separate Demo](DEMO.zh-TW.md) runs with `python -m hulansiao.web.demo`. It accepts
+one excerpt of 4–1,000 characters for two passes with a fixed lightweight model. Its results
+leave the local score and downloads unchanged. The loopback-only operator console
+(`python -m hulansiao.web.demo_admin`) uses a separate credential and a shared SQLite
+quota store.
 
 ## Storage and configuration
 
