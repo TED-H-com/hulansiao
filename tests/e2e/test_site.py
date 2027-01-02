@@ -695,6 +695,9 @@ def _office_samples(text: str) -> dict[str, bytes]:
 def _check_text_report(page: Page, name: str, expected: set[str]) -> None:
     expect(page.locator("#try-result")).to_be_visible(timeout=180_000)
     expect(page.locator("#check-choices strong").first).to_contain_text("Text · character")
+    claims = page.locator("#try-claims-title")
+    expect(claims).to_contain_text("Candidate statements")
+    expect(claims).not_to_contain_text("Readable pages")
     with page.expect_download() as download:
         page.locator("#try-download-json").click()
     report = json.loads(Path(download.value.path()).read_text(encoding="utf-8"))

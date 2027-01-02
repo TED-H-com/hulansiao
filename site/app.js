@@ -116,6 +116,7 @@
       "try.lead": "Files and pasted text stay in this tab. Check the recognized text before auditing an image. For scanned PDFs or paper citations, use the local app.",
       "audit.onlyOpen": "Only show open statements",
       "audit.claims": "Candidate statements · {n} · Readable pages {read}/{total} · Select a passage to look it up",
+      "audit.claimsText": "Candidate statements · {n} · Select a passage to look it up",
       "audit.truncated": "List truncated",
       "audit.unresolved": "Unresolved",
       "audit.arithmetic_match": "Arithmetic matches",
@@ -368,6 +369,7 @@
       "try.lead": "檔案與貼上的文字都在本分頁處理。圖片會先辨識文字，等你核對後再查。掃描版 PDF 和論文引文請用本機版。",
       "audit.onlyOpen": "只看待複核或查證的原句",
       "audit.claims": "查核清單 {n} 項 · 可讀頁數 {read}/{total} · 點選原句帶入查證",
+      "audit.claimsText": "查核清單 {n} 項 · 點選原句帶入查證",
       "audit.truncated": "清單已截斷",
       "audit.unresolved": "待查證",
       "audit.arithmetic_match": "算式相符",
@@ -1284,7 +1286,8 @@
     if (!inv?.entries.length) return;
     const open = byId("try-open").checked;
     const rows = inv.entries.filter(e => !open || ["unresolved", "review"].includes(e.status));
-    byId("try-claims-title").textContent = t("audit.claims", {
+    const paged = Number.isInteger(inv.pages_readable) && Number.isInteger(inv.pages_total);
+    byId("try-claims-title").textContent = t(paged ? "audit.claims" : "audit.claimsText", {
       n: rows.length, read: inv.pages_readable, total: inv.pages_total
     }) + (inv.truncated ? " · " + t("audit.truncated") : "");
     for (const item of rows) {
