@@ -317,7 +317,7 @@ def index_entry(demo: Demo, report: AuditReport) -> dict[str, object]:
     }
 
 
-def write_demos(out: Path) -> None:
+def write_demos(out: Path, *, benchmarks: bool) -> None:
     """reports/<id>/ for every demo and reports/index.json, the list the page renders."""
     service = AuditService(clock=FixedClock(AUDIT_TIME))
     entries: list[dict[str, object]] = []
@@ -331,7 +331,12 @@ def write_demos(out: Path) -> None:
         print(f"demo {demo.id}: {report.score.value:.1f} {report.score.band.value}")
     write_json(
         out / "reports" / "index.json",
-        {"version": __version__, "generated_at": AUDIT_TIME.date().isoformat(), "reports": entries},
+        {
+            "version": __version__,
+            "generated_at": AUDIT_TIME.date().isoformat(),
+            "reports": entries,
+            "benchmarks": benchmarks,
+        },
     )
 
 
@@ -594,7 +599,7 @@ def build(
 ) -> Path:
     out = prepare_out(out)
     configure_demo(out, demo_origin)
-    write_demos(out)
+    write_demos(out, benchmarks=bool(bench_runs))
     if bench_runs:
         write_perf(out, runs=bench_runs, warmup=bench_warmup)
     if browser_checker:

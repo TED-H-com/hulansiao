@@ -203,6 +203,7 @@ def test_build_without_the_checker_says_so(site: Path) -> None:
     assert not (site / "pyodide").exists()
     assert not (site / "wheels").exists()
     assert not (site / "perf.json").exists()
+    assert read_json(site / "reports" / "index.json")["benchmarks"] is False
 
 
 # --------------------------------------------------------------------------- output directory

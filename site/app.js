@@ -884,6 +884,7 @@
       if (!data || !Array.isArray(data.reports) || data.reports.length === 0) {
         throw new Error("reports/index.json lists no reports");
       }
+      if (data.benchmarks !== false) loadPerformance();
       demosData = data;
       renderDemos(demosData);
     } catch (_err) {
@@ -1625,7 +1626,6 @@
     setupTrySection();
     setupCopyButtons();
     loadDemos();
-    loadPerformance();
   }
 
   init();
